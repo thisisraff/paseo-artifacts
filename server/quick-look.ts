@@ -1,0 +1,116 @@
+import { realpath } from "node:fs/promises";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { designFile } from "./storage-format";
+import { ChangedDesign, sourceRevision } from "./files";
+import { workingFiles, type Source } from "./library";
+import { recover, previewHistory, version, type Files } from "./revisions";
+import { cachedPoster, staticRevisionPoster } from "./posters";
+import { changeSummary } from "./change-summary";
+import { documentSnapshot } from "./restore-document";
+import { spreadsheetMarkdown } from "./spreadsheet";
+
+function explanation(entry?: { kind: string; summary?: string }) {
+  if (!entry) return "Current workspace file";
+  return (
+    entry.summary ??
+    changeSummary(entry.kind) ??
+    (entry.kind === "create" ? "Created artifact" : "Updated by agent")
+  );
+}
+
+export async function quickLook(source: Source, previous: boolean, board = 0) {
+  const item = "archive" in source ? source.archive : source;
+  const workspace = "archive" in source ? source.archive.workspace : sourceRevision(source.root);
+  const history = await previewHistory(item.project, item.artifactId, workspace);
+  let current: Files;
+  if ("archive" in source) {
+    if (!history) throw new ChangedDesign();
+    current = await recover(item.project, source.archive);
+  } else current = await workingFiles(source);
+  const entries = history?.entries ?? [];
+  const head = entries.at(-1);
+  const outside = head && head.after !== version(current);
+  // Generation completion and pin delivery aren't new artwork. Ignore the
+  // empty design scaffold and keep an agent's batched screen edits together.
+  const changes = entries.filter(
+    (e) =>
+      !["agent-feedback", "feedback"].includes(e.kind) &&
+      !(item.type === "design" && e.kind === "create"),
+  );
+  const latest = changes.at(-1);
+  const prior = outside
+    ? latest
+    : changes.findLast(
+        (e) =>
+          e !== latest && e.after !== latest?.after && (!latest?.batch || latest.batch !== e.batch),
+      );
+  const entry = previous ? prior : outside ? undefined : latest;
+  if (previous && !prior) throw new ChangedDesign();
+  const files = previous ? await history!.files(prior!.after) : current;
+  const result = {
+    summary: !previous && outside ? "Edited outside Artifacts" : explanation(entry),
+    compare: !!prior,
+    at: entry ? Date.parse(entry.at) : undefined,
+    chat: history?.chat,
+    owner: history?.agent,
+    markdown: undefined as string | undefined,
+    labels: undefined as string[] | undefined,
+    capture: null as Awaited<ReturnType<typeof cachedPoster>>,
+  };
+  if (item.type === "document") return { ...result, markdown: documentSnapshot(files).markdown };
+  if (item.type === "spreadsheet") return { ...result, markdown: spreadsheetMarkdown(files) };
+  const design = designFile.read(files["design.json"]!);
+  const selected = design.boards[board];
+  result.owner = design.owner;
+  result.labels = design.boards.map((b) => b.title ?? b.id);
+  const key = "archive" in source ? history?.key : source.key;
+  const root =
+    "archive" in source ? history?.posterRoot : sourceRevision(await realpath(source.root));
+  const html = selected && files[selected.file];
+  if (root && key && html) {
+    result.capture =
+      selected.mode === "interactive"
+        ? await cachedPoster(root, key, selected.id, sourceRevision(html))
+        : await staticRevisionPoster(root, key, selected.id, {
+            html,
+            width: selected.width,
+            height: selected.height,
+          }).catch(() => null);
+  }
+  return result;
+}
+
+// Only public snapshots, never send, resume or create an agent from a preview.
+export async function linkedChat(
+  paseo: PluginHandlerContext["paseo"],
+  source: Source,
+  owner?: string,
+  chat?: string,
+): Promise<{ agent?: string; agentId?: string; reason?: string }> {
+  const unavailable = {
+    agent: chat,
+    reason: owner ? "Original agent unavailable" : "No linked agent",
+  };
+  if (!owner || "archive" in source) return unavailable;
+  try {
+    const ref = paseo.agents.ref(owner);
+    if (
+      !(await ref.refresh()) ||
+      ref.archivedAt ||
+      ref.status === "closed" ||
+      ref.status === "error"
+    )
+      return unavailable;
+    const snap = ref.current();
+    if (
+      !snap ||
+      snap.background ||
+      !("workspaceId" in source) ||
+      ref.workspaceId !== source.workspaceId
+    )
+      return unavailable;
+    return { agent: [snap.provider, snap.title].filter(Boolean).join(" · "), agentId: owner };
+  } catch {
+    return unavailable;
+  }
+}

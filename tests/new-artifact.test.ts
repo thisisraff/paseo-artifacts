@@ -1,0 +1,228 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { formatSchema, formatKeys, formatTable } from "../shared/library";
+import {
+  chooseProject,
+  destinations,
+  DispatchFailure,
+  retarget,
+  startIn,
+  submitBrief,
+  suggestFormat,
+  type BriefState,
+} from "../shared/new-artifact";
+
+test("each registered format supplies its own Auto hints and a manual choice always wins", () => {
+  for (const format of formatKeys) {
+    const phrase = formatTable[format].hints[0];
+    assert.equal(suggestFormat(phrase.toUpperCase()), format);
+    for (const choice of formatKeys) assert.equal(suggestFormat(phrase, choice), choice);
+  }
+  assert.equal(suggestFormat("parking checklist"), "document");
+  assert.equal(suggestFormat("Create a landing page"), formatSchema.enum.design);
+});
+
+test("only Create sends, destination switches preserve input and clear incompatible chat, failed requests can retry", async () => {
+  const initial: BriefState = {
+    key: "press-0123456789",
+    brief: "A packing list",
+    workspaceId: "studio",
+    agentId: "existing",
+  };
+  assert.deepEqual(retarget(initial, "studio"), initial);
+  const next = retarget(initial, "sandbox");
+  assert.equal(next.brief, initial.brief);
+  assert.equal(next.agentId, undefined);
+  assert.equal(next.workspaceId, "sandbox");
+  const sent: unknown[] = [];
+  const model = { provider: "codex", id: "small", modeId: "auto-review", thinkingOptionId: "low" };
+  const send = async (input: unknown) => {
+    sent.push(input);
+    return sent.length === 1
+      ? { status: "failed" as const, reason: "Check the connection" }
+      : { status: "created" as const, key: "map", agentId: "existing" };
+  };
+  assert.deepEqual(sent, []);
+  await assert.rejects(submitBrief(initial, model, send), /connection/);
+  assert.deepEqual(initial, {
+    key: "press-0123456789",
+    brief: "A packing list",
+    workspaceId: "studio",
+    agentId: "existing",
+  });
+  await submitBrief(initial, model, send);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.deepEqual(sent[0], { ...initial, format: "document", model: undefined });
+  await submitBrief(next, model, send);
+  assert.deepEqual(sent[2], { ...next, format: "document", model });
+});
+
+test("examples stay editable and Restore returns the draft before the first example", async () => {
+  const { tryExample, restoreDraft } = await import("../shared/new-artifact");
+  const initial: BriefState = { workspaceId: "studio", brief: "Keep my words", choice: "document" };
+  const first = tryExample(initial, formatSchema.enum.design, formatTable.design.examples[0].prompt);
+  assert.equal(first.choice, formatSchema.enum.design);
+  const second = tryExample(
+    { ...first, brief: "Edited" },
+    "document",
+    formatTable.document.examples[0].prompt,
+  );
+  assert.equal(restoreDraft(second).brief, initial.brief);
+  assert.equal(restoreDraft(second).choice, initial.choice);
+});
+test("retargeting preserves a reachable source, clears a missing one with notice, never loses text", () => {
+  const card = {
+    id: "studio",
+    type: "document" as const,
+    artifactId: "id",
+    key: "a.md",
+    title: "Trip",
+    label: "Trip",
+    edited: 1,
+  };
+  const initial: BriefState = {
+    workspaceId: "studio",
+    agentId: "a",
+    brief: "Keep",
+    attachment: { card, mode: "reference" },
+  };
+  assert.deepEqual(retarget(initial, "new", true).attachment, initial.attachment);
+  const missing = retarget(initial, "new", false);
+  assert.equal(missing.attachment, undefined);
+  assert.ok(missing.notice);
+  assert.equal(missing.brief, "Keep");
+  assert.equal(missing.agentId, undefined);
+});
+
+test("a rejected copy keeps the chip and retry sends the same source and destination", async () => {
+  const card = {
+    id: "studio",
+    type: "document" as const,
+    artifactId: "id",
+    key: "a.md",
+    title: "Trip",
+    label: "Trip",
+    edited: 1,
+  };
+  const draft: BriefState = {
+    key: "press-0123456789",
+    workspaceId: "sandbox",
+    agentId: "a",
+    brief: "Keep",
+    choice: formatSchema.enum.design,
+    attachment: { card, mode: "copy" },
+  };
+  const sent: unknown[] = [];
+  const create = async (input: unknown) => {
+    sent.push(input);
+    return sent.length === 1
+      ? { status: "failed" as const, reason: "Offline" }
+      : { status: "created" as const, key: "b.md", agentId: "a" };
+  };
+  await assert.rejects(submitBrief(draft, undefined, create), /Offline/);
+  assert.equal(draft.attachment?.card, card);
+  const result = await submitBrief(draft, undefined, create);
+  assert.equal(result.format, card.type);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.deepEqual(sent[1], {
+    key: "press-0123456789",
+    workspaceId: "sandbox",
+    agentId: "a",
+    brief: "Keep",
+    format: "document",
+    model: undefined,
+    start: {
+      mode: "copy",
+      source: { workspaceId: "studio", type: "document", key: "a.md", artifactId: "id" },
+    },
+  });
+});
+
+test("a new workspace keeps its key through failures and edits, and an archived one starts again once", async () => {
+  const open: BriefState = { brief: "A ferry page", workspaceId: "studio", agentId: "chat" };
+  const fresh = startIn(open, "ferry");
+  assert.equal(fresh.workspaceId, undefined);
+  assert.equal(fresh.agentId, undefined);
+  assert.equal(fresh.brief, open.brief);
+  assert.deepEqual(startIn(fresh, "ferry"), fresh);
+  assert.notEqual(startIn(fresh, "plain").newWorkspace?.key, fresh.newWorkspace?.key);
+  assert.equal(retarget(fresh, "studio").newWorkspace, undefined);
+  const sent: { workspaceId?: string; newWorkspace?: { key: string } }[] = [];
+  const kept: unknown[] = [];
+  const replies = [
+    () => Promise.reject(Error("connection lost")),
+    async () => ({ status: "failed" as const, reason: "Not signed in", workspaceId: "w1" }),
+    async () => ({ status: "failed" as const, reason: "Archived", archived: true }),
+    async () => ({ status: "created" as const, key: "page", agentId: "a", workspaceId: "w2" }),
+  ];
+  const send = (input: (typeof sent)[number]) => {
+    sent.push(input);
+    return replies[sent.length - 1]();
+  };
+  const submit = (state: BriefState) => submitBrief(state, undefined, send, (next) => kept.push(next));
+  await assert.rejects(submit(fresh), /connection lost/);
+  await assert.rejects(
+    submit({ ...fresh, brief: "A bigger ferry page" }),
+    (error) => error instanceof DispatchFailure && error.workspaceId === "w1",
+  );
+  assert.deepEqual(kept, []);
+  const result = await submit(fresh);
+  assert.equal(result.workspaceId, "w2");
+  const keys = sent.map((input) => input.newWorkspace?.key);
+  assert.deepEqual(keys.slice(0, 3), Array(3).fill(fresh.newWorkspace?.key));
+  assert.notEqual(keys[3], keys[0]);
+  assert.deepEqual(kept, [{ project: "ferry", key: keys[3] }]);
+  assert.ok(sent.every((input) => input.workspaceId === undefined));
+});
+
+test("every project is offered, with its open workspaces in recent order", () => {
+  const project = (projectId: string, projectDisplayName: string) => ({ projectId, projectDisplayName });
+  assert.deepEqual(
+    destinations(
+      [project("p", "Plain"), project("f", "Ferry"), project("t", "Travel")],
+      [
+        { id: "2", project: "t", name: "Studio" },
+        { id: "1", project: "f", name: "Summer" },
+        { id: "3", project: "t", name: "Winter" },
+      ],
+    ),
+    [
+      { id: "t", label: "Travel", workspaces: [{ id: "2", label: "Studio" }, { id: "3", label: "Winter" }] },
+      { id: "f", label: "Ferry", workspaces: [{ id: "1", label: "Summer" }] },
+      { id: "p", label: "Plain", workspaces: [] },
+    ],
+  );
+});
+
+test("a project clears the workspace and chat, and choosing it again changes nothing", () => {
+  const open: BriefState = { brief: "A ferry page", workspaceId: "studio", agentId: "chat", project: "ferry" };
+  assert.equal(chooseProject(open, "ferry"), open);
+  const moved = chooseProject(open, "plain");
+  assert.deepEqual(moved, { brief: "A ferry page", project: "plain" });
+  const fresh = startIn(open, "ferry");
+  assert.equal(fresh.project, "ferry");
+  assert.equal(chooseProject(fresh, "plain").newWorkspace, undefined);
+});
+
+test("a workspace that was made stays the target until another new one is asked for", async () => {
+  const fresh = startIn({ brief: "A ferry page" }, "ferry");
+  const { project, key } = fresh.newWorkspace!;
+  const made: BriefState = { ...fresh, newWorkspace: { project, key, made: "w1" } };
+  const sent: { newWorkspace?: unknown }[] = [];
+  await submitBrief(made, undefined, async (input) => {
+    sent.push(input);
+    return { status: "created", key: "page", agentId: "a", workspaceId: "w1" };
+  });
+  assert.deepEqual(sent[0].newWorkspace, { project, key });
+  const next = startIn(made, "ferry").newWorkspace!;
+  assert.notEqual(next.key, key);
+  assert.equal(next.made, undefined);
+});
+
+test("every type offers four examples, each with its own picture", () => {
+  for (const { examples } of Object.values(formatTable)) {
+    assert.equal(examples.length, 4);
+    for (const field of ["art", "title", "prompt"] as const)
+      assert.equal(new Set(examples.map((example) => example[field])).size, 4);
+  }
+});

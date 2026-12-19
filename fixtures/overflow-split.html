@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Wayfarer split sign-in</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #203531; background: #f5f5f2; font: 16px/20px system-ui; }
+    header { height: 328px; padding: 64px; }
+    h1 { font: 600 56px/62px system-ui; margin: 24px 0 0; }
+    main { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; padding: 0 64px; align-items: start; }
+    aside { height: 440px; background: linear-gradient(150deg, #efd09b 55%, #638775 55%); }
+    section { display: grid; gap: 16px; padding: 32px; background: white; }
+    .intro { height: 72px; font: 600 28px/32px system-ui; }
+    .field { height: 72px; border-bottom: 1px solid #ccc; }
+    .action { height: 48px; padding: 14px; text-align: center; background: #167970; color: white; }
+    .divider { font: 12px/14px system-ui; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>WAYFARER<h1>Make room<br>for wonder.</h1></header>
+  <main>
+    <aside></aside>
+    <section>
+      <div class="intro">Sign in</div>
+      <div class="field">Email address</div>
+      <div class="field">Password</div>
+      <div>Remember me</div>
+      <div class="action">Continue</div>
+      <div class="divider">OR</div>
+      <div class="action">Continue with a passkey</div>
+      <footer>Create an account</footer>
+    </section>
+  </main>
+</body>
+</html>

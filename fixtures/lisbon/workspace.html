@@ -1,0 +1,2801 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>A · Artifacts tab · Paseo</title>
+    <style>
+:root {
+  --split: 48%;
+  --space: 8px;
+  --inset: 24px;
+  --accent: #214fcc;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+body {
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+main {
+  --bg: #dedbd3;
+  --side: #d4d1c9;
+  --raised: #eae8e2;
+  --fg: #1c1b19;
+  --sub: #5b5851;
+  --line: #c4c1b8;
+  --hover: #0001;
+  --bubble: #c9c6be;
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--bg);
+}
+.dark {
+  --bg: #202123;
+  --side: #191a1c;
+  --raised: #2c2e30;
+  --fg: #f5f4f0;
+  --sub: #b2b3b6;
+  --line: #414245;
+  --hover: #fff1;
+  --bubble: #393b40;
+  color-scheme: dark;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  min-width: 0;
+}
+button,
+select {
+  cursor: pointer;
+}
+button,
+header,
+.row,
+.bar,
+.tools,
+footer,
+aside div,
+.search,
+.ref {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+}
+button,
+select {
+  border-radius: 6px;
+  padding: calc(var(--space) - 2px) var(--space);
+  font-size: 13px;
+  text-align: left;
+  line-height: 1.35;
+}
+button:hover {
+  background: var(--hover);
+}
+button:active {
+  transform: translateY(1px);
+}
+:focus-visible {
+  outline: 2px solid #4987e9;
+  outline-offset: -2px;
+}
+button.on,
+.on,
+select,
+.search {
+  background: var(--raised);
+}
+select,
+input,
+.search,
+textarea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+select {
+  padding: 4px;
+}
+svg:not(.scene):not(.route > svg) {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  flex: none;
+}
+i {
+  flex: 1;
+}
+b {
+  font-weight: 550;
+}
+small,
+.muted,
+footer {
+  font-size: 12px;
+  color: var(--sub);
+}
+small {
+  display: block;
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+header,
+.bar,
+.tools,
+footer {
+  padding: 3px var(--space);
+  border-bottom: 1px solid var(--line);
+  min-height: 36px;
+  flex: none;
+  gap: 4px;
+}
+header {
+  gap: 6px;
+}
+footer {
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+  padding-inline: 14px;
+}
+aside,
+.main,
+.thread,
+.editor,
+.library {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+aside {
+  width: 218px;
+  flex: none;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 0 8px;
+  color: var(--sub);
+}
+aside > button,
+aside > div {
+  font-size: 14px;
+  padding: var(--space);
+}
+aside small {
+  padding: 24px 8px 8px;
+}
+aside > button.on {
+  background: var(--hover);
+  color: var(--fg);
+}
+em {
+  font: 11px/17px system-ui;
+  text-align: center;
+  width: 17px;
+  flex: none;
+  border-radius: 4px;
+  background: #457769;
+  color: white;
+}
+aside button:nth-child(7) em {
+  background: #99605a;
+}
+aside button:nth-child(8) em {
+  background: #4d5882;
+}
+.main,
+.work,
+.editor,
+.library,
+.log,
+.stage {
+  flex: 1;
+  min-height: 0;
+}
+.work {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+.thread {
+  width: var(--split);
+  flex: none;
+}
+.bar b {
+  display: flex;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.divider {
+  width: 1px;
+  background: var(--line);
+  position: relative;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+}
+.divider:before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.divider:hover {
+  background: #5183ed;
+}
+.log {
+  overflow: auto;
+  padding: 24px 21px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.bubble,
+.answer,
+.log p,
+.log > small,
+.link {
+  margin: 0 0 20px;
+}
+.bubble {
+  margin-left: auto;
+  background: var(--bubble);
+  padding: 12px 15px;
+  border-radius: 16px;
+  max-width: 88%;
+  width: fit-content;
+  white-space: pre-line;
+}
+.log > small,
+.link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.link,
+.compose,
+.inspector,
+.modal {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.link {
+  padding: 10px;
+  width: 100%;
+}
+.link:hover {
+  background: var(--raised);
+  border-color: var(--sub);
+}
+.mini {
+  height: 54px;
+  width: 72px;
+  border-radius: 6px;
+  overflow: hidden;
+  flex: none;
+}
+.link small {
+  margin-top: 4px;
+}
+.compose {
+  margin: 14px;
+  padding: 12px;
+  max-height: 45%;
+  overflow: auto;
+  font-size: 12px;
+}
+textarea {
+  resize: vertical;
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  min-height: 62px;
+}
+.compose textarea,
+.search input {
+  border: 0;
+  resize: none;
+  padding: 4px;
+  background: none;
+}
+.primary,
+.primary:hover {
+  background: var(--fg);
+  color: var(--bg);
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 9px;
+}
+.primary:hover {
+  opacity: 0.85;
+}
+.ref {
+  background: var(--hover);
+  padding: 5px;
+  border-radius: 8px;
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.ref button {
+  margin-left: auto;
+}
+.warning {
+  padding: 13px;
+  background: #ffd9be;
+  color: #69270e;
+  border-radius: 12px;
+}
+.warning button {
+  margin-top: 8px;
+}
+.editor {
+  position: relative;
+  container-type: inline-size;
+}
+.tools {
+  background: var(--raised);
+  padding: 5px 10px;
+}
+.tools .on {
+  background: var(--bubble);
+}
+.stage {
+  overflow: auto;
+  background: radial-gradient(var(--line) 0.85px, transparent 1px) 0 0/16px 16px;
+  padding: var(--inset);
+}
+.badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: white;
+  font: 700 9px/21px system-ui;
+  min-width: 33px;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+aside > button {
+  font-size: 13px;
+}
+main.focus .editor {
+  max-width: 100%;
+}
+.editor {
+  overflow: hidden;
+}
+.editor .bar {
+  padding-left: 12px;
+}
+.editor .bar b {
+  padding-left: 2px;
+}
+.editor footer {
+  font-size: 12px;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.formula,
+.filters,
+.record {
+  padding: 8px 14px;
+  gap: 12px;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+}
+.formula input,
+.filters input,
+.record input,
+.speaker input {
+  padding: 5px 8px;
+  font-size: 13px;
+  background: var(--bg);
+}
+.formula input {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+.formula b {
+  width: 52px;
+  font-size: 13px;
+}
+.formula em {
+  background: none;
+  color: var(--sub);
+  font: italic 16px Georgia;
+}
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+td,
+th {
+  padding: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+th {
+  padding: 5px 8px;
+  font-size: 12px;
+  background: var(--side);
+  color: var(--sub);
+  font-weight: 500;
+}
+th:first-child {
+  width: 35px;
+  text-align: center;
+}
+td button {
+  border-radius: 0;
+  width: 100%;
+  padding: 8px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.book,
+.data {
+  background: var(--raised);
+}
+.book {
+  background:
+    linear-gradient(var(--line) 1px, transparent 1px) 0 0/100% 34px,
+    linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0/126px 100%,
+    var(--raised);
+}
+.book table {
+  background: var(--raised);
+}
+.book td:not(:nth-child(2)) button {
+  justify-content: end;
+}
+.book tbody tr:first-child td {
+  background: #175745;
+  color: white;
+  font-weight: 600;
+  text-align: right;
+  padding: 10px 14px;
+}
+.book tbody tr:first-child td:nth-child(2) {
+  text-align: left;
+}
+.book td button {
+  padding-block: 7px;
+}
+.book tbody tr:last-child td {
+  background: #dcece4;
+  color: #164336;
+}
+.book tbody tr:last-child button {
+  font-weight: 650;
+}
+.book .marked {
+  background: #bddbc9;
+  color: #124633;
+}
+.book .over {
+  background: #fce5db;
+  color: #a13816;
+}
+.book .selected {
+  outline: 2px solid #269761;
+  outline-offset: -2px;
+  position: relative;
+}
+.selected:after {
+  content: "";
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  background: #269761;
+}
+.chart {
+  margin: 22px auto;
+  background: var(--raised);
+  box-shadow: 0 2px 8px #0001;
+  padding: 18px 22px;
+  width: min(92%, 820px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.chart .row {
+  margin-bottom: 12px;
+}
+.chart small:before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: #b0c6c0;
+  margin-right: 5px;
+}
+.chart small:last-child:before,
+.chart button b + b {
+  background: #258864;
+}
+.chart button {
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  gap: 10px;
+  padding: 6px 0;
+}
+.chart button span {
+  width: 116px;
+}
+.chart button div {
+  flex: 1;
+}
+.chart button b {
+  display: block;
+  height: 6px;
+  background: #b0c6c0;
+  margin: 1px 0;
+  border-radius: 0 2px 2px 0;
+}
+.chart button div + span {
+  width: 46px;
+}
+.data th {
+  text-align: left;
+  padding: 10px 12px;
+}
+.data td {
+  border-right: 0;
+}
+.data button {
+  padding: 12px;
+  min-height: 44px;
+}
+.data .f1 {
+  font-weight: 550;
+}
+.data .chosen {
+  background: #dbe9fd;
+  color: #19386a;
+}
+.data .f3,
+.data .f4 {
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.data p {
+  padding: 24px;
+}
+.record {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.record input {
+  max-width: 145px;
+}
+.filters button {
+  border: 1px solid var(--line);
+}
+.filters .on {
+  background: #fbe4ba;
+  color: #7a4204;
+}
+.tag,
+.missing {
+  font: 500 11px/20px system-ui;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #d9e3fa;
+  color: #254580;
+}
+.t0 {
+  background: #f5dfcd;
+  color: #873e1c;
+}
+.t1 {
+  background: #d3eae2;
+  color: #185642;
+}
+.t2 {
+  background: #e9dff5;
+  color: #5c3c82;
+}
+.t3 {
+  background: #f3d6df;
+  color: #853d50;
+}
+.missing {
+  color: #965709;
+  background: #ffebbd;
+}
+pre {
+  margin: 0;
+  padding: 22px;
+  font:
+    13px/2 ui-monospace,
+    monospace;
+  background: var(--raised);
+}
+.strip {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+.strip button {
+  padding: 2px;
+  width: calc((100% - 50px) / 6);
+  min-width: 92px;
+  max-width: 180px;
+  flex: none;
+  display: block;
+  border-radius: 4px;
+  font-size: 11px;
+  text-align: center;
+}
+.strip .active {
+  outline: 2px solid #4272cd;
+  background: var(--raised);
+}
+.deck {
+  display: grid;
+  place-items: center;
+  padding: 22px;
+}
+.frame {
+  width: min(100%, calc((100dvh - 400px) * 1.77));
+  min-width: min(520px, 100%);
+  box-shadow: 0 5px 20px #0002;
+}
+.poster {
+  container-type: inline-size;
+  aspect-ratio: 16/9;
+  background: #99d8ef;
+  position: relative;
+  overflow: hidden;
+  color: #112e59;
+  width: 100%;
+}
+.poster .art {
+  position: absolute;
+  inset: 0;
+}
+.scene {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.poster .scene {
+  position: absolute;
+  bottom: 0;
+  height: 64%;
+  width: 122%;
+  right: 0;
+}
+.copy {
+  position: absolute;
+  left: 6%;
+  top: 9%;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 1cqw;
+}
+.copy strong {
+  font: 700 16cqw/0.97 Georgia;
+  letter-spacing: -0.075em;
+  overflow-wrap: anywhere;
+  max-width: 85cqw;
+}
+.copy span,
+.poster > b {
+  font: 600 1.8cqw/1.45 system-ui;
+  letter-spacing: 0.03em;
+}
+.copy span:first-child {
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 1.5cqw;
+}
+.poster > b {
+  position: absolute;
+  right: 6%;
+  top: 9%;
+}
+.poster:not(.p0) strong {
+  font-size: 7.5cqw;
+  max-width: 72cqw;
+}
+.p1 .art {
+  filter: hue-rotate(-31deg);
+}
+.p1 {
+  background: #99efdf;
+}
+.p2 .art {
+  filter: hue-rotate(150deg);
+}
+.p2 {
+  background: #ffc2cb;
+}
+.p3 .art {
+  filter: hue-rotate(24deg);
+}
+.p3 {
+  background: #b0ceff;
+}
+.p4 .art {
+  filter: hue-rotate(-65deg);
+}
+.p4 {
+  background: #abf3ae;
+}
+.p5 {
+  background: #163d78;
+  color: white;
+}
+.p5 .art {
+  opacity: 0.42;
+}
+.poster:not(.p0) .art {
+  top: 50%;
+  background: linear-gradient(#99d8ef, #99d8ef);
+}
+.poster:not(.p0) .scene {
+  height: 100%;
+}
+.pager {
+  justify-content: center;
+  font-size: 13px;
+  padding: 5px;
+}
+[data-do="next"] svg {
+  transform: rotate(180deg);
+}
+.speaker {
+  display: grid;
+  gap: 9px;
+  background: var(--raised);
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+.speaker label {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  align-items: baseline;
+  font-size: 13px;
+  color: var(--sub);
+}
+.speaker textarea,
+.speaker input {
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+}
+.presenting .stage {
+  background: #101112;
+  padding: 0;
+}
+.presenting .frame {
+  width: min(100%, calc((100dvh - 44px) * 1.77));
+}
+.reading {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.reading nav {
+  width: 170px;
+  overflow: auto;
+  background: var(--side);
+  flex: none;
+  padding: 15px 8px;
+}
+nav b {
+  display: block;
+  padding: 6px 8px;
+}
+nav button {
+  margin-top: 4px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.paper {
+  background: var(--side);
+  padding: 24px;
+}
+.paper article {
+  background: #fffef9;
+  color: #253239;
+  max-width: 770px;
+  margin: auto;
+  box-shadow: 0 2px 8px #0002;
+  padding: clamp(24px, 6cqw, 78px);
+  min-height: 100%;
+  font:
+    17px/1.58 Georgia,
+    serif;
+  overflow-wrap: anywhere;
+}
+.folio {
+  display: flex;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #93a394;
+  color: #38564a;
+  font: 600 12px system-ui;
+}
+.paper h1 {
+  font: normal clamp(32px, 5.4cqw, 54px)/1.1 Georgia;
+  letter-spacing: -0.05em;
+  margin: 22px 0 6px;
+}
+.byline {
+  font: 14px system-ui;
+  color: #58635d;
+}
+.frieze {
+  margin: 22px 0;
+  height: clamp(100px, 16cqw, 160px);
+  overflow: hidden;
+}
+.frieze svg {
+  height: 126%;
+  transform: translateY(-18%);
+}
+.paper h2 {
+  font: 600 23px Georgia;
+  letter-spacing: -0.025em;
+  margin: 24px 0 8px;
+}
+.paper p {
+  margin: 0 0 10px;
+}
+.paper section {
+  position: relative;
+}
+.paper .current:before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  width: 3px;
+  top: 2px;
+  bottom: 2px;
+  background: #4a78b8;
+}
+.paper [contenteditable]:focus {
+  outline: none;
+}
+.paper ::selection {
+  background: #c7dbf7;
+}
+@container (max-width:570px) {
+  .tools {
+    gap: 2px;
+    padding: 4px;
+  }
+  .tools button {
+    font-size: 12px;
+    padding: 6px;
+    gap: 3px;
+  }
+  .tools button svg {
+    display: none;
+  }
+  .filters,
+  .record {
+    gap: 4px;
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+  .filters input {
+    width: 142px;
+  }
+  .chart {
+    padding: 12px;
+  }
+  .chart button span {
+    width: 100px;
+  }
+  .chart small {
+    font-size: 10px;
+  }
+  .chart strong {
+    font-size: 12px;
+  }
+  .paper {
+    padding: 10px;
+  }
+  .reading {
+    flex-direction: column;
+  }
+  .reading nav {
+    width: auto;
+    max-height: 120px;
+  }
+  .speaker label {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .deck {
+    padding: 10px;
+  }
+}
+@media (max-width: 1080px) {
+  aside {
+    display: none;
+  }
+  .wide,
+  header [data-do="side"] {
+    display: none;
+  }
+}
+@media (max-width: 780px) {
+  .divider,
+  .talking .editor {
+    display: none;
+  }
+  .thread {
+    width: 100%;
+  }
+  header select {
+    max-width: 46vw;
+  }
+}
+.deck {
+  container-type: size;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.deck .frame,
+.presenting .deck .frame {
+  min-width: 0;
+  width: min(100cqw, 177.7cqh);
+}
+.poster.p1 {
+  background: #fff3d2;
+  color: #922f13;
+}
+.poster.p2 {
+  background: #163884;
+  color: white;
+}
+.poster.p3 {
+  background: #99d8ef;
+}
+.poster.p4 {
+  background: #eee8cf;
+  color: #143c34;
+}
+.poster.p5 {
+  background: #122c58;
+}
+.poster:not(.p0) .art {
+  background: none;
+  filter: none;
+  opacity: 1;
+}
+.poster.p3 .scene {
+  width: 100%;
+  height: 118%;
+}
+.agenda,
+.costs {
+  display: flex;
+  flex-direction: column;
+  font: 2.2cqw system-ui;
+  padding: 0 6cqw;
+  gap: 1cqw;
+}
+.agenda span,
+.costs span {
+  display: flex;
+  gap: 7cqw;
+  border-top: 0.15cqw solid;
+  padding: 1.2cqw 0;
+}
+.costs {
+  flex-direction: row;
+  gap: 0;
+  margin-top: 5cqw;
+}
+.costs span {
+  flex: 1;
+  flex-direction: column;
+  gap: 0.4cqw;
+  color: #a7d9f5;
+}
+.costs b {
+  font: 5.8cqw Georgia;
+  color: white;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  transform: rotate(-7deg) scale(1.18);
+  margin-top: 7cqw;
+}
+.tiles u {
+  aspect-ratio: 1;
+  background:
+    radial-gradient(circle at center, #ffcb49 14%, transparent 15%),
+    repeating-conic-gradient(
+      from 45deg,
+      #fdf8e6 0deg 45deg,
+      #548edf 45deg 90deg
+    );
+  border: 0.24cqw solid #163884;
+}
+.rail {
+  display: flex;
+  gap: 3cqw;
+  align-items: center;
+  font: 5cqw Georgia;
+  margin: 5cqw 6cqw 2cqw;
+}
+.rail hr {
+  flex: 1;
+  border: 0;
+  border-top: 0.5cqw dashed #ca532c;
+}
+.stations {
+  font: 2.2cqw monospace;
+  margin-inline: 6cqw;
+  text-align: center;
+  white-space: pre;
+}
+@container (max-width:570px) {
+  .data th:first-child,
+  .book th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+  .chart .row {
+    gap: 5px;
+  }
+}
+
+.design {
+  article {
+    background: white;
+    color: #16254a;
+    border-radius: 12px;
+    box-shadow:
+      0 2px 4px #10172613,
+      0 12px 32px #10172612;
+    min-width: 310px;
+    max-width: 800px;
+    margin: auto;
+    overflow: hidden;
+    color-scheme: light;
+  }
+  .hero,
+  .cover {
+    position: relative;
+    height: clamp(158px, 25cqw, 221px);
+    overflow: hidden;
+  }
+  .scene {
+    height: 100%;
+    width: 100%;
+    display: block;
+  }
+  .scene0 {
+    filter: hue-rotate(-28deg);
+  }
+  .scene2 {
+    filter: hue-rotate(24deg);
+  }
+  .scene3 {
+    filter: hue-rotate(150deg);
+  }
+  .city {
+    position: absolute;
+    left: 4%;
+    top: 11%;
+    font-size: 13px;
+    font-weight: 550;
+    color: #102e60;
+    letter-spacing: 0.03em;
+  }
+  .city b {
+    font-size: 10px;
+    letter-spacing: 0.19em;
+  }
+  .city h1,
+  .cover strong {
+    font:
+      bold clamp(46px, 8cqw, 76px)/0.98 Georgia,
+      serif;
+    letter-spacing: -0.065em;
+    margin: 2px 0 9px;
+  }
+  .days {
+    display: flex;
+    border-bottom: 1px solid #dfe5ee;
+  }
+  .days button {
+    flex: 1;
+    display: block;
+    padding: 15px 2px;
+    text-align: center;
+    border-radius: 0;
+    font-weight: 600;
+    border-bottom: 3px solid transparent;
+  }
+  .days small,
+  article small {
+    color: #65718a;
+    font-weight: 400;
+    margin-bottom: 2px;
+  }
+  .days button.active {
+    color: var(--accent);
+    border-color: currentColor;
+    background: #f2f6ff;
+  }
+  .schedule {
+    padding: 18px 5% 24px;
+  }
+  .schedule h2 {
+    font: bold 29px Georgia;
+    letter-spacing: -0.04em;
+  }
+  .schedule .row {
+    gap: 2px;
+    margin-bottom: 10px;
+  }
+  .schedule .active,
+  article button:hover {
+    background: #eaf0ff;
+    color: var(--accent);
+  }
+  .stop {
+    width: 100%;
+    gap: 16px;
+    position: relative;
+    padding: 11px 8px;
+    font-size: 15px;
+  }
+  .stop time {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    width: 38px;
+    flex: none;
+  }
+  .stop small {
+    margin: 3px 0 0;
+  }
+  .number {
+    background: #eaf0ff;
+    color: var(--accent);
+    border-radius: 50%;
+    width: 24px;
+    line-height: 24px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 650;
+    flex: none;
+  }
+  .stop:not(:last-child):after {
+    content: "";
+    position: absolute;
+    width: 1px;
+    height: calc(100% - 24px);
+    top: calc(50% + 12px);
+    left: 74px;
+    background: #cedaf3;
+  }
+  .stop svg {
+    color: #7787a3;
+  }
+  .target {
+    outline: 2px solid var(--accent);
+    background: #f0f5ff;
+  }
+  .route {
+    position: relative;
+    height: 330px;
+    overflow: hidden;
+    border-radius: 10px;
+  }
+  .route svg {
+    width: 100%;
+    height: 100%;
+  }
+  .route button {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    background: var(--accent);
+    color: white;
+    width: 28px;
+    height: 28px;
+    border-radius: 100%;
+    justify-content: center;
+  }
+  .route span {
+    position: absolute;
+    top: 30px;
+    background: white;
+    box-shadow: 0 1px 6px #0002;
+    color: #152349;
+    border-radius: 5px;
+    padding: 3px;
+    text-align: center;
+    font-size: 11px;
+    width: min(100px, 23cqw);
+  }
+  .inspector,
+  .modal {
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 12px 48px #0003;
+    overflow: auto;
+  }
+  .inspector {
+    position: absolute;
+    bottom: 52px;
+    right: 16px;
+    width: min(340px, 94%);
+    max-height: 70%;
+    z-index: 3;
+  }
+  .city {
+    top: 7%;
+    left: 3.5%;
+    font-size: 12px;
+  }
+  .city h1 {
+    font-size: clamp(40px, 7cqw, 65px);
+    margin: 0 0 4px;
+  }
+  .companion {
+    display: none;
+  }
+  @container (min-width:960px) {
+    article {
+      max-width: 1080px;
+    }
+    .spread:has(.companion) {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 30px;
+      align-items: center;
+    }
+    .companion {
+      display: block;
+    }
+    .hero {
+      height: 246px;
+    }
+  }
+}
+header,
+.tabstrip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  padding: 0 10px;
+}
+header {
+  padding-inline: 13px;
+  color: var(--sub);
+}
+header > b {
+  color: var(--fg);
+  font-size: 14px;
+}
+.host,
+.wide {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.host {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+header > button,
+.tabstrip > button {
+  padding: 4px;
+  color: var(--sub);
+}
+.tabstrip {
+  gap: 3px;
+  padding: 0 6px;
+}
+.tablist {
+  display: flex;
+  min-width: 0;
+  gap: 3px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.tablist button {
+  flex: 0 1 auto;
+  color: var(--sub);
+  gap: 5px;
+  white-space: nowrap;
+  max-width: 176px;
+  font-weight: 400;
+  padding: 6px 9px;
+}
+.tablist button.active {
+  background: var(--raised);
+  color: var(--fg);
+}
+.tablist button svg {
+  width: 14px;
+  height: 14px;
+}
+.tabstrip > button {
+  opacity: 0.7;
+}
+svg path[d^="M4 12h.2"] {
+  stroke-width: 3;
+}
+.thread,
+.editor {
+  display: flex;
+  flex-direction: column;
+}
+.solo .thread {
+  width: 100%;
+}
+.plugin {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tools {
+  min-height: 41px;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+}
+.tools select {
+  max-width: 36%;
+  padding: 4px 7px;
+  background: var(--bg);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tools button {
+  gap: 5px;
+  padding: 6px;
+}
+.rule {
+  height: 20px;
+  border-left: 1px solid var(--line);
+  margin: 0 4px;
+}
+.log {
+  padding: 26px 24px;
+  line-height: 1.65;
+}
+.bubble {
+  max-width: 78%;
+}
+.log .link {
+  width: min(400px, 100%);
+  padding: 10px 14px;
+}
+.mini {
+  width: 87px;
+  height: 52px;
+}
+.compose {
+  margin: 8px 16px 16px;
+  padding: 11px 15px;
+}
+.compose .row {
+  gap: 12px;
+}
+.compose textarea {
+  min-height: 46px;
+}
+.compose .primary {
+  background: #a64613;
+  color: white;
+  border-radius: 50%;
+  padding: 7px;
+}
+.chips {
+  display: flex;
+  gap: 7px;
+  padding: 0 16px;
+}
+.chips button {
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  padding: 6px 11px;
+  font-size: 12px;
+}
+.chips button + button {
+  color: #a35340;
+  gap: 4px;
+}
+.chips span {
+  color: #44754c;
+}
+.ref button {
+  margin: 0;
+}
+.ref button + button {
+  margin-left: auto;
+}
+.shade {
+  position: fixed;
+  inset: 0;
+  background: #12162224;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+}
+.popup {
+  width: min(380px, 92vw);
+  padding: 16px;
+  background: var(--raised);
+  box-shadow: 0 16px 44px #0003;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.popup .row {
+  margin-bottom: 12px;
+}
+.popup > button {
+  width: 100%;
+  padding: 10px;
+}
+.popup > button.on {
+  background: var(--hover);
+}
+.readme {
+  background: var(--raised);
+  padding: 40px;
+  flex: 1;
+}
+.readme h1,
+.readme h2 {
+  margin: 20px 0;
+}
+.design .inspector {
+  background: var(--raised);
+}
+.design .inspector textarea {
+  min-height: 82px;
+}
+.design .inspector p {
+  margin: 0;
+}
+.design .route > svg {
+  width: 100%;
+  height: 100%;
+}
+.design .scene {
+  width: 100%;
+  height: 100%;
+}
+.design .companion {
+  display: none;
+}
+@container (min-width:960px) {
+  .design .companion {
+    display: block;
+  }
+}
+@container (max-width:560px) {
+  .tools button {
+    font-size: 12px;
+    padding: 5px 4px;
+  }
+  .tools button svg {
+    display: block;
+  }
+  .tools {
+    gap: 2px;
+  }
+  .tools select {
+    max-width: 31%;
+  }
+  .design {
+    padding: 10px;
+  }
+  .design .city h1 {
+    font-size: clamp(25px, 8cqw, 42px);
+  }
+  .design .city {
+    font-size: 10px;
+  }
+  .design .stop {
+    gap: 8px;
+    font-size: 13px;
+  }
+  .design .stop:not(:last-child):after {
+    left: 66px;
+  }
+  .design .days button {
+    font-size: 11px;
+  }
+}
+@media (max-width: 1080px) {
+  .wide {
+    display: none;
+  }
+}
+@media (max-width: 780px) {
+  .solo .editor {
+    display: flex;
+  }
+  header {
+    gap: 4px;
+    padding: 0 6px;
+  }
+  header > span {
+    display: none;
+  }
+  .tablist button {
+    padding-inline: 5px;
+  }
+}
+#markdown {
+  flex: 1;
+  padding: 32px;
+  font:
+    15px/1.7 ui-monospace,
+    monospace;
+  background: var(--raised);
+  border: none;
+  border-radius: 0;
+}
+.readme {
+  overflow: auto;
+}
+.log .answer {
+  white-space: pre-line;
+}
+@media (max-width: 780px) {
+  .tools {
+    min-height: 40px;
+  }
+  .tools .rule {
+    display: none;
+  }
+  .editor .tools [data-do="ask"] {
+    font-size: 0;
+    gap: 0;
+  }
+  .editor .tools [data-do="reset"] {
+    font-size: 11px;
+  }
+}
+@media (max-width: 780px) {
+  .tablist button {
+    flex: none;
+    max-width: 155px;
+  }
+  .tabstrip [data-do="focus"],
+  .tabstrip [data-do="maximize"] {
+    display: none;
+  }
+}
+</style>
+  </head>
+  <body data-board="workspace">
+    <main data-art-id="workspace"></main>
+    <script>
+"use strict";
+const root = document.querySelector("main");
+if (!root) throw Error("Missing workspace");
+const board = document.body.dataset.board;
+const paths = {
+  more: "M4 12h.2m7.7 0h.2m7.7 0h.2",
+  restore: "M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5",
+  file: "M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6",
+  commit: "M2 12h6m8 0h6M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+  shield: "M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4",
+  mic: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0m-7 7v4",
+  spark:
+    "M12 2v20M2 12h20M5 5l14 14M5 19L19 5M3 8l18 8M8 3l8 18M16 3L8 21M21 8L3 16",
+
+  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  side: "M3 4h18v16H3zM9 4v16",
+  plus: "M12 5v14M5 12h14",
+  x: "M6 6l12 12M18 6L6 18",
+  send: "M12 19V5m-6 6 6-6 6 6",
+  back: "M20 12H4m7-7-7 7 7 7",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+  chat: "M20 11a8 8 0 0 1-11 8l-6 2 2-6A8.2 8.2 0 1 1 20 11Z",
+  select: "M4 3l16 8-7 2-3 7Z",
+  play: "M6 3v18l14-9Z",
+  expand: "M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4",
+  undo: "M9 5l-6 6 6 6M3 11h12q6 0 6 8",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
+  tune: "M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  moon: "M20 15A9 9 0 0 1 9 4a8 8 0 0 0 11 11Z",
+  check: "M4 12l5 5L20 6",
+  down: "M6 9l6 6 6-6",
+  map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15m6-12v15",
+  list: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
+  pin: "M19 10q0 5-7 11-7-6-7-11a7 7 0 1 1 14 0M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  pencil: "M4 16 17 3l4 4-13 13-5 1ZM14 6l4 4",
+  branch:
+    "M6 4v12m0-2q12 0 12-7M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  bot: "M4 8h16v11H4zm8 0V4H9m0 8v3m6-3v3M2 12v3m20-3v3",
+  layers: "M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5",
+};
+/** @param {string} s */
+function esc(s) {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+/** @param {string} name */
+function icon(name) {
+  return name
+    ? `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[/** @type {keyof typeof paths} */ (name)]}"/></svg>`
+    : "";
+}
+/** @param {string} action @param {string} title */
+function btn(action, title, i = "", label = "", cls = "") {
+  return `<button data-do="${action}" aria-label="${esc(title)}" title="${esc(title)}" class="${cls}">${icon(i)}${label}</button>`;
+}
+function panorama(day = 1) {
+  let houses = "";
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < 16; i++) {
+      const x = 225 + i * 39 + j * 9,
+        y = 138 + j * 34 - Math.sin(i * 0.49 + j * 0.32) * 24 - ((i * 13) % 17);
+      const c = ["#fff6db", "#ffa994", "#ffcc56", "#fef2d1", "#8dcac8"][
+        (i * 3 + j) % 5
+      ];
+      houses += `<g transform="translate(${x},${y})"><path fill="${c}" d="M0 0h42v76H0z"/><path fill="#e75532" d="M-3 0l10-9h27l10 9z"/><path fill="#16365e" opacity=".17" d="M31 0h11v60H31z"/><path fill="#184475" d="M6 7h5v10H6zm12 0h5v10h-5zM6 25h5v10H6zm12 0h5v10h-5z"/><path stroke="#153965" d="M3 15h24v5H3z"/></g>`;
+    }
+  return `<svg class="scene scene${day}" viewBox="0 0 800 230" preserveAspectRatio="none" aria-hidden="true">
+<path fill="#99d8ef" d="M0 0h800v230H0z"/><circle cx="608" cy="65" r="43" fill="#fff7cf"/>
+<g transform="translate(0 64) scale(1 .72)"><path fill="#609bbd" d="M0 136Q94 102 170 133T370 120T580 109T800 94V230H0Z"/>
+<path fill="#147ba6" d="M0 142H800V230H0Z"/>
+<path stroke="#b9e6eb" stroke-width="2" d="M0 156h82m22 7h67m-121 21h31m-73 12h87m6 14h94m-45-28h88M5 220h48"/>
+<path transform="translate(0 82) scale(.86 .43)" stroke="#c64333" stroke-width="3" fill="none" d="M0 126l345-21M100 143V74h8v69M306 142V63h7v79M0 110Q70 109 104 76Q200 141 309 65L400 90M100 87h8m-8 13h8"/>
+<path fill="#fff9e9" d="M118 198l24-36v36zm27 0v-23l12 23zM378 49q14-14 27-8 17-24 38 0 10-2 18 8z"/>
+<path d="M114 201h47l-7 6h-34Z" fill="#1a3a68"/>
+<path d="M270 45l9 4 8-7m13-9 6 4 7-5M534 62l7 4 9-7" fill="none" stroke="#123659" stroke-width="2"/>
+</g>${houses}
+<g transform="translate(430 0)"><path fill="#fff6db" d="M0 156V91h11V67h10v24h14V77h38v14h14V67h11v24h12v65Z"/><path fill="#356594" d="M32 79q1-32 22-32t22 32zM50 48V35h8v13ZM8 68l8-16 8 16zm76 0 8-16 9 16z"/><path fill="#1d4573" d="M49 95h10v17H49zm-36 4h6v11h-6zm77 0h6v11h-6z"/></g>
+<path fill="#103d4b" d="M180 230q-18-50 20-43 0-31 30-25 12-32 29-8 25-6 25 20 43-10 43 56zM698 230q-19-67 30-72-14-49 23-52 24-36 49-10v134z"/>
+<path fill="#102c58" d="M308 230l492-52v52z"/>
+<g transform="translate(554 129) rotate(-6)"><path stroke="#122c56" stroke-width="3" fill="none" d="M70 0l-22-25 19-9 20 12-17 22M-55-16l321-50"/>
+<rect width="142" height="83" rx="12" fill="#ffbc16" stroke="#132f50" stroke-width="3"/><path fill="#fff6df" d="M1 9h139v39H1z"/><path fill="#19364d" d="M-4 8Q-3-3 10-3h119q15 0 16 11zm10 6h14v28H6zm19 0h14v28H25zm19 0h14v28H44zm19 0h14v28H63zm22 0h14v28H85zm19 0h28v28h-28zM0 75h142v9H0Z"/><path fill="#e39514" d="M1 48h78v27H1z"/><circle cx="110" cy="62" r="7" fill="#fffde5" stroke="#153052" stroke-width="3"/></g></svg>`;
+}
+
+const files = [
+  {
+    type: "XLSX",
+    name: "Budget.xlsx",
+    title: "Plan trip spending",
+    brief:
+      "Can we do Lisbon for €1,200? Compare our estimates with what we’ve booked.",
+    reply:
+      "I split the trip into seven categories. The chart shows which bookings are eating into the budget.",
+    tip: "Select a cost and change the amount. The totals and chart update together.",
+    color: "#197452",
+    question: "Which categories are over budget?",
+  },
+  {
+    type: "CSV",
+    name: "Reservations.csv",
+    title: "Check reservations",
+    brief:
+      "Clean up the reservations list. Which stops still need a booking reference?",
+    reply:
+      "Two records have an empty reference. I kept the original row order and flagged both for review.",
+    tip: "Use Missing refs to isolate the gaps. Raw shows the exact comma-separated text.",
+    color: "#235da2",
+    question: "Which bookings are missing a reference?",
+  },
+  {
+    type: "PPTX",
+    name: "Lisbon weekend.pptx",
+    title: "Pitch the weekend",
+    brief:
+      "Make a short deck I can show the group. Give it the feel of a vintage travel poster.",
+    reply:
+      "The deck opens on the Tagus, walks through the four days, then closes with cost and next steps.",
+    tip: "Pick a slide to edit the headline or speaker notes. Present hides the editor.",
+    color: "#ba4827",
+    question: "Suggest an alternative title for this slide.",
+  },
+  {
+    type: "DOCX",
+    name: "Field guide.docx",
+    title: "Write a field guide",
+    brief:
+      "Turn the plan into a short guide for friends arriving in Lisbon for the first time.",
+    reply:
+      "I put the meeting point first and included a quieter alternative to the tram. The final section covers the return train.",
+    tip: "Select a passage to discuss it in chat, or edit the page directly.",
+    color: "#3e50a8",
+    question: "Suggest a shorter version of this passage.",
+  },
+];
+
+files.push({
+  type: "Design",
+  name: "Lisbon itinerary",
+  title: "Design a trip planner",
+  brief:
+    "Make a four-day Lisbon itinerary. Keep day two walkable and include lunch in Alfama.",
+  reply:
+    "I linked the map and the timeline. Choose any stop to see its details, or select it to change its time.",
+  tip: "The map sits beside the timeline when you maximize the pane.",
+  color: "#395f91",
+  question: "Move lunch to 13:30.",
+});
+const variants = ["book", "records", "deck", "guide", "workspace"];
+let index = variants.indexOf(board || "");
+if (index < 0) index = 4;
+const multi = board === "tabs";
+let expanded = board === "focus",
+  dark = false,
+  present = false,
+  peek = false,
+  other = false,
+  agent = 0,
+  leftOnly = false,
+  menu = "";
+const compact = matchMedia("(max-width:780px)");
+const initialFile = index;
+const conversations = files.map(() => ({
+  target: "",
+  answer: "",
+  draft: "",
+  question: "",
+  fileId: -1,
+  stop: -1,
+  messages: /** @type {string[]} */ ([]),
+}));
+const file = () => files[index],
+  conversation = () => conversations[agent];
+const budget = [
+  ["Flights", 340, 316],
+  ["Accommodation", 420, 438],
+  ["Meals", 180, 154],
+  ["Local transport", 55, 48],
+  ["Tickets", 75, 82],
+  ["Day trip", 90, 70],
+  ["Miscellaneous", 40, 12],
+];
+const euro = new Intl.NumberFormat("en-IE", {
+  currency: "EUR",
+  style: "currency",
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 0,
+});
+/** @param {number} col */
+function sum(col) {
+  return budget.reduce((n, r) => n + Number(r[col]), 0);
+}
+let cell = 1,
+  col = 2,
+  chart = true;
+const edits = new Map();
+const editKey = () => (index === 0 ? address() : "ref-" + row);
+const headers = ["Category", "Planned", "Booked", "Remaining", "Used"];
+const address = () => "ABCDE"[col] + (cell + 2);
+function formula() {
+  if (cell === budget.length)
+    return col === 0
+      ? "Total"
+      : col === 4
+        ? "=C9/B9"
+        : `=SUM(${"ABCD"[col]}2:${"ABCD"[col]}8)`;
+  return col === 3
+    ? `=B${cell + 2}-C${cell + 2}`
+    : col === 4
+      ? `=C${cell + 2}/B${cell + 2}`
+      : String(budget[cell][col]);
+}
+function workbook() {
+  const edit = cell < budget.length && (col === 1 || col === 2);
+  return `<div class="formula row"><b>${address()}</b><em>ƒx</em><input aria-label="Cell value" id="value" ${edit ? "" : "readonly"} value="${esc(edits.get(editKey()) ?? formula())}">${edit ? btn("apply", "Apply amount", "check") : ""}</div>
+<div class="scroll book"><table><thead><tr><th></th>${Array.from("ABCDE", (c, j) => `<th class="${j === col ? "marked" : ""}">${c}</th>`).join("")}</tr></thead>
+<tbody><tr><th>1</th>${headers.map((h) => `<td>${h}</td>`).join("")}</tr>
+${[...budget, ["Total", sum(1), sum(2)]]
+  .map(([label, x, y], i) => {
+    const left = Number(x) - Number(y);
+    return `<tr><th class="${cell === i ? "marked" : ""}">${i + 2}</th>${[label, euro.format(Number(x)), euro.format(Number(y)), euro.format(left), Number(x) ? Math.round((100 * Number(y)) / Number(x)) + "%" : "—"].map((v, j) => `<td class="${left < 0 && j >= 3 ? "over" : ""} ${i === cell && j === col ? "selected" : ""}">${btn(`cell-${i}-${j}`, "ABCDE"[j] + (i + 2), "", String(v))}</td>`).join("")}</tr>`;
+  })
+  .join("")}</tbody></table>
+${
+  chart
+    ? `<section class="chart" data-art-id="comparison"><div class="row"><strong>Spend by category</strong><i></i><small>Planned</small><small>Booked</small></div>
+${budget
+  .map(([label, x, y], i) => {
+    const scale =
+      100 / Math.max(1, ...budget.flatMap((r) => r.slice(1).map(Number)));
+    return `<button data-do="cell-${i}-2"><span>${label}</span><div><b style="width:${Number(x) * scale}%"></b><b style="width:${Number(y) * scale}%"></b></div>${euro.format(Number(y))}</button>`;
+  })
+  .join("")}</section>`
+    : ""
+}</div>
+<footer><b>Trip budget</b><i></i>${euro.format(sum(1) - sum(2))} remaining</footer>`;
+}
+const records = [
+  ["12 Jun", "Airport transfer", "Transport", "32", "T-142"],
+  ["12 Jun", "Casa da Baixa", "Stay", "438", "LX-20"],
+  ["12 Jun", "Dinner, Prado", "Food", "48", "P-124"],
+  ["13 Jun", "São Jorge Castle", "Tickets", "30", "SJ-38"],
+  ["13 Jun", "Memmo Alfama", "Food", "38", ""],
+  ["13 Jun", "Museu do Fado", "Tickets", "12", "MF-09"],
+  ["14 Jun", "Jerónimos", "Tickets", "40", "J-114"],
+  ["14 Jun", "Belém ferry", "Transport", "16", "FT-76"],
+  ["14 Jun", "LX Factory lunch", "Food", "40", "LC-55"],
+  ["15 Jun", "Sintra train", "Day trip", "14", "ST-92"],
+  ["15 Jun", "Pena Palace", "Day trip", "56", ""],
+  ["15 Jun", "Café Piriquita", "Food", "28", "CP-22"],
+];
+const fields = ["Date", "Reservation", "Category", "EUR", "Reference"];
+let raw = false,
+  gaps = false,
+  query = "",
+  row = 4;
+function csvRows() {
+  return records
+    .map((r, k) => ({ r, k }))
+    .filter(
+      ({ r }) =>
+        (!gaps || !r[4]) &&
+        r.join(" ").toLowerCase().includes(query.toLowerCase()),
+    );
+}
+function csv() {
+  const rows = csvRows();
+  const source = [fields, ...records]
+    .map((r) =>
+      r
+        .map((v) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v))
+        .join(","),
+    )
+    .join("\n");
+  return `${
+    raw
+      ? `<pre class="scroll">${esc(source)}</pre>`
+      : `<div class="filters row">${icon("search")}<input id="filter" type="search" placeholder="Find records" value="${esc(query)}"><i></i>${btn("gaps", "Only missing references", "", "Missing refs · " + records.filter((r) => !r[4]).length, gaps ? "on" : "")}</div>
+<div class="scroll data"><table><thead><tr><th>#</th>${fields.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>
+${rows.map(({ r, k }) => `<tr class="${k === row ? "chosen" : ""}"><th>${k + 1}</th>${r.map((v, j) => `<td><button data-do="row-${k}" class="f${j}">${j === 2 ? `<span class="tag t${["Food", "Transport", "Tickets", "Stay"].indexOf(v)}">${v}</span>` : esc(v) || '<span class="missing">Missing</span>'}</button></td>`).join("")}</tr>`).join("")}</tbody></table>${rows.length ? "" : "<p>No matches. Clear the search or missing reference filter.</p>"}</div>
+${rows.some((o) => o.k === row) ? `<div class="record row"><b>${row + 1} · ${records[row][1]}</b><i></i><input id="ref" aria-label="Reference" value="${esc(edits.get(editKey()) ?? records[row][4])}" placeholder="Add reference">${btn("ref", "Apply reference", "check", "Apply", "primary")}</div>` : ""}`
+  }
+<footer>${raw ? records.length : rows.length} records · 5 columns<i></i>UTF-8 · Comma</footer>`;
+}
+
+const slides = [
+  [
+    "Lisbon",
+    "Four days on the Tagus",
+    "12 — 15 June",
+    "Start with the view from Alfama. We have four days, one hotel and plenty of time for lunch.",
+  ],
+  [
+    "Down to the river",
+    "Day 1  /  Baixa",
+    "Bags at three. Dinner at seven.",
+    "Meet at the hotel, then follow Rua Augusta south.",
+  ],
+  [
+    "Above the rooftops",
+    "Day 2  /  Alfama",
+    "A morning walk through the old city.",
+    "Start at the viewpoint before the tram crowds arrive.",
+  ],
+  [
+    "Follow the light",
+    "Day 3  /  Belém",
+    "Tiles, tarts and the waterfront.",
+    "Pair the cloisters with a walk along the river.",
+  ],
+  [
+    "Into the hills",
+    "Day 4  /  Sintra",
+    "Take the early train from Rossio.",
+    "Leave room for the steep walk up to the palace.",
+  ],
+  [
+    "€600 each",
+    "Two people  /  Four days",
+    "Confirm the dates by Friday.",
+    "The shared budget is €1,200. Confirm lunch and palace tickets.",
+  ],
+];
+let slide = 0,
+  notes = true,
+  outline = false,
+  read = false,
+  section = 1,
+  passage = "";
+/** @param {number} n */
+function page(n) {
+  const [title, sub, caption] = slides[n];
+  const graphics = [
+    () => panorama(),
+    () =>
+      '<div class="agenda"><span>15:00 <b>Hotel check-in</b></span><span>16:30 <b>Praça do Comércio</b></span><span>19:00 <b>Dinner at Prado</b></span></div>',
+    () =>
+      '<div class="tiles">' +
+      Array.from({ length: 24 }, () => "<u></u>").join("") +
+      "</div>",
+    () => panorama(),
+    () =>
+      '<div class="rail"><b>Rossio</b><hr><b>Sintra</b></div><div class="stations">08:00　　　　 Linha de Sintra　　　　 08:40</div>',
+    () =>
+      '<div class="costs"><span>Flights <b>€170</b></span><span>Stay <b>€210</b></span><span>Everything else <b>€220</b></span></div>',
+  ];
+  return `<div class="poster p${n}"><div class="art">${graphics[n]()}</div><div class="copy"><span>${sub}</span><strong>${esc(title)}</strong><span>${caption}</span></div><b>PT　/　0${n + 1}</b></div>`;
+}
+function deck() {
+  return `${present ? "" : `<div class="strip">${slides.map((s, n) => `<button data-do="slide-${n}" class="${slide === n ? "active" : ""}" title="${esc(s[0])}">${page(n)}<span>${n + 1}</span></button>`).join("")}</div>`}
+<div class="stage deck"><div class="frame">${page(slide)}</div></div>
+<div class="pager row">${btn("prev", "Previous slide", "back")} ${slide + 1} / ${slides.length} ${btn("next", "Next slide", "back")} ${present ? btn("present", "Exit presentation", "x", "Exit") : ""}</div>
+${!present && notes ? `<div class="speaker"><label>Headline<input id="headline" value="${esc(slides[slide][0])}"></label><label>Speaker notes<textarea id="notes">${esc(slides[slide][3])}</textarea></label></div>` : ""}`;
+}
+let prose = [
+  [
+    "Before you arrive",
+    "We’ll meet at the hotel on Rua da Prata at 15:00 on Friday. Leave your bags downstairs and bring a light layer for the walk to the river.",
+  ],
+  [
+    "A morning in Alfama",
+    "Start at Santa Luzia while the stone is still cool. Look past the blue tiles toward the river and you’ll see the ferry crossing to the south bank.",
+    "Skip the tram queue and take the steps behind the church. Follow the sound of the bells down to Largo das Portas do Sol.",
+  ],
+  [
+    "Lunch above the river",
+    "We have a table for two at Memmo Alfama at 12:30. Ask for the terrace and leave an hour to reach the Fado Museum on foot.",
+  ],
+  [
+    "The last train home",
+    "For Sintra, meet under the clock at Rossio. Keep the return ticket handy and check the platform before boarding.",
+  ],
+];
+function doc() {
+  return `<div class="reading">${outline ? `<nav><b>Outline</b>${prose.map(([h], k) => btn("section-" + k, h, "", esc(h), section === k ? "on" : "")).join("")}</nav>` : ""}
+<div class="stage paper"><article data-art-id="paper"><div class="folio">Field notes <i></i>Portugal　/　June</div>
+<h1>Four days in Lisbon</h1><div class="byline">A pocket guide for the weekend　·　12–15 June</div>
+<div class="frieze">${panorama()}</div>
+${prose
+  .map(
+    (parts, k) =>
+      `<section id="s${k}" class="${section === k ? "current" : ""}">${parts
+        .map((s, j) => {
+          const tag = j ? "p" : "h2";
+          return `<${tag} data-art-id="text-${k}-${j}" data-part="${k}-${j}" contenteditable="${read ? "false" : "plaintext-only"}">${esc(s)}</${tag}>`;
+        })
+        .join("")}</section>`,
+  )
+  .join("")}</article></div></div>
+<footer><span id="count">${wordCount()}</span><i></i>${read ? "Reading" : "Editing"} · ${esc(prose[section][0])}</footer>`;
+}
+function wordCount() {
+  return prose.flat().join(" ").trim().split(/\s+/).length + 4 + " words";
+}
+function target() {
+  return [
+    address() + " · " + (budget[cell]?.[0] ?? "Total"),
+    raw || !csvRows().some((o) => o.k === row)
+      ? "Reservations.csv"
+      : `Row ${row + 1} · ${records[row][1]}`,
+    `Slide ${slide + 1} · ${slides[slide][0]}`,
+    passage ? `“${passage}”` : prose[section][0],
+    current()?.title || days[a.day],
+  ][index];
+}
+function tools() {
+  return [
+    btn("chart", "Toggle chart", "tune", "Chart", chart ? "on" : ""),
+    btn("table", "Table view", "grid", "Table", !raw ? "on" : "") +
+      btn("raw", "Raw CSV", "list", "Raw", raw ? "on" : ""),
+    btn("notes", "Toggle notes", "pencil", "Notes", notes ? "on" : "") +
+      btn("present", "Present", "play", "Present"),
+    btn("outline", "Outline", "list", "Outline", outline ? "on" : "") +
+      btn(
+        "read",
+        "Toggle reading mode",
+        read ? "pencil" : "play",
+        read ? "Edit" : "Read",
+      ),
+    ["Preview", "Select", "Comment"]
+      .map((mode, n) =>
+        btn(
+          "mode-" + n,
+          mode,
+          ["play", "select", "chat"][n],
+          "",
+          a.mode === mode ? "on" : "",
+        ),
+      )
+      .join("") +
+      '<span class="rule"></span>' +
+      btn("minus", "Zoom out", "", "−") +
+      btn("reset", "Fit to pane", "", zoom + "%") +
+      btn("zoom", "Zoom in", "plus") +
+      (historyStack.length ? btn("undo", "Undo design edit", "undo") : ""),
+  ][index];
+}
+function badge(k = 0) {
+  const f = files[k];
+  return `<span class="badge" style="background:${f.color}">${f.type}</span>`;
+}
+
+const days = ["Arrival", "Alfama", "Belém", "Sintra"];
+const fixtures = [
+  [
+    "15:00|Drop bags at the hotel|Rua da Prata",
+    "16:30|Praça do Comércio|Walk to the river",
+    "19:00|Dinner at Prado|Seasonal plates",
+  ],
+  [
+    "09:00|Miradouro de Santa Luzia|Blue tiles and morning light",
+    "10:30|Castelo de São Jorge|Ramparts and gardens",
+    "12:30|Lunch at Memmo Alfama|Rooftop terrace",
+    "15:00|Museu do Fado|Audio tour",
+    "18:30|Portas do Sol|Sunset over the Tagus",
+  ],
+  [
+    "08:30|Pastéis de Belém|Coffee and custard tarts",
+    "10:00|Jerónimos Monastery|Visit the cloisters",
+    "13:00|MAAT|Riverside gallery",
+    "16:00|LX Factory|Books and prints",
+  ],
+  [
+    "08:00|Rossio station|Train to Sintra",
+    "10:00|Pena Palace|Timed entry",
+    "13:00|Casa Piriquita|Lunch in town",
+    "15:30|Quinta da Regaleira|Garden walk",
+  ],
+];
+/** @param {string} name @param {string} project @param {number} day */
+function trip(
+  name,
+  project,
+  day,
+  brief = "Make a four-day Lisbon itinerary. Keep the second day walkable, with lunch in Alfama.",
+) {
+  let stops = fixtures.map((rows, d) =>
+    rows.map((row, k) => {
+      const [time, title, note] = row.split("|");
+      return { id: d * 10 + k, time, title, note };
+    }),
+  );
+  return {
+    name,
+    project,
+    day,
+    brief,
+    stops,
+    history: [{ stops: structuredClone(stops), label: "First itinerary" }],
+    rev: 0,
+    selected: -1,
+    editTitle: "",
+    editTime: "",
+    mode: "Preview",
+    map: false,
+    draft: "",
+    noteDrafts: /** @type {Record<number,string>} */ ({}),
+    notes: /** @type {{id:number,text:string}[]} */ ([]),
+    messages: /** @type {string[]} */ ([]),
+    failed: false,
+    building: false,
+    detail: -1,
+  };
+}
+
+const a = trip("Lisbon itinerary", "trip-planner", 1);
+const rows = () => a.stops[a.day];
+const current = () => rows().find((r) => r.id === a.selected);
+const historyStack = /** @type {(typeof a.stops)[]} */ ([]);
+let zoom = 100;
+function route() {
+  return `<div class="route ${a.map ? "" : "companion"}"><svg viewBox="0 0 600 340" preserveAspectRatio="none"><defs><pattern id="streets" width="73" height="52" patternTransform="rotate(-24)" patternUnits="userSpaceOnUse"><rect width="69" height="48" rx="5" fill="#e3e2d8"/><path stroke="white" stroke-width="2" d="M23 0v50M0 20h69"/></pattern></defs><rect width="600" height="340" fill="url(#streets)"/><path fill="#b6daaf" d="M150 0l70 60-35 42-70-48zM400 210l49 54-93 32-23-41z"/><path fill="#91cee3" d="M0 243Q220 390 600 228V340H0Z"/><polyline points="${rows()
+    .map(
+      (_, i) =>
+        `${((i + 1) * 600) / (rows().length + 1)},${[176, 82, 140, 215, 121][i]}`,
+    )
+    .join(
+      " ",
+    )}" stroke="var(--accent)" stroke-width="4" fill="none" stroke-dasharray="7 4"/></svg>
+${rows()
+  .map(
+    (r, i) =>
+      `<button data-art-id="marker-${r.id}" data-do="stop-${r.id}" title="${esc(r.title)}" style="left:${(100 * (i + 1)) / (rows().length + 1)}%;top:${[176, 82, 140, 215, 121][i] / 3.4}%">${i + 1}<span>${esc(r.title)}</span></button>`,
+  )
+  .join("")}</div>`;
+}
+function itinerary() {
+  return `<article data-art-id="planner" style="zoom:${zoom}%">
+<div class="hero" data-art-id="panorama">${panorama(a.day)}<div class="city"><b>PORTUGAL</b><h1>Lisbon</h1>12 – 15 June · 4 days</div></div>
+<div class="days">${days.map((d, k) => btn("day-" + k, d, "", `<small>Day ${k + 1}</small>${d}`, a.day === k ? "active" : "")).join("")}</div>
+<div class="schedule"><div class="row"><h2>${days[a.day]}</h2><i></i>${btn("list", "Timeline", "list", "", "" + (!a.map ? "active" : ""))}${btn("map", "Map", "map", "", a.map ? "active" : "")}</div>
+<div class="spread">${
+    a.map
+      ? route()
+      : `<div class="timeline">${rows()
+          .map(
+            (r, i) =>
+              `<button  class="stop ${a.selected === r.id || (conversation().target && conversation().stop === r.id) ? "target" : ""}" data-art-id="place-${r.id}" data-do="stop-${r.id}"><time>${esc(r.time)}</time><span class="number">${i + 1}</span><span><b>${esc(r.title)}</b><small>${esc(r.note)}</small></span><i></i>${conversation().target && conversation().stop === r.id ? icon("chat") : icon("pin")}</button>`,
+          )
+          .join("")}</div>${expanded ? route() : ""}`
+  }</div>
+${a.building ? '<div class="progress">Adding stops…</div>' : ""}
+</div></article>`;
+}
+
+const agentLabels = [
+  "Plan Lisbon weekend",
+  "Check the budget",
+  "Design assistant",
+];
+const chatFiles = [initialFile, 0, 4];
+const tabOrder = [4, 0, 1, 2, 3];
+const scrolls = files.map(() => ({ x: 0, y: 0 }));
+const chatScroll = agentLabels.map(() => Infinity);
+let last = index,
+  lastAgent = agent;
+function design() {
+  const stop = current();
+  let content = "";
+  if (stop) {
+    if (a.mode === "Preview")
+      content = `<p>${esc(stop.note)} · ${stop.time}</p>${btn("edit", "Edit stop", "pencil", "Edit stop", "primary")}`;
+    else if (a.mode === "Select")
+      content = `<input id="stopTitle" aria-label="Stop title" value="${esc(a.editTitle)}"><input id="time" type="time" aria-label="Start time" value="${a.editTime}"><div class="row">${btn("ask", "Ask about stop", "chat", "Ask")}<i></i>${btn("save", "Apply changes", "check", "Apply", "primary")}</div>`;
+    else
+      content = `<textarea id="comment" aria-label="Comment" placeholder="What should change?">${esc(a.noteDrafts[stop.id] || "")}</textarea>${btn("ask", "Add to composer", "chat", "Add to chat", "primary")}`;
+  }
+  return `<div class="stage design">${itinerary()}${stop ? `<div class="inspector" data-art-id="stop-editor"><div class="row"><b>${esc(stop.title)}</b><i></i>${btn("dismiss", "Close", "x")}</div>${content}</div>` : ""}</div>`;
+}
+/** @param {boolean} left */
+function tabs(left) {
+  const active = left ? leftOnly : expanded;
+  const contents = left
+    ? agentLabels
+        .map((t, k) =>
+          btn(
+            "agent-" + k,
+            t,
+            k === 0 ? "bot" : "spark",
+            `<span class="truncate">${t}</span>`,
+            agent === k ? "active" : "",
+          ),
+        )
+        .join("")
+    : (multi
+        ? tabOrder
+            .map((k) =>
+              btn(
+                k === 4 ? "artifacts" : "file-" + k,
+                files[k].name,
+                k === 4 ? "pencil" : "file",
+                `<span class="truncate">${files[k].name}</span>`,
+                k === index && !other ? "active" : "",
+              ),
+            )
+            .join("")
+        : btn(
+            "artifacts",
+            "Artifacts",
+            "layers",
+            "Artifacts",
+            other ? "" : "active",
+          )) +
+      btn("other", "README.md", "file", "README.md", other ? "active" : "");
+  return `<div class="tabstrip" data-art-id="${left ? "agent" : "workspace"}-tabs">
+<div class="tablist" role="group">${contents}</div>${btn(left ? "agents" : "open", "New tab", "plus")}<i></i>
+${btn(left ? "maximize" : "focus", active ? "Restore pane" : "Maximize pane", active ? "restore" : "expand")}${btn(left ? "agents" : "options", "Pane actions", "more")}</div>`;
+}
+function thread() {
+  const k = chatFiles[agent],
+    f = files[k],
+    c = conversation();
+  return `<section class="thread" data-art-id="native-chat">${tabs(true)}
+<div class="log" data-art-id="transcript">
+<div class="bubble" data-art-id="brief">${f.brief}</div>
+<small>${icon("check")} Read trip notes and created 1 artifact　 24s</small>
+<p data-art-id="answer">${f.reply}</p>
+<button class="link" data-do="reveal" data-art-id="artifact-card">${k === 4 ? `<div class="mini">${panorama()}</div>` : badge(k)}<span><b>${f.name}</b><small>trip-planner　·　Open artifact</small></span><i></i>${icon("expand")}</button>
+<p>${f.tip}</p>
+<small>${icon("branch")} Worked for 24s</small>
+${c.messages.map((s, n) => `<div class="${n % 2 ? "answer" : "bubble"}" data-art-id="message-${n}">${esc(s)}</div>`).join("")}
+</div>
+<div class="chips">${btn("reveal", "Open artifact", "layers", "Artifact")}${btn("changes", "Changed files", "", `<span>+164</span> −8`)}</div>
+<div class="compose" data-art-id="native-composer">
+${c.target ? `<div class="ref"><button data-do="locate" class="truncate">${icon("pin")}${esc(c.target)}</button>${btn("clear", "Remove selection", "x")}</div>` : ""}
+<textarea id="draft" aria-label="Message agent" placeholder="Message the agent, tag @files, or use /commands and /skills">${esc(c.draft)}</textarea>
+<div class="row">${icon("plus")}${icon("bot")} GPT-6.3-Astra <span class="wide">${icon("spark")} Persistent　${icon("shield")} Auto-review</span><i></i>${icon("mic")}${btn("send", "Send example", "send", "", "primary")}</div></div></section>`;
+}
+function picker() {
+  return `<select id="files" aria-label="Artifact in this workspace">${tabOrder.map((k) => `<option value="${k}" ${k === index ? "selected" : ""}>${esc(files[k].name)}</option>`).join("")}</select>`;
+}
+let sourceMode = false;
+let readmeText =
+  "# Lisbon weekend\n\nFour days in Portugal, June 12–15.\n\n## Before we go\n\n- Confirm lunch in Alfama\n- Download the palace tickets\n- Share the meeting point";
+function readme() {
+  const lines = readmeText
+    .split("\n")
+    .map((line) => {
+      const tag = line.startsWith("## ")
+        ? "h2"
+        : line.startsWith("# ")
+          ? "h1"
+          : line.startsWith("- ")
+            ? "li"
+            : "p";
+      return (
+        "<" + tag + ">" + esc(line.replace(/^(##?|-) /, "")) + "</" + tag + ">"
+      );
+    })
+    .join("");
+  return `<div class="tools">${btn("previewMd", "Preview Markdown", "play", "Preview", sourceMode ? "" : "on")}${btn("sourceMd", "Edit Markdown source", "pencil", "Source", sourceMode ? "on" : "")}</div>
+${sourceMode ? `<textarea id="markdown" aria-label="Markdown source">${esc(readmeText)}</textarea>` : `<div class="readme" data-art-id="readme">${lines}<h2>Trip files</h2>${tabOrder.map((k) => btn("file-" + k, files[k].name, "file", files[k].name)).join("")}</div>`}`;
+}
+function editor() {
+  return `<section class="editor" data-art-id="right-pane">
+${present ? "" : tabs(false)}
+${
+  other
+    ? readme()
+    : `<div class="plugin" data-art-id="plugin-content">${present ? "" : `<div class="tools" data-art-id="artifact-toolbar">${multi ? "" : picker() + '<span class="rule"></span>'}${tools()}<i></i>${btn("ask", "Ask about selection", "chat", "Ask")}${btn("open", "Browse artifacts", "grid")}</div>`}
+${[workbook, csv, deck, doc, design][index]()}</div>`
+}</section>`;
+}
+function popover() {
+  if (!menu) return "";
+  let title = "Workspace artifacts",
+    list = tabOrder
+      .map((k) =>
+        btn(
+          "file-" + k,
+          files[k].name,
+          "",
+          badge(k) + files[k].name,
+          index === k && !other ? "on" : "",
+        ),
+      )
+      .join("");
+  if (menu === "agents") {
+    title = "Conversations";
+    list = agentLabels.map((t, k) => btn("agent-" + k, t, "bot", t)).join("");
+  }
+  if (menu === "options") {
+    title = "Pane actions";
+    list =
+      btn(
+        "focus",
+        "Maximize or restore",
+        "expand",
+        expanded ? "Restore pane" : "Maximize pane",
+      ) +
+      btn("other", "Open README", "file", "Open README.md") +
+      btn("theme", "Switch theme", "moon", "Switch theme");
+  }
+  if (menu === "changes") title = "Changed files";
+  return `<div class="shade"><div class="popup" data-art-id="file-browser"><div class="row"><b>${title}</b><i></i>${btn("close", "Close", "x")}</div>${list}</div></div>`;
+}
+function render(focusId = "") {
+  if (!root) return;
+  const old = root.querySelector(".surface"),
+    prior = root.querySelector(".log");
+  if (old) scrolls[last] = { x: old.scrollLeft, y: old.scrollTop };
+  if (prior)
+    chatScroll[lastAgent] =
+      prior.scrollHeight - prior.scrollTop - prior.clientHeight < 4
+        ? Infinity
+        : prior.scrollTop;
+  last = index;
+  lastAgent = agent;
+  const left = !present && (compact.matches ? peek : !expanded);
+  const right = present || (compact.matches ? !peek : !leftOnly);
+  root.className = `${dark ? "dark" : ""} ${expanded ? "focus" : ""} ${present ? "presenting" : ""} ${left && right ? "split" : "solo"}`;
+  root.innerHTML = `<div class="main">${present ? "" : `<header data-art-id="workspace-header"><b class="truncate">Lisbon weekend</b><span>trip-planner</span>${btn("options", "Workspace actions", "more")}<i></i><div class="host wide">${icon("file")}${icon("down")}</div><div class="host wide">${icon("commit")} Commit ${icon("down")}</div>${btn("theme", "Switch theme", "moon")}${compact.matches ? btn("mobile", "Switch panes", peek ? "layers" : "chat", peek ? "Artifact" : "Chat") : icon("side")}</header>`}
+<div class="work">${left ? thread() : ""}${left && right ? '<div class="divider" data-art-id="splitter" title="Resize panes"></div>' : ""}${right ? editor() : ""}</div></div>${popover()}`;
+  const surface = root.querySelector(".stage,.scroll"),
+    log = root.querySelector(".log");
+  if (surface) {
+    surface.classList.add("surface");
+    surface.scrollTop = scrolls[index].y;
+    surface.scrollLeft = scrolls[index].x;
+  }
+  if (log)
+    log.scrollTop = Number.isFinite(chatScroll[agent])
+      ? chatScroll[agent]
+      : log.scrollHeight;
+  const ids = new Set();
+  root
+    .querySelectorAll(
+      "button,input,select,textarea,h1,h2,p,li,section,header,footer,article,table,label,.tablist,.host,.bubble,.answer,.copy,.scene,.badge,.agenda,.route,.days,.schedule,.timeline,.spread,.city,.reading,.log,.inspector,.speaker,.poster,.row,.ref,.pager,.speaker,.filters,.folio,.record,.formula,.strip,.stage,.chart,.frieze,.byline,.data,.paper,.book,th,td",
+    )
+    .forEach((el) => {
+      if (!(el instanceof HTMLElement || el instanceof SVGElement)) return;
+      const prefix =
+        el.parentElement?.closest("[data-art-id]")?.getAttribute("data-art-id") ||
+        "ui";
+      let name =
+        el.dataset.artId ||
+        el.id ||
+        (el.dataset.do
+          ? prefix + "-" + el.dataset.do
+          : el.classList[0] || el.tagName.toLowerCase());
+      let id = name,
+        n = 2;
+      while (ids.has(id)) id = name + "-" + n++;
+      el.dataset.artId = id;
+      ids.add(id);
+    });
+  if (focusId) document.getElementById(focusId)?.focus();
+  root
+    .querySelectorAll(".strip .active,.tablist .active")
+    .forEach((el) =>
+      el.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+}
+
+/** @param {string} id */
+function input(id) {
+  return /** @type {HTMLInputElement} */ (document.getElementById(id));
+}
+function reply() {
+  const missing = records.filter((r) => !r[4]).map((r) => r[1]);
+  const over = budget
+    .filter((r) => Number(r[2]) > Number(r[1]))
+    .map((r) => `${r[0]} (+${euro.format(Number(r[2]) - Number(r[1]))})`);
+  return [
+    over.length ? over.join(", ") + "." : "No categories are over budget.",
+    missing.length
+      ? missing.join(" and ") + " need references."
+      : "Every record has a reference.",
+    `Try “${["A weekend on the Tagus", "Riverside", "Alfama", "Belém", "Sintra", "The budget"][slide]}”.`,
+    [
+      "Meet at the hotel at 15:00 on Friday.",
+      "Walk from Santa Luzia to Portas do Sol before the crowds arrive.",
+      "Lunch at Memmo Alfama at 12:30.",
+      "Meet under the Rossio clock for the Sintra train.",
+    ][section],
+    "I’ve updated the itinerary.",
+  ][index];
+}
+/** @param {string} action */
+function act(action) {
+  const [op, x, y] = action.split("-"),
+    k = Number(x),
+    c = conversation();
+  let focusId = "";
+
+  if (!["open", "agents", "changes", "options"].includes(op)) menu = "";
+  switch (op) {
+    case "file":
+    case "artifacts":
+    case "reveal":
+    case "locate":
+      index =
+        op === "file"
+          ? k
+          : op === "reveal"
+            ? chatFiles[agent]
+            : op === "locate"
+              ? c.fileId
+              : multi
+                ? 4
+                : index;
+      other = false;
+      peek = false;
+      leftOnly = false;
+      break;
+    case "agent":
+      agent = k;
+      peek = true;
+      expanded = false;
+      break;
+    case "open":
+    case "agents":
+    case "options":
+    case "changes":
+      menu = op;
+      break;
+    case "close":
+      break;
+    case "previewMd":
+    case "sourceMd":
+      sourceMode = op === "sourceMd";
+      break;
+    case "other":
+      other = true;
+      leftOnly = false;
+      peek = false;
+      break;
+    case "maximize":
+      leftOnly = !leftOnly;
+      expanded = false;
+      break;
+    case "focus":
+      expanded = !expanded;
+      leftOnly = false;
+      peek = false;
+      break;
+    case "mobile":
+      peek = !peek;
+      break;
+    case "theme":
+      dark = !dark;
+      break;
+    case "day":
+      a.day = k;
+      a.selected = -1;
+      break;
+    case "mode":
+      a.mode = ["Preview", "Select", "Comment"][k];
+      a.selected = -1;
+      break;
+    case "list":
+    case "map":
+      a.map = op === "map";
+      break;
+    case "minus":
+      zoom = Math.max(50, zoom - 10);
+      break;
+    case "reset":
+      zoom = 100;
+      break;
+    case "zoom":
+      zoom = Math.min(150, zoom + 10);
+      break;
+    case "stop":
+      a.selected = k;
+      a.editTime = current()?.time || "";
+      a.editTitle = current()?.title || "";
+      focusId =
+        a.mode === "Comment"
+          ? "comment"
+          : a.mode === "Select"
+            ? "stopTitle"
+            : "";
+      break;
+    case "dismiss":
+      a.selected = -1;
+      break;
+    case "edit":
+      a.mode = "Select";
+      focusId = "stopTitle";
+      break;
+    case "save": {
+      const r = current();
+      if (!r || !a.editTitle.trim() || !a.editTime) return;
+      historyStack.push(structuredClone(a.stops));
+      r.time = a.editTime;
+      r.title = a.editTitle.trim();
+      rows().sort((x, y) => x.time.localeCompare(y.time));
+      a.selected = -1;
+      break;
+    }
+    case "undo":
+      a.stops = historyStack.pop() || a.stops;
+      a.selected = -1;
+      break;
+    case "ask": {
+      c.target = file().name + " / " + target();
+      c.fileId = index;
+      c.answer = reply();
+      c.stop = index === 4 ? (current()?.id ?? -1) : -1;
+      c.question =
+        index === 4
+          ? current()
+            ? "Move this stop to 13:30."
+            : "Summarize this day."
+          : file().question;
+      if (index === 4 && !current())
+        c.answer = rows()
+          .map((r) => r.time + " · " + r.title)
+          .join("\n");
+      const note =
+        index === 4 && a.mode === "Comment" ? a.noteDrafts[a.selected] : "";
+      if (note && !c.draft.includes(note))
+        c.draft = [c.draft, note].filter(Boolean).join("\n");
+      else c.draft ||= c.question;
+      if (index === 4) a.selected = -1;
+      expanded = false;
+      peek = true;
+      leftOnly = false;
+      focusId = "draft";
+      break;
+    }
+    case "clear":
+      c.target = "";
+      c.fileId = -1;
+      break;
+    case "send": {
+      if (!c.draft.trim()) return;
+      let answer =
+        "This is a local preview. Use Ask to try the sample question.";
+      if (c.fileId === 4 && c.stop !== -1) {
+        const r = a.stops.flat().find((r) => r.id === c.stop);
+        const t = c.draft.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/);
+        if (r && t) {
+          historyStack.push(structuredClone(a.stops));
+          a.selected = -1;
+          delete a.noteDrafts[c.stop];
+          r.time = t[0].padStart(5, "0");
+          a.stops.forEach((day) =>
+            day.sort((x, y) => x.time.localeCompare(y.time)),
+          );
+          answer = "Moved " + r.title + " to " + r.time + ".";
+        } else
+          answer =
+            "I’ve noted your comment. Include a time to preview a schedule change.";
+      } else if (c.target && c.draft === c.question) answer = c.answer;
+      c.messages.push([c.target, c.draft].filter(Boolean).join(" · "), answer);
+      c.draft = "";
+      c.target = "";
+      c.fileId = -1;
+      peek = false;
+      break;
+    }
+    case "cell":
+      cell = k;
+      col = Number(y);
+      focusId = "value";
+      break;
+    case "apply": {
+      const v = input("value");
+      if (v.readOnly) return;
+      if (
+        !v.value.trim() ||
+        !Number.isFinite(Number(v.value)) ||
+        Number(v.value) < 0
+      ) {
+        v.setCustomValidity("Enter an amount of zero or more.");
+        v.reportValidity();
+        return;
+      }
+      edits.delete(editKey());
+      budget[cell][col] = Math.round(Number(v.value) * 100) / 100;
+      break;
+    }
+    case "chart":
+      chart = !chart;
+      break;
+    case "table":
+    case "raw":
+      raw = op === "raw";
+      break;
+    case "row":
+      row = k;
+      focusId = "ref";
+      break;
+    case "ref":
+      edits.delete(editKey());
+      records[row][4] = input("ref").value.trim();
+      row = csvRows()[0]?.k ?? row;
+      break;
+    case "gaps":
+      gaps = !gaps;
+      row = csvRows()[0]?.k ?? row;
+      break;
+    case "notes":
+      notes = !notes;
+      break;
+    case "present":
+      present = !present;
+      break;
+    case "slide":
+      slide = k;
+      break;
+    case "next":
+      slide = (slide + 1) % slides.length;
+      break;
+    case "prev":
+      slide = (slide + slides.length - 1) % slides.length;
+      break;
+    case "outline":
+      outline = !outline;
+      break;
+    case "read":
+      read = !read;
+      break;
+    case "section":
+      section = k;
+      passage = "";
+      break;
+  }
+  render(focusId);
+  if (op === "cell")
+    document
+      .querySelector(".selected")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (op === "section")
+    document.getElementById("s" + section)?.scrollIntoView({ block: "center" });
+}
+root.addEventListener("click", (e) => {
+  if (!(e.target instanceof Element)) return;
+  const cmd = e.target.closest("button")?.dataset.do;
+  if (cmd) act(cmd);
+  else if (e.target.classList.contains("shade")) act("close");
+});
+root.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLElement)) return;
+  if (el.dataset.part) {
+    const [s, j] = el.dataset.part.split("-").map(Number);
+    prose[s][j] = el.innerText;
+    input("count").textContent = wordCount();
+    passage = "";
+    return;
+  }
+  if (!(
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement
+  ))
+    return;
+  switch (el.id) {
+    case "markdown":
+      readmeText = el.value;
+      break;
+    case "comment":
+      a.noteDrafts[a.selected] = el.value;
+      break;
+    case "stopTitle":
+      a.editTitle = el.value;
+      break;
+    case "time":
+      a.editTime = el.value;
+      break;
+    case "files":
+      act("file-" + el.value);
+      break;
+    case "value":
+    case "ref":
+      el.setCustomValidity("");
+      edits.set(editKey(), el.value);
+      break;
+    case "draft":
+      conversation().draft = el.value;
+      break;
+    case "headline":
+      slides[slide][0] = el.value;
+      document
+        .querySelectorAll(".frame strong,.strip .active strong")
+        .forEach((t) => (t.textContent = el.value));
+      break;
+    case "notes":
+      slides[slide][3] = el.value;
+      break;
+    case "filter":
+      query = el.value;
+      row = csvRows()[0]?.k ?? row;
+      render("filter");
+      input("filter").setSelectionRange(query.length, query.length);
+      break;
+  }
+});
+document.addEventListener("selectionchange", () => {
+  const selection = window.getSelection();
+  if (index !== 3 || !selection || selection.isCollapsed) return;
+  const content = selection.anchorNode?.parentElement?.closest("[data-part]");
+  if (content instanceof HTMLElement && content.dataset.part) {
+    section = Number(content.dataset.part.split("-")[0]);
+    passage = selection.toString().trim();
+  }
+});
+root.addEventListener("pointerup", (e) => {
+  if (!(e.target instanceof HTMLElement) || !e.target.dataset.part) return;
+  section = Number(e.target.dataset.part.split("-")[0]);
+  passage = window.getSelection()?.toString().trim() || "";
+  document
+    .querySelectorAll(".paper section")
+    .forEach((s) => s.classList.toggle("current", s.id === "s" + section));
+  const info = document.querySelector(".editor footer");
+  if (info)
+    info.innerHTML = `<span id="count">${wordCount()}</span><i></i>${passage ? "Selection ready · Ask" : esc(prose[section][0])}`;
+});
+root.addEventListener("pointerdown", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLElement) || !el.classList.contains("divider")) return;
+  el.setPointerCapture(e.pointerId);
+  const w = document.querySelector(".thread")?.clientWidth || 400;
+  el.onpointermove = (m) =>
+    document.documentElement.style.setProperty(
+      "--split",
+      Math.min(
+        65,
+        Math.max(28, (100 * (w + m.clientX - e.clientX)) / innerWidth),
+      ) + "%",
+    );
+  el.onlostpointercapture = () => (el.onpointermove = null);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (menu) act("close");
+    else if (present) act("present");
+    else if (compact.matches && peek) act("mobile");
+    else if (leftOnly) act("maximize");
+    else if (index === 4 && current()) act("dismiss");
+    else if (expanded) act("focus");
+    return;
+  }
+  if (!(e.target instanceof HTMLElement)) return;
+  if (
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    ["draft", "value", "ref"].includes(e.target.id)
+  ) {
+    e.preventDefault();
+    act(
+      e.target.id === "draft"
+        ? "send"
+        : e.target.id === "value"
+          ? "apply"
+          : "ref",
+    );
+    return;
+  }
+  if (e.target.matches("input,textarea,select,[contenteditable]")) return;
+  if (!other && index === 2 && ["ArrowRight", "ArrowLeft"].includes(e.key))
+    act(e.key === "ArrowRight" ? "next" : "prev");
+});
+compact.addEventListener("change", () => {
+  peek = false;
+  render();
+});
+render();
+</script>
+  </body>
+</html>

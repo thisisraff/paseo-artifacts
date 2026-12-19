@@ -1,0 +1,109 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "unicorn",
+    "typescript",
+    "oxc",
+    "react"
+  ],
+  "rules": {
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error",
+    "react/react-in-jsx-scope": "off",
+    "no-await-in-loop": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "server/**",
+        "index.server.ts"
+      ],
+      "rules": {
+        "typescript/no-require-imports": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:module",
+                "importNames": [
+                  "createRequire"
+                ],
+                "message": "The plugin server is bundled to CJS and run with eval, so createRequire breaks in the daemon. Import the module or inline its bytes instead."
+              },
+              {
+                "name": "module",
+                "importNames": [
+                  "createRequire"
+                ],
+                "message": "The plugin server is bundled to CJS and run with eval, so createRequire breaks in the daemon. Import the module or inline its bytes instead."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(\\.\\.?/)+client(/|$)",
+                "message": "server/ must not import client/. Move shared code to shared/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "client/**",
+        "index.client.tsx"
+      ],
+      "rules": {
+        "typescript/no-require-imports": [
+          "error",
+          {
+            "allow": [
+              "^\\./[\\w-]+\\.web$"
+            ]
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\.?/)+server(/|$)",
+                "message": "client/ must not import server/. Use a shared/ contract and an RPC."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "shared/**"
+      ],
+      "plugins": [
+        "import"
+      ],
+      "rules": {
+        "typescript/no-require-imports": "error",
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|react-native)(/|$)|^@tanstack/react-|^@getpaseo/plugin/client(/|$)",
+                "message": "shared/ stays independent of React. Keep UI code in client/."
+              },
+              {
+                "regex": "^(\\.\\.?/)+(client|server)(/|$)",
+                "message": "shared/ must not import client/ or server/."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

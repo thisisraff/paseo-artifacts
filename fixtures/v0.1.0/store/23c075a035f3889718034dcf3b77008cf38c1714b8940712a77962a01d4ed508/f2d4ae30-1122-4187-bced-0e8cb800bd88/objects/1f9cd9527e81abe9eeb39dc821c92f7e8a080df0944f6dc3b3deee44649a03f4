@@ -1,0 +1,18 @@
+{
+  "artifactId": "f2d4ae30-1122-4187-bced-0e8cb800bd88",
+  "title": "Night ferry",
+  "kind": "deck",
+  "boards": [
+    {
+      "id": "light",
+      "title": "Harbor lights",
+      "file": "light.html",
+      "width": 1920,
+      "height": 1080,
+      "sourceRevision": "028fc3ea4324e2dafe5e27ae07240fccb179d1f819a92a44a5f30e53bf4529fb",
+      "notes": "Watch the tide",
+      "links": []
+    }
+  ],
+  "version": 1
+}

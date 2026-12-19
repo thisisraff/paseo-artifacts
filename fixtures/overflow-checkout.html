@@ -1,0 +1,26 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--accent:#d3a46b;--spacing:16px}
+*{box-sizing:border-box} body{margin:0;width:390px;height:844px;background:#111311;color:#f5f2ec;font-family:system-ui,-apple-system,sans-serif}
+.screen{height:844px;padding:20px 22px 18px;background:radial-gradient(ellipse at 85% 0%,#29251f 0,#111311 42%);display:flex;flex-direction:column;gap:12px}
+.brand{font-size:12px;letter-spacing:2px;color:#c8a77e;font-weight:600}.step{display:flex;align-items:center;gap:9px;color:#9b9c97;font-size:12px}.step b{color:#f5f2ec}.track{height:3px;background:#393a36;border-radius:4px;flex:1}.track i{display:block;width:48%;height:3px;border-radius:4px;background:var(--accent)}
+h1{font-size:28px;line-height:1.1;margin:1px 0 0;letter-spacing:-.5px}.sub{font-size:12px;color:#a8a8a1;margin-top:-8px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}.field{display:flex;flex-direction:column;gap:4px}.field.full{grid-column:1/-1}.field label{font-size:11px;color:#c5c3bc;font-weight:600}.input{height:40px;border:1px solid #41423d;border-radius:8px;background:#1b1d1a;padding:0 11px;display:flex;align-items:center;color:#f2efe9;font-size:13px}.placeholder{color:#85867f}
+.section-title{font-size:13px;font-weight:600;margin:0 0 7px}.speed{display:flex;gap:9px}.option{height:56px;border:1px solid #41423d;border-radius:9px;background:#191b18;flex:1;padding:8px 10px;display:grid;grid-template-columns:16px 1fr;column-gap:7px;align-content:center}.option.selected{border-color:var(--accent);background:#242019}.radio{width:14px;height:14px;border:1.5px solid #85867f;border-radius:50%;margin-top:2px}.selected .radio{border:4px solid var(--accent)}.optname{font-size:12px;font-weight:600}.optprice{font-size:11px;color:#aaa99f;grid-column:2}.gift{height:40px;display:flex;align-items:center;gap:9px;color:#dedbd4;font-size:12px}.check{height:16px;width:16px;border:1px solid #77786f;border-radius:4px}
+.bottom{margin-top:auto}.total{height:42px;border-top:1px solid #343530;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#d3d0c8}.total strong{font-size:18px;color:#fff}.button{height:50px;border-radius:9px;background:var(--accent);color:#171512;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;letter-spacing:.1px}.secure{text-align:center;color:#85867f;font-size:10px;margin-top:7px}
+</style></head><body><main class="screen" data-art-id="checkout-screen">
+<div class="brand" data-art-id="brand">KETTLE &amp; BEAN</div>
+<div class="step" data-art-id="step-indicator"><span>01&nbsp; Cart</span><span>—</span><b>02&nbsp; Delivery</b><span>—</span><span>03&nbsp; Payment</span><div class="track"><i></i></div></div>
+<h1 data-art-id="delivery-heading">Where should we<br>deliver?</h1><div class="sub">Your coffee is almost on its way.</div>
+<div class="fields" data-art-id="delivery-fields">
+<div class="field"><label>First name</label><div class="input placeholder">First</div></div><div class="field"><label>Last name</label><div class="input placeholder">Last</div></div>
+<div class="field full"><label>Email</label><div class="input placeholder">Email address</div></div>
+<div class="field full"><label>Phone</label><div class="input placeholder">Phone number</div></div>
+<div class="field full"><label>Street address</label><div class="input placeholder">Street and number</div></div>
+<div class="field full"><label>Apartment, suite, etc. <span style="color:#85867f;font-weight:400">· optional</span></label><div class="input placeholder">Unit</div></div>
+<div class="field"><label>City</label><div class="input placeholder">City</div></div><div class="field"><label>State</label><div class="input placeholder">State</div></div>
+<div class="field"><label>ZIP code</label><div class="input placeholder">ZIP</div></div>
+</div>
+<section data-art-id="delivery-speed"><div class="section-title">Delivery speed</div><div class="speed"><div class="option selected"><span class="radio"></span><span class="optname">Standard</span><span class="optprice">Free · 3–5 days</span></div><div class="option"><span class="radio"></span><span class="optname">Express</span><span class="optprice">$8 · 1–2 days</span></div></div></section>
+<div class="gift" data-art-id="gift-option"><span class="check"></span><span>This order is a gift</span></div>
+<div class="bottom"><div class="total" data-art-id="order-total"><span>Order total</span><strong>$42.00</strong></div><div class="button" data-art-id="continue-payment">Continue to payment&nbsp; <span aria-hidden="true">→</span></div><div class="secure">Secure checkout&nbsp; · &nbsp;Free shipping over $35</div></div>
+</main></body></html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: 1200px; height: 800px; display: grid; grid-template-columns: 1fr 1fr; }
+  .right { padding: 42px 64px 32px; display: flex; flex-direction: column; }
+  header { height: 96px; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; line-height: 14px; }
+  .field input { height: 34px; padding: 0 11px; font-size: 13px; }
+  .wide { grid-column: 1/-1; }
+  button { height: 46px; margin-top: 24px; }
+  footer { padding-top: 30px; line-height: 28px; }
+</style>
+<main>
+  <aside>Workshop</aside>
+  <section class="right">
+    <header>Register</header>
+    <div class="fields">
+      <div class="field"><label>Team</label><input></div>
+      <div class="field"><label>Role</label><input></div>
+      <div class="field"><label>City</label><input></div>
+      <div class="field"><label>Region</label><input></div>
+      <div class="field"><label>Date</label><input></div>
+      <div class="field"><label>Time</label><input></div>
+      <div class="field"><label>Room</label><input></div>
+      <div class="field"><label>Seats</label><input></div>
+      <div class="field wide"><label>Session</label><input></div>
+      <div class="field wide"><label>Topic</label><input></div>
+      <div class="field wide"><label>Language</label><input></div>
+      <div class="field wide"><label>Equipment</label><input></div>
+      <div class="field wide"><label>Notes</label><input></div>
+    </div>
+    <button>Continue</button>
+    <footer>Need help?</footer>
+  </section>
+</main>

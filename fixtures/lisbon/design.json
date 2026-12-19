@@ -1,0 +1,14 @@
+{
+  "title": "Lisbon workspace",
+  "boards": [
+    {
+      "id": "workspace",
+      "title": "A · Artifacts tab",
+      "file": "workspace.html",
+      "width": 1600,
+      "height": 960,
+      "group": "Workspace",
+      "mode": "interactive"
+    }
+  ]
+}

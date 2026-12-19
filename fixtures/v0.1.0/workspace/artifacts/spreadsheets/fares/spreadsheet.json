@@ -1,0 +1,13 @@
+{
+  "artifactId": "bad22b8c-549b-4ffa-bac4-df60f37784ba",
+  "title": "Fares",
+  "sheets": [
+    {
+      "name": "Fares",
+      "file": "fares.jsonl",
+      "cellFormats": {
+        "B2": "0.00"
+      }
+    }
+  ]
+}

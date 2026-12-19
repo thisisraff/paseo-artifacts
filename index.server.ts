@@ -1,0 +1,68 @@
+import { basename } from "node:path";
+import { registerSlideExport } from "./server/slide-export";
+import { registerSheetImport } from "./server/spreadsheet-upload";
+import { registerLibrary } from "./server/library-rpc";
+import { listGallery } from "./shared/gallery";
+import { browse, archiveCards } from "./server/gallery-marks";
+import { readBoard } from "./server/read-board";
+import { viewBoard } from "./shared/board-view";
+import { registerCreation } from "./server/creation";
+import { registerSpreadsheets, withSpreadsheetTools } from "./server/spreadsheet-tools";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { operations } from "./server/formats";
+import { storageKeys } from "./shared/library";
+import { archive, archived } from "./server/revisions";
+import { listArchived, listArtifacts } from "./shared/library";
+
+export default function contribute(server: PluginServerContext) {
+  // The archive event carries only the custom title, which may be null for a
+  // named branch. Remember the display name while the workspace is still live.
+  const workspaceNames = new Map<string, string>();
+  server.handle(listGallery, async ({ workspaceId }, { paseo }) => {
+    const workspace = paseo.workspaces.ref(workspaceId);
+    if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
+      throw new Error("Workspace unavailable.");
+    if (workspace.name) workspaceNames.set(workspaceId, workspace.name);
+    return browse(workspace.directory, workspace.projectId ?? undefined);
+  });
+  server.handle(listArtifacts, async ({ workspaceId }, { paseo }) => {
+    const workspace = paseo.workspaces.ref(workspaceId);
+    if (!(await workspace.refresh()) || !workspace.directory) {
+      throw new Error("Workspace unavailable.");
+    }
+    const items = [];
+    for (const format of storageKeys)
+      items.push(...(await operations[format].list(workspace.directory)));
+    return items;
+  });
+  server.handle(viewBoard, async ({ workspaceId, key, index }, { paseo }) => {
+    const workspace = paseo.workspaces.ref(workspaceId);
+    if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
+      throw Error("Workspace unavailable.");
+    return readBoard(workspace.directory, key, index);
+  });
+  const dispose = registerCreation(withSpreadsheetTools(server));
+  registerSpreadsheets(server);
+  const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
+    // Paseo 0.22 sends null for a workspace without a project, which the 0.21 types don't have.
+    if (workspace.projectId === null) return;
+    const name = workspace.name?.trim() || workspaceNames.get(workspace.id) || basename(workspace.cwd);
+    workspaceNames.delete(workspace.id);
+    await archive(workspace.projectId, workspace.cwd, name);
+  });
+  server.handle(listArchived, async ({ includeWarnings }) => {
+    const warnings = new Set<string>();
+    const warn = (message: string) => warnings.add(message);
+    const items = await archiveCards(await archived(undefined, warn), warn);
+    return includeWarnings ? { items, warnings: [...warnings] } : items;
+  });
+  registerLibrary(server);
+  const disposeExports = registerSlideExport(server);
+  const disposeImports = registerSheetImport(server);
+  return () => {
+    disposeExports();
+    disposeImports();
+    off();
+    dispose();
+  };
+}

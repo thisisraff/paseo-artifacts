@@ -1,0 +1,55 @@
+{
+  "name": "paseo-artifacts",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "node --import tsx --import ./tests/bytes.mjs --test",
+    "lint": "oxlint --deny-warnings .",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "qa": "node scripts/qa.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.21.6",
+    "@getpaseo/plugin": "0.21.6",
+    "@types/node": "^20.9.0",
+    "@types/react": "~19.2.0",
+    "esbuild": "0.28.2",
+    "exceljs": "4.4.0",
+    "oxlint": "^1.0.0",
+    "playwright-core": "^1.66.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  },
+  "type": "module",
+  "files": [
+    "THIRD-PARTY-NOTICES.txt",
+    "paseo-plugin.json",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "dependencies": {
+    "@ironcalc/wasm-xlsx": "0.9.1",
+    "@tanstack/react-query": "^5.90.11",
+    "csv-parse": "7.0.3",
+    "docx": "9.17.0",
+    "entities": "9.0.0",
+    "fflate": "0.8.4",
+    "image-size": "2.4.0",
+    "marked": "18.4.2",
+    "parse5": "^8.1.1",
+    "pptxgenjs": "4.0.1",
+    "zod": "^4.4.3"
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "$image-size"
+    }
+  },
+  "license": "MIT"
+}

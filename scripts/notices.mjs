@@ -1,0 +1,31 @@
+// Regenerate from the installed, locked production tree after npm ci.
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+
+const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+const sections = [
+  "Paseo Artifacts third-party notices\n\n" +
+    "See LICENSE for the adapted Design Canvas 0.5.0 code and its upstream notices.\n" +
+    "Run node scripts/notices.mjs after npm ci to regenerate this file.",
+];
+for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json")).packages)) {
+  if (!path || entry.dev) continue;
+  const local = (file) => read(path + "/" + file);
+  const { name, version, license, author } = JSON.parse(local("package.json"));
+  if (version !== entry.version) throw Error("Run npm ci before generating notices.");
+  const texts = readdirSync(path)
+    .filter((file) => /^(license|third-party-notices)/i.test(file))
+    .sort()
+    .map(local);
+  if (name === "jszip") texts[0] = texts[0].split("\nGPL version 3")[0];
+  if (name === "isarray")
+    texts.push(local("README.md").split("## License")[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">"));
+  if (name === "https")
+    texts.push("Author: " + author + "\nThis metadata-only package declares ISC in package.json and supplies no license file.");
+  if (name === "pako") texts.push(local("lib/zlib/inflate.js").split("\n\n")[1]);
+  if (name === "docx")
+    texts.push(local("dist/index.mjs").match(/\/\*\*\n\* @license MIT[\s\S]*?\*\//)?.[0]);
+  if (!license || !texts.length || texts.some((text) => !text?.trim()))
+    throw Error("Missing license for " + path);
+  sections.push([name + "@" + version + "\n" + license, ...texts.map((text) => text.trim())].join("\n\n"));
+}
+writeFileSync("THIRD-PARTY-NOTICES.txt", sections.join("\n\n" + "=".repeat(72) + "\n\n").replace(/[ \t]+$/gm, "") + "\n");

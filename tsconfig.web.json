@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023", "DOM"] },
+  "include": ["client/**/*.web.tsx", "client/**/*.web.ts"],
+  "exclude": ["node_modules"]
+}

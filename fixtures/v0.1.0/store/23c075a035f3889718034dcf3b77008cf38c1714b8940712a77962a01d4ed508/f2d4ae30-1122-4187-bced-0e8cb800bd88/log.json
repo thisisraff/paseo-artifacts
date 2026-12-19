@@ -1,0 +1,21 @@
+{
+  "entries": [
+    {
+      "kind": "create",
+      "workspace": "d34269b30453aacd005d53b456128892aae5534b931a742e3a5a809ba886bbec",
+      "before": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "after": "09af497f6d5540a5785c190c56aa289a3fb3325c7bb34083e791ed40b6f2af79",
+      "at": "2026-12-17T18:00:00.000Z"
+    }
+  ],
+  "latest": {
+    "d34269b30453aacd005d53b456128892aae5534b931a742e3a5a809ba886bbec": {
+      "design.json": "1f9cd9527e81abe9eeb39dc821c92f7e8a080df0944f6dc3b3deee44649a03f4",
+      "light.html": "028fc3ea4324e2dafe5e27ae07240fccb179d1f819a92a44a5f30e53bf4529fb"
+    }
+  },
+  "designKeys": {
+    "d34269b30453aacd005d53b456128892aae5534b931a742e3a5a809ba886bbec": "night-ferry"
+  },
+  "version": 1
+}

@@ -1,0 +1,152 @@
+{
+  "pin": "Can we work the 54-minute journey into the headline?",
+  "trees": [[503, 232, 0.66], [546, 215, 1.21], [574, 221, 1.75]],
+  "design": {
+    "first": "Coast calls.",
+    "second": "All aboard!",
+    "description": "Ride the Northwind coast from Port Azure to Pine Bay in 54 minutes.",
+    "button": "Book for $28"
+  },
+  "document": "The Northwind coastal railway launches June 12–13, 2027, with eight departures each day between Port Azure and Pine Bay. The first train leaves at 08:15. Each one-way ticket costs $28 and the journey takes 54 minutes.\n\n## Before the first train\n\n- **07:15**　Check platform access, signs, and the boarding area at Port Azure.\n- **07:30**　Confirm the 08:15 departure board and ticket-fare display.\n- **07:45**　Walk the platform and keep the boarding path clear.\n- **08:00**　Welcome passengers and direct them to the train.\n- **08:10**　Give a final boarding call and check the platform edge.\n- **08:15**　Confirm departure and report any unresolved issue.\n\n## Boarding and disruption\n\nRepeat the destination and departure time.\n\n> “Northwind passengers for Pine Bay, your train departs at 08:15. Please board now. The journey takes 54 minutes.”\n\nCheck that passengers have boarded before closing doors. Keep the platform route open for arriving and departing passengers, and direct fare questions to the $28 one-way display.\n\n**If boarding or departure is delayed**, tell passengers what is known, give the next update time, and keep access clear. Do not announce an unconfirmed departure time. Record the delay and notify the crew coordinating the service.",
+  "departures": [
+    {
+      "day": "Sat",
+      "time": "08:15",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 84
+    },
+    {
+      "day": "Sat",
+      "time": "09:30",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 72
+    },
+    {
+      "day": "Sat",
+      "time": "10:45",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 96
+    },
+    {
+      "day": "Sat",
+      "time": "12:00",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 61
+    },
+    {
+      "day": "Sat",
+      "time": "13:15",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 108
+    },
+    {
+      "day": "Sat",
+      "time": "14:30",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 79
+    },
+    {
+      "day": "Sat",
+      "time": "15:45",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 91
+    },
+    {
+      "day": "Sat",
+      "time": "17:00",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 67
+    },
+    {
+      "day": "Sun",
+      "time": "08:15",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 88
+    },
+    {
+      "day": "Sun",
+      "time": "09:30",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 74
+    },
+    {
+      "day": "Sun",
+      "time": "10:45",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 102
+    },
+    {
+      "day": "Sun",
+      "time": "12:00",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 63
+    },
+    {
+      "day": "Sun",
+      "time": "13:15",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 113
+    },
+    {
+      "day": "Sun",
+      "time": "14:30",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 82
+    },
+    {
+      "day": "Sun",
+      "time": "15:45",
+      "destination": "Pine Bay",
+      "seats": 120,
+      "booked": 98
+    },
+    {
+      "day": "Sun",
+      "time": "17:00",
+      "destination": "Port Azure",
+      "seats": 120,
+      "booked": 70
+    }
+  ],
+  "slides": [
+    {
+      "title": "Coastline, on schedule",
+      "takeaway": "Northwind launches June 12–13, 2027, with its first train at 08:15.",
+      "notes": "Open the weekend briefing with the launch dates and first departure. Confirm crews know the 08:15 start."
+    },
+    {
+      "title": "54 minutes, coast to coast",
+      "takeaway": "Trains connect Port Azure and Pine Bay. A one-way fare is $28.",
+      "notes": "Keep destination names and the 54-minute journey consistent on signs and in announcements."
+    },
+    {
+      "title": "Plan for full platforms",
+      "takeaway": "Eight departures each day, with forecast bookings ranging from 61 to 113 per train.",
+      "notes": "Use the booking forecast to prepare boarding flow. Each train has 120 seats. Watch the busiest midday services."
+    },
+    {
+      "title": "Ready before boarding",
+      "takeaway": "Check signs, keep the platform clear, and give the final call at 08:10.",
+      "notes": "At Port Azure, verify the 08:15 board and $28 fare display. Confirm the platform and boarding path are ready."
+    },
+    {
+      "title": "Update, then recover",
+      "takeaway": "If delayed, share confirmed information and a time for the next update.",
+      "notes": "Do not promise an unconfirmed departure. Keep access clear, record the delay, and notify the coordinating crew."
+    }
+  ]
+}

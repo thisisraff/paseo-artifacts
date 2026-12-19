@@ -1,0 +1,493 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import { build } from "esbuild";
+import { formatSchema } from "../shared/library";
+
+test("client bundle loads, registers and disposes on native without DOM globals", async () => {
+  const { outputFiles } = await build({
+    entryPoints: ["index.client.tsx"],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "browser",
+    jsx: "automatic",
+    external: ["react-native", "@getpaseo/plugin/client", "@getpaseo/plugin/client/ui"],
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  for (const os of ["ios", "android"]) {
+    const module = { exports: {} as { default: (host: unknown) => () => void } };
+    const registered = new Set<string>();
+    const host = new Proxy(
+      {},
+      {
+        get: (_, method: string) => () => {
+          registered.add(method);
+          return () => registered.delete(method);
+        },
+      },
+    );
+    runInNewContext(outputFiles[0].text, {
+      module,
+      require(name: string) {
+        if (name === "react-native") return { Platform: { OS: os } };
+        if (name.startsWith("@getpaseo/plugin/client")) return {};
+        throw Error("Unexpected native import: " + name);
+      },
+    });
+    const dispose = module.exports.default(host);
+    assert.ok(!registered.has("addComposerItem"));
+    assert.ok(!registered.has("addComposerPillItem"));
+    assert.ok(registered.has("addScreen"));
+    assert.ok(registered.has("addWorkspacePanel"));
+    assert.ok(registered.has("addChatFooterItem"));
+    assert.ok(registered.has("addAction"));
+    assert.ok(registered.has("addKeybinding"));
+    assert.equal(registered.size, 6);
+    dispose();
+    assert.equal(registered.size, 0);
+  }
+});
+
+// Each call to Library evaluates the real JSX with fresh component state.
+async function libraryHost(os: "android" | "web") {
+  const { outputFiles } = await build({
+    stdin: {
+      contents:
+        'export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor";',
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "browser",
+    jsx: "automatic",
+    external: [
+      "react",
+      "react-native",
+      "@tanstack/react-query",
+      "@getpaseo/plugin/client",
+      "@getpaseo/plugin/client/ui",
+    ],
+  });
+  type Component = (props: Record<string, unknown>) => unknown;
+  const module = { exports: {} as Record<string, Component> };
+  const actions = new Map<string, () => void>();
+  const buttons: { text: string; disabled: boolean; press: () => void }[] = [];
+  const jsx = (element: string | Component, props: Record<string, unknown>) => {
+    if (typeof element === "function") return element(props);
+    if (element === "Pressable")
+      buttons.push({
+        text: JSON.stringify(props.children),
+        disabled: !!props.disabled,
+        press: props.onPress as () => void,
+      });
+    if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
+      actions.set(props.accessibilityLabel, props.onPress as () => void);
+    return [element, props.accessibilityLabel, props.children];
+  };
+  const members: { id: string; projectId?: string | null }[] = [{ id: "live" }];
+  const queries = new Map<string, string>();
+  const refetched: string[] = [];
+  const toasts: string[] = [];
+  const leaving: (void | (() => void))[] = [];
+  const mutations: { onSuccess?: (result: unknown) => void }[] = [];
+  const pages: Record<string, unknown> = {
+    workspaces: [{ id: "live", label: "Studio" }],
+
+    archive: [
+      {
+        title: "Ferry",
+        type: formatSchema.enum.design,
+        edited: 1,
+        workspace: "a",
+        artifactId: "f",
+        name: "Review",
+      },
+    ],
+    document: { key: "packing.md", markdown: "# Packing list", revision: "abc" },
+  };
+  runInNewContext(outputFiles[0].text, {
+    module,
+    require(name: string) {
+      switch (name) {
+        case "react/jsx-runtime":
+          return { jsx, jsxs: jsx, Fragment: "Fragment" };
+        case "react":
+          return {
+            useState: (v: unknown) => [
+              v === 0 ? (pages.width ?? 390) : typeof v === "function" ? v() : v,
+              () => {},
+            ],
+            useLayoutEffect: (run: () => void | (() => void)) => os === "web" && leaving.push(run()),
+            useCallback: (x: unknown) => x,
+            useSyncExternalStore: () => "",
+            useRef: () => ({}),
+            useEffect: () => {},
+          };
+        case "react-native":
+          return {
+            Platform: { OS: os },
+            View: "View",
+            Pressable: "Pressable",
+            TextInput: "TextInput",
+            Text: "Text",
+            ScrollView: "ScrollView",
+            ActivityIndicator: "ActivityIndicator",
+          };
+        case "@getpaseo/plugin/client":
+          return {
+            useRpc: () => {},
+            useAgents: () => [],
+            usePaseo: () => {},
+            useAgent: () => null,
+            useWorkspace: (id: string, pick = (w: unknown) => w) => (id && pages.workspace ? pick(pages.workspace) : null),
+            useWorkspaces: ({ where }: { where: (w: unknown) => boolean }) => members.filter(where),
+            useSettings: () => ({ status: "ready", values: pages.settings ?? {}, save: async () => {} }),
+            useActionScope: () => {},
+            useActionHandler: () => {},
+          };
+        case "@getpaseo/plugin/client/ui":
+          return {
+            HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
+            useToast: () => ({ show: (text: string) => toasts.push(text) }),
+          };
+        case "@tanstack/react-query":
+          return {
+            useQueryClient: () => ({ getMutationCache: () => ({ findAll: () => pages.unfinished ?? [] }), isMutating: () => pages.sending ?? 0 }),
+            useMutationState: () => (pages.mutation ? [pages.mutation] : []),
+            useMutation: (options: { onSuccess?: (result: unknown) => void }) => {
+              mutations.push(options);
+              return pages.mutation ?? {};
+            },
+            useInfiniteQuery: () => ({
+              refetch: () => {},
+              data: pages.empty ? undefined : {
+                pages: [
+                  [
+                    {
+                      id: "live",
+                      label: "Studio",
+                      items: [
+                        {
+                          key: "trip",
+                          artifactId: "t",
+                          edited: 2,
+                          type: formatSchema.enum.design,
+                          title: "Island",
+                        },
+                      ],
+                    },
+                  ],
+                ],
+              },
+            }),
+            useQuery: ({ queryKey }: { queryKey: string[] }) => {
+              queries.set(queryKey[2], JSON.stringify(queryKey));
+              return {
+                isFetching: !!pages.loading,
+                isError: queryKey[2] === "chooser" || queryKey[2] === pages.failed,
+                refetch: () => refetched.push(queryKey[2]),
+                error: new Error("Check artifacts/designs for unreadable files, links or invalid design.json files. requestType=plugin.rpc.invoke.request code=handler_error"),
+                data: pages[queryKey[2] === "studio" ? "document" : queryKey[2]],
+              };
+            },
+          };
+        default:
+          throw Error(name);
+      }
+    },
+  });
+  const props = {
+    host: { id: "host" },
+    theme: { colors: {} },
+    layout: { compact: true },
+    workspaceId: "studio",
+  };
+  return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving };
+}
+
+test("archived sheet cards show cached cells or a placeholder without requesting workbook rows", async () => {
+  const { module, props, pages, queries } = await libraryHost("web");
+  pages.empty = true;
+  const sheet = {
+    title: "Forecast", type: formatSchema.enum.spreadsheet, edited: 1,
+    workspace: "old", artifactId: "sheet", name: "Studio",
+  };
+  function render(still?: string[][]) {
+    pages.archive = [{ ...sheet, still }];
+    const tree = JSON.stringify(module.exports.Library({ ...props, drafts: { sync() {} } }));
+    assert.equal(queries.has("archived"), false, "card requested a full archive preview");
+    return tree;
+  }
+  const cached = render([["Pier", "Tickets"], ["North", "72"]]);
+  assert.match(cached, /North.*72/);
+  assert.doesNotMatch(cached, /No preview/);
+  assert.match(render(), /No preview/);
+});
+
+test("a failed model refresh keeps Create usable, and missing models offer a retry beside it", async () => {
+  const { module, props, pages, buttons, refetched } = await libraryHost("web");
+  const button = (text: string) => buttons.find((b) => b.text.includes(`"${text}"`));
+  function render() {
+    buttons.length = 0;
+    return JSON.stringify(
+      module.exports.NewArtifact({
+        ...props, host: "host", compact: true, cards: [], members: [], from: "live",
+        draft: "Harbour note", registration: {},
+      }),
+    );
+  }
+  const model = { provider: "claude", id: "small" };
+  pages.settings = { model };
+  pages.destinations = [{ id: "p", label: "Travel", workspaces: [{ id: "live", label: "Studio" }] }];
+  pages.models = [
+    { ...model, label: "Small", providerLabel: "Claude", modes: [], thinkingOptions: [], isDefault: true },
+  ];
+  // The reply was lost, and so was the refresh that followed it.
+  pages.mutation = { status: "error", error: new Error("Connection lost") };
+  pages.failed = "models";
+  render();
+  assert.equal(button("Retry")!.disabled, false);
+  assert.equal(button("Retry models"), undefined);
+
+  for (const [models, failed, reason] of [
+    [undefined, "models", /Couldn’t load models/],
+    [[], undefined, /Enable a provider/],
+  ] as const) {
+    Object.assign(pages, { models, failed, mutation: { status: "error", error: new Error("Connection lost") } });
+    render();
+    assert.equal(button("Retry")!.disabled, true);
+    assert.ok(button("Retry models"), "the failed Create hides the way out");
+    pages.mutation = undefined;
+    assert.match(render(), reason);
+    assert.equal(button("Create")!.disabled, true);
+    button("Retry models")!.press();
+    assert.equal(refetched.pop(), "models");
+  }
+});
+
+test("Create keeps its focus while it works and ignores another press", async () => {
+  const { module, props, pages, buttons } = await libraryHost("web");
+  let sent = 0;
+  const mutate = () => sent++;
+  const model = { provider: "claude", id: "small" };
+  Object.assign(pages, {
+    settings: { model },
+    models: [
+      { ...model, label: "Small", providerLabel: "Claude", modes: [], thinkingOptions: [], isDefault: true },
+    ],
+  });
+  function press(text: string) {
+    buttons.length = 0;
+    module.exports.NewArtifact({
+      ...props, host: "host", compact: true, cards: [], members: [], from: "live",
+      draft: "Harbour note", registration: {},
+    });
+    const button = buttons.find((b) => b.text.includes(`"${text}"`))!;
+    assert.equal(button.disabled, false);
+    button.press();
+    return sent;
+  }
+  pages.mutation = { status: "pending", mutate };
+  assert.equal(press("Creating…"), 0);
+  pages.mutation = { status: "error", error: new Error("Connection lost"), mutate };
+  assert.equal(press("Retry"), 1);
+  // Two presses can come before the form shows the first.
+  pages.sending = 1;
+  assert.equal(press("Retry"), 1);
+});
+
+test("a created artifact opens its chat, or stays put when it can't or the person left", async () => {
+  const { module, props, pages, toasts, mutations, leaving } = await libraryHost("web");
+  const went: string[] = [];
+  const go = (name: string) => () => went.push(name);
+  const created = { workspaceId: "new", agentId: "chat", key: "poster", format: formatSchema.enum.design, brief: "" };
+  function finish(known: boolean, left = false) {
+    went.length = mutations.length = leaving.length = 0;
+    // An empty Library shows the form as its page.
+    Object.assign(pages, { empty: true, archive: [] });
+    module.exports.Library({
+      ...props,
+      params: {},
+      navigation: { openWorkspace: go("workspace"), openAgent: go("chat") },
+      beforeChat: () => {},
+      open: go("artifact"),
+      drafts: { sync() {}, subscribe() {}, get: () => "", complete: go("draft done") },
+    });
+    const create = mutations.filter((m) => m.onSuccess && "mutationFn" in m && "onError" in m);
+    assert.equal(create.length, 1);
+    if (left) for (const leave of leaving) leave?.();
+    create[0].onSuccess!({ ...created, known });
+    return went.join();
+  }
+  assert.equal(finish(true), "draft done,workspace,chat,artifact");
+  assert.deepEqual(toasts, []);
+  assert.equal(finish(false), "draft done");
+  assert.match(toasts[0], /Open it from the Library/);
+  // Left after Paseo heard of the chat, but before it opened.
+  assert.equal(finish(true, true), "draft done");
+  assert.equal(toasts.length, 1);
+});
+
+test("a Create still working or failed keeps its own draft from any route, until the next one", async () => {
+  const { module, props, pages, mutations, buttons } = await libraryHost("web");
+  const done: string[] = [];
+  function finish(createIn?: string) {
+    mutations.length = buttons.length = 0;
+    Object.assign(pages, { empty: true, archive: [] });
+    module.exports.Library({
+      ...props,
+      params: { createIn },
+      drafts: { sync() {}, subscribe() {}, get: () => "", complete: (_host: string, owner: string) => done.push(owner) },
+    });
+    mutations.find((m) => "onError" in m)!.onSuccess!({
+      workspaceId: "live", agentId: "chat", key: "poster", format: formatSchema.enum.design, brief: "", known: false,
+    });
+    return done.pop();
+  }
+  for (const status of ["pending", "error"]) {
+    pages.unfinished = [{ state: { status, variables: "studio" } }];
+    pages.mutation = { status, error: new Error("offline") };
+    for (const route of [undefined, "other"]) {
+      assert.equal(finish(route), "studio", `${status} from ${route}`);
+      const label = status === "pending" ? "Creating…" : "Retry";
+      assert.ok(buttons.some((b) => b.text.includes(`"${label}"`)));
+    }
+  }
+  pages.unfinished = [{ state: { status: "success", variables: "studio" } }];
+  pages.mutation = undefined;
+  assert.equal(finish("other"), "other");
+});
+
+test("Quick look survives Library remounts until dismissed or absent from loaded results", async () => {
+  const { module, props, pages, actions } = await libraryHost("web");
+  const drafts = { sync() {} };
+  function mount(host = "host") {
+    actions.clear();
+    module.exports.Library({ ...props, host: { id: host }, drafts });
+    return actions.has("Close quick look");
+  }
+  assert.equal(mount(), false);
+  actions.get("Quick look Island Studio")!();
+  assert.equal(mount("other"), false);
+  assert.equal(mount(), true);
+  actions.get("Next artifact")!();
+  const archive = pages.archive;
+  pages.loading = true;
+  pages.archive = [];
+  assert.equal(mount(), false);
+  pages.loading = false;
+  pages.archive = archive;
+  assert.equal(mount(), true);
+  actions.get("Close quick look")!();
+  assert.equal(mount(), false);
+  actions.get("Quick look Ferry Archived · last in Review")!();
+  pages.archive = [];
+  assert.equal(mount(), false);
+  pages.archive = archive;
+  assert.equal(mount(), false);
+
+  // No gallery layout event is guaranteed when the last item goes away.
+  actions.get("Quick look Island Studio")!();
+  Object.assign(pages, { empty: true, width: 0, archive: [], workspaces: [] });
+  assert.equal(mount(), false);
+  Object.assign(pages, { empty: false, width: 390 });
+  assert.equal(mount(), false);
+});
+
+test("phone cards and documents expose navigation, never creation or mutation actions", async () => {
+  const { module, props, members, queries } = await libraryHost("android");
+  const failed = JSON.stringify(module.exports.Chooser(props));
+  assert.match(failed, /Couldn’t load.*Check artifacts\/designs for unreadable files.*Retry/);
+  assert.doesNotMatch(failed, /requestType|handler_error/);
+  const library = JSON.stringify(module.exports.Library({ ...props, drafts: {} }));
+  assert.match(library, /Island/);
+  assert.match(library, /Ferry/);
+  // Archiving from the sidebar leaves the Library mounted. Refetch both
+  // lists so a stale editable card cannot mask the read-only snapshot.
+  const before = new Map(queries);
+  members.pop();
+  module.exports.Library({ ...props, drafts: {} });
+  for (const list of ["workspaces", "archive"])
+    assert.notEqual(queries.get(list), before.get(list), list);
+  assert.doesNotMatch(
+    library,
+    /HtmlFrame|Delete|Continue in|Restore|Create|New artifact|Manage |Quick look|Star Island|Star Ferry/,
+  );
+  const doc = JSON.stringify(
+    module.exports.DocumentEditor({ ...props, name: "packing.md", view: { mode: "preview" } }),
+  );
+  assert.match(doc, /Packing list/);
+  assert.doesNotMatch(doc, /Ask|Save|Edit|Export|Undo|Redo/);
+  // Restored tab state must never expose web-only conflict write actions.
+  const restored = JSON.stringify(
+    module.exports.DocumentEditor({
+      ...props,
+      name: "packing.md",
+      view: { mode: "source", draft: { text: "Local draft", base: "old" } },
+    }),
+  );
+  assert.doesNotMatch(restored, /Keep mine|Take theirs|Local draft|Save|Export/);
+  assert.match(restored, /Packing list/);
+});
+
+// Paseo 0.22 reports these with a null project and hides them from the plugin's server side.
+const loose = { id: "loose", name: "Loose ideas", projectId: null, projectDisplayName: null };
+
+test("the Library lists and counts only workspaces that belong to a project", async () => {
+  const { module, props, members, queries } = await libraryHost("web");
+  const entries = [loose, { id: "live", name: "Studio", projectId: "ferry", projectDisplayName: "Ferry" }];
+  const list = async () => ({ entries, pageInfo: { hasMore: false } });
+  const options = (await module.exports.workspaceOptions({ workspaces: { list } })) as { label: string }[];
+  assert.deepEqual(Array.from(options, (o) => o.label), ["Ferry / Studio"]);
+  members.push(loose);
+  module.exports.Library({ ...props, drafts: { sync: () => {} } });
+  assert.match(queries.get("workspaces")!, /\["live"\]/);
+});
+
+test("a workspace without a project says so once and offers New artifact with nothing chosen", async () => {
+  const { module, props, pages, actions, buttons } = await libraryHost("web");
+  pages.workspace = loose;
+  let created = 0;
+  const line = /Artifacts needs a project\. Open this in a workspace that belongs to one\./g;
+  const chooser = JSON.stringify(module.exports.Chooser({ ...props, create: () => created++ }));
+  assert.equal(chooser.match(line)?.length, 1);
+  assert.doesNotMatch(chooser, /Couldn’t load|unavailable|Retry/);
+  actions.get("New artifact")!();
+  assert.equal(created, 1);
+
+  buttons.length = 0;
+  const brief = JSON.stringify(
+    module.exports.Brief({ ...props, format: "document", draft: "A packing list", agentId: "chat" }),
+  );
+  assert.equal(brief.match(line)?.length, 1);
+  assert.equal(buttons.find((b) => b.text.includes("Create document"))!.disabled, true);
+
+  pages.destinations = [{ id: "ferry", label: "Ferry", workspaces: [{ id: "live", label: "Studio" }] }];
+  const form = JSON.stringify(
+    module.exports.NewArtifact({ ...props, host: "host", inline: true, registration: {}, cards: [], members: [], from: "loose", draft: "A packing list" }),
+  );
+  assert.match(form, /Project, Choose/);
+  assert.match(form, /Choose a project and a workspace to create\./);
+  assert.match(form, /Workspace, Choose/);
+  assert.doesNotMatch(form, /Loose|no longer open/);
+});
+
+test("native board viewing, Quick look, archives and slide export accept the entire deck", async () => {
+  const { viewBoard } = await import("../shared/board-view");
+  const { inspectVersion } = await import("../shared/quick-look");
+  const { inspectArchive } = await import("../shared/library");
+  const { exportDeck } = await import("../shared/slide-export");
+  const { slideLimit } = await import("../shared/slides");
+  assert.ok(viewBoard.input.safeParse({ workspaceId: "w", key: "deck-1", index: 30 }).success);
+  for (const schema of [
+    viewBoard.input.shape.index,
+    inspectVersion.input.shape.board,
+    inspectArchive.input.shape.board,
+    exportDeck.input.options[1].shape.index,
+  ]) {
+    assert.ok(schema.safeParse(slideLimit - 1).success);
+    assert.ok(!schema.safeParse(slideLimit).success);
+  }
+});

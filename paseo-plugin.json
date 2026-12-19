@@ -1,0 +1,14 @@
+{
+  "id": "paseo-artifacts",
+  "name": "Artifacts",
+  "description": "Designs, documents, spreadsheets and slides you and your agents make and revise together.",
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
+  "media": [
+    "docs/media/design-1440-light.png",
+    "docs/media/library-1440-light.png",
+    "docs/media/slides-1440-light.png",
+    "docs/media/spreadsheet-1440-light.png",
+    "docs/media/document-1440-light.png"
+  ],
+  "requirements": { "paseo": ">=0.21.5" }
+}

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import ts from "typescript";
+
+const read = (path: string) => readFileSync(path, "utf8");
+
+test("public documentation omits personal attributions and internal team terms", () => {
+  // Keep the name out of the exported test source as well.
+  const internal = /\b(?:Raf{2}|leads?|reviewers?|engineers?|lanes?)\b/i;
+  const docs = ["README.md", "CHANGELOG.md", "docs/architecture.md", "docs/qa.md"];
+  for (const entry of readdirSync("fixtures", { recursive: true, withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".md")) docs.push(join(entry.parentPath, entry.name));
+  }
+  const hits = docs.flatMap(file =>
+    read(file).split("\n").flatMap((line, index) =>
+      internal.test(line) ? [`${file}:${index + 1}`] : [],
+    ),
+  );
+  assert.deepEqual(hits, []);
+});
+
+function dependsOnHandoff(source: string, file = "probe.ts") {
+  // Inspect literal values independently of the surrounding calls. Format values
+  // use formatSchema.enum.design so a bare directory argument is never ambiguous.
+  function visit(node: ts.Node): true | undefined {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
+      const value = node.text.replaceAll("\\", "/");
+      if (/^(?:design(?:$|\/)|\.\/design)|(?<!\/)\/design\//.test(value)) return true;
+      if (/(?:^|\/)\.\.\/design(?:$|\/)/.test(value)) return true;
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return !!visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+}
+
+test("the public package guard catches bare arguments and nested calls", () => {
+  // Build probe source at runtime so the guard can also scan this file.
+  const parentDesign = ".." + "/design";
+  const probes = [
+    'join(process.cwd(), "design", "private")',
+    'resolve(process.cwd(), "design", "private")',
+    'await cp("design", target)',
+    'await readdir("design")',
+    `await readdir(new URL("${parentDesign}", import.meta.url))`,
+    `await cp("../${parentDesign}/private", target)`,
+    `await readdir("nested/${parentDesign}")`,
+    'const source = "design/private"',
+    "const source = './design'",
+    'const source = `design/${file}`',
+  ];
+  assert.deepEqual(probes.filter(source => !dependsOnHandoff(source)), []);
+  assert.equal(dependsOnHandoff('join("artifacts", "designs", key, "design.json")'), false);
+  assert.equal(dependsOnHandoff('new URL("../designs", import.meta.url)'), false);
+});
+
+test("tests and scripts do not depend on the internal design directory", () => {
+  const offenders: string[] = [];
+  for (const root of ["tests", "scripts"]) {
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = join(entry.parentPath, entry.name);
+      const source = read(file);
+      if (dependsOnHandoff(source, file)) offenders.push(file);
+    }
+  }
+  assert.deepEqual(offenders, [], "Use public fixtures for these tests and scripts: " + offenders.join(", "));
+});
+
+test("distribution includes the Canvas notice and credits all locked runtime packages", () => {
+  assert.ok(read("LICENSE").includes(read("server/LICENSE.canvas")));
+  const file = "THIRD-PARTY-NOTICES.txt";
+  assert.ok(JSON.parse(read("package.json")).files.includes(file));
+  const notices = read(file);
+  const lock: Record<string, { dev?: boolean; version: string }> =
+    JSON.parse(read("package-lock.json")).packages;
+  for (const [path, pkg] of Object.entries(lock)) {
+    if (!path || pkg.dev) continue;
+    const id = path.split("node_modules/").at(-1) + "@" + pkg.version;
+    assert.ok(notices.includes(id + "\n"), "Run node scripts/notices.mjs to include " + id);
+  }
+});
+
+test("Git installs prepare locked dependencies for the existing plugin id", () => {
+  const manifest = JSON.parse(read("paseo-plugin.json"));
+  const pkg = JSON.parse(read("package.json"));
+  const lock = JSON.parse(read("package-lock.json"));
+  assert.equal(manifest.id, "paseo-artifacts");
+  assert.equal(pkg.version, lock.packages[""].version);
+  assert.deepEqual(manifest.build, [["npm", "ci", "--omit=dev", "--ignore-scripts"]]);
+});
