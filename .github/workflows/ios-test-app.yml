@@ -1,0 +1,64 @@
+# Builds Paseo's open-source iPhone app for the iOS Simulator, so phone changes
+# in this plugin can be tested on iOS. Start it by hand, once per Paseo version.
+# No signing identity, secrets or publishing: the only output is this run's file.
+name: ios-test-app
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Paseo release tag
+        required: true
+        default: v0.22.1
+permissions:
+  contents: read
+jobs:
+  build:
+    # Standard macOS runners are free here, but not in a private copy.
+    if: github.repository == 'thisisraff/paseo-artifacts' && !github.event.repository.private
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      APP_VARIANT: production
+      # By default the app connects to a Paseo on port 6767. Use a test port
+      # instead, so a tester's own Paseo is never picked up.
+      EXPO_PUBLIC_LOCAL_DAEMON: localhost:47670
+      EXPO_NO_TELEMETRY: "1"
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check the version
+        run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: getpaseo/paseo
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .tool-versions
+      - name: Show the machine
+        run: xcodebuild -version; pod --version; df -h /
+      - run: npm ci
+      - run: npm run build:app-deps
+      - name: Generate the iOS project
+        working-directory: packages/app
+        run: npx expo prebuild --platform ios
+      - name: Build for the simulator
+        working-directory: packages/app/ios
+        run: |
+          workspace=$(basename ./*.xcworkspace)
+          xcodebuild -workspace "$workspace" -scheme "${workspace%.xcworkspace}" \
+            -configuration Release -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 CODE_SIGN_IDENTITY=- -quiet
+      - name: Pack the app
+        run: |
+          cd "$RUNNER_TEMP/build/Build/Products/Release-iphonesimulator"
+          tar -czf "$RUNNER_TEMP/paseo-$VERSION-ios-simulator.tar.gz" Paseo.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paseo-${{ inputs.version }}-ios-simulator
+          path: ${{ runner.temp }}/paseo-*-ios-simulator.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Show the space left
+        if: always()
+        run: df -h /
