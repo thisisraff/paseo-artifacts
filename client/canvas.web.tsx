@@ -38,6 +38,7 @@ type Gesture = {
   y: number;
   view: View;
   board?: Placed;
+  missed: boolean; // A comment was meant for a board, but nothing there takes one.
   pointer: number;
 };
 
@@ -752,9 +753,12 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const clicked = (e.target as HTMLElement).closest<HTMLElement>("[data-art-board]")?.dataset
       .artBoard;
     if (!board && clicked && boards.some((b) => b.mode === "interactive")) choose(clicked);
-    if (!board && editor.start(e, commenting)) return;
+    if (!board && editor.start(e, commenting)) {
+      if (commenting) setNotice("");
+      return;
+    }
     if (board) editor.deselect();
-    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board };
+    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board, missed: commenting && !!clicked };
   }
   function move(e: PointerEvent) {
     if (editor.pointer(e)) return;
@@ -785,7 +789,11 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const g = gesture.current;
     if (!g || g.pointer !== e.pointerId) return;
     gesture.current = null;
-    if (!g.board) return;
+    if (!g.board) {
+      if (g.missed && e.type === "pointerup" && Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) < 3)
+        setNotice("This part can’t be commented on. Choose another part.");
+      return;
+    }
     if (e.type === "pointercancel") {
       setDraft(undefined);
       return;

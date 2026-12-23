@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rmdir } from "node:fs/promises";
 import {
   defineAgentTool,
   type AgentToolContext,
@@ -22,7 +23,7 @@ import { ImageError, importImage, importName } from "./images";
 import { drawScreens, mostScreens } from "./previews";
 import { afterRead, afterWrite, remember, seen, unseen } from "./seen";
 import { SheetHistoryError } from "./sheet-history";
-import { IncompleteFormula, SpreadsheetError } from "./spreadsheet";
+import { IncompleteFormula, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
 import { InvalidChanges, preview } from "./store";
@@ -35,10 +36,11 @@ export const checkName = "paseo_artifacts_check";
 // When an ordinary chat should make an artifact. Change the policy here, in one line.
 const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
 const instead = "even if it's short, not as loose files or a chat answer";
+const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
-const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${never}`;
+const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
-const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${never}`;
+const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${never}`;
 
 const pageSize = 100;
 const reply = (value: object, isError = false) => ({ text: JSON.stringify(value), ...(isError && { isError }) });
@@ -176,7 +178,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const create = defineAgentTool({
     name: createName,
-    description: `Save a new design, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
+    description: `Save a new design, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. If the user names several things, such as an announcement, a budget and a deck, make each one its own artifact in its own call. Budgets, tables and numbers go in a spreadsheet. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
     input: createInput,
     execute: (input, context) =>
       answer(async () => {
@@ -186,7 +188,15 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         // The chat and its request name the file, so a retry finds it even after a restart.
         const suffix = digest([agent.id, input.request]).slice(0, 12);
         return serialize(at.root, "create:" + suffix, async () => {
-          const made = (await list(at.root)).find(({ artifact }) => artifact.replace(/\.md$/, "").endsWith("-" + suffix));
+          let made = (await list(at.root)).find(({ artifact }) => artifact.replace(/\.md$/, "").endsWith("-" + suffix));
+          if (made && "unreadable" in made) {
+            // Paseo stopped before it wrote a file. Only an empty folder goes away here.
+            const empty = type === "spreadsheet" && made.artifact.startsWith(type + "/") &&
+              (await spreadsheetFolder(at.root, made.artifact.slice(type.length + 1)).then(rmdir).then(() => true, () => false));
+            if (!empty)
+              throw reject("interrupted", "An earlier call with this request left an artifact that can’t be read.", "Send it again with a new request, and tell the user about the unreadable one.");
+            made = undefined;
+          }
           if (made) {
             const [format, key] = made.artifact.split("/") as [StoredFormat, string];
             const state = await describe(at, format, key);
@@ -226,7 +236,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const revise = defineAgentTool({
     name: reviseName,
-    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again.`,
+    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again.`,
     input: reviseInput,
     execute: (input, context) =>
       answer(async () => {

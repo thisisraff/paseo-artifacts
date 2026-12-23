@@ -136,7 +136,9 @@ export function reviseDesign(
     const pages = new Map<string, { change: number; html: string }>();
     const failed = new Set<string>();
     const retitled = new Set<string>();
+    const existing = new Set(boards.map((item) => item.id));
     let added = false;
+    let changed: { change: number; screen: string } | undefined;
     for (const [index, change] of changes.entries()) {
       const id = change.op === "screen" ? change.id : change.screen;
       if (failed.has(id)) continue;
@@ -144,6 +146,7 @@ export function reviseDesign(
         failed.add(id);
         problems.push({ code, change: index + 1, screen: id, problem, fix });
       };
+      if (change.op !== "move" && existing.has(id)) changed ??= { change: index + 1, screen: id };
       let board = boards.find((item) => item.id === id);
       if (change.op === "screen") {
         const { op: _, html, ...details } = change;
@@ -192,6 +195,12 @@ export function reviseDesign(
         }
       }
     }
+    // An added screen starts a new undo history, so the person couldn't take the other change back.
+    if (added && changed)
+      problems.push({
+        code: "two-calls", ...changed, problem: "This call adds a screen and also changes one that was there. The user couldn’t undo that change.",
+        fix: "Send it as two calls: first the new screens, then the changes to the others.",
+      });
     const most = deck ? slideLimit : 24;
     if (boards.length > most)
       problems.push({ code: "too-many-screens", problem: `This would make ${boards.length} screens.`, fix: `Keep it to ${most}.` });
@@ -259,6 +268,7 @@ function save(
 ) {
   const { design, dir, files } = state;
   const id = (design.artifactId ??= randomUUID());
+  if (design.planned && design.boards.length >= design.planned) delete design.planned;
   return commit(
     dir,
     project,
@@ -571,7 +581,7 @@ export async function preview(root: string, key: string, project = root) {
   });
   return {
     kind: design.kind,
-    planned: design.planned,
+    planned: design.planned && design.planned > design.boards.length ? design.planned : undefined,
     title: design.title,
     owner: design.owner,
     pins: (design.pins ?? []).map((p) => ({

@@ -4,10 +4,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { z } from "zod";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "../index.server";
 import { formatSchema } from "../shared/library";
+import { publish } from "../server/store";
 
 assert.ok(home);
 const create = "paseo_artifacts_create";
@@ -668,4 +670,72 @@ test("notes and slide order need a read of their own after someone changed them"
   assert.deepEqual(codes(await change({ op: "screen", ...slides("a")[0], notes: "Agent" })), ["read-first"]);
   await c.call(inspect, { artifact: deck.artifact });
   assert.equal((await change({ op: "notes", screen: "a", text: "Agent" })).status, "saved");
+});
+
+test("a deck is finished once its last slide is there, whichever tool saved it", async (t) => {
+  const c = await chat(t);
+  const deck = await c.call(create, { request: "s", format: "slides", title: "Pitch", planned: 3, screens: slides("a", "b") });
+  assert.equal(deck.unfinished.planned, 3);
+  const { html, ...last } = slides("c")[0];
+  await publish(c.directory, key(deck.artifact), html, undefined, { ...last, width: 1920, height: 1080 });
+  const seen = await c.call(inspect, { artifact: deck.artifact });
+  assert.deepEqual([seen.screens.length, seen.unfinished], [3, undefined]);
+  assert.doesNotMatch(await readFile(join(c.directory, "artifacts/designs", key(deck.artifact), "design.json"), "utf8"), /planned/);
+});
+
+test("adding a slide and rewriting another take two calls, so the rewrite can be undone", async (t) => {
+  const c = await chat(t);
+  const deck = await c.call(create, { request: "s", format: "slides", title: "Pitch", screens: slides("a", "b") });
+  const change = (revision: string, ...changes: object[]) => c.call(revise, { artifact: deck.artifact, revision, changes });
+  const add = { op: "screen", ...slides("c")[0] };
+  const rewrite = { op: "screen", ...slides("a")[0], html: page("Rewritten") };
+  for (const other of [rewrite, { op: "notes", screen: "a", text: "New" }, { op: "replace", screen: "a", find: "</h1>", replace: "!</h1>" }])
+    for (const both of [[add, other], [other, add]]) {
+      const refused = await change(deck.revision, ...both);
+      assert.deepEqual(codes(refused), ["two-calls"]);
+      assert.match(refused.problems[0].fix, /two calls/);
+    }
+  // A new slide may get its place in the same call.
+  const added = await change(deck.revision, add, { op: "move", screen: "c", to: 1 });
+  assert.equal(added.status, "saved");
+  assert.equal((await change(added.revision, rewrite)).status, "saved");
+  assert.equal((await c.rpc("artifacts.preview", { key: key(deck.artifact) })).undo, true);
+});
+
+test("an uppercase accent is accepted, in the published schema too", async (t) => {
+  const c = await chat(t);
+  const controls = { accent: "#0B6E69", spacing: 16 };
+  const saved = await c.call(create, { request: "d", format, title: "Mockup", controls, screens: [screen("one")] });
+  assert.equal(saved.status, "saved");
+  assert.equal((await c.call(inspect, { artifact: saved.artifact })).controls.accent, controls.accent);
+  const tool = (c.session().tools as AgentToolDefinition[]).find(({ name }) => name === create)!;
+  const { properties } = z.toJSONSchema(tool.input as never, { io: "input" }) as any;
+  assert.match(controls.accent, new RegExp(properties.controls.properties.accent.pattern));
+});
+
+test("a spreadsheet that never got a file doesn't block its own retry", async (t) => {
+  const c = await chat(t);
+  const input = { request: "s", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [["Tea", 2]] }] };
+  const { artifact } = await c.call(create, input);
+  const folder = join(c.directory, "artifacts/spreadsheets", key(artifact));
+  await rm(folder, { recursive: true });
+  await mkdir(folder);
+  const again = await c.call(create, input);
+  assert.deepEqual([again.status, again.artifact], ["saved", artifact]);
+  // Anything in it is left alone.
+  await rm(join(folder, "spreadsheet.json"));
+  const kept = await readdir(folder);
+  const stuck = await c.call(create, input);
+  assert.deepEqual(codes(stuck), ["interrupted"]);
+  assert.match(stuck.problems[0].fix, /new request/);
+  assert.deepEqual(await readdir(folder), kept);
+});
+
+test("a revision can't take a document's title away", async (t) => {
+  const c = await chat(t);
+  const doc = await c.call(create, { request: "p", format: "document", markdown: "# Plan\n\nText\n" });
+  const change = (...changes: object[]) => c.call(revise, { artifact: doc.artifact, revision: doc.revision, changes });
+  assert.deepEqual(codes(await change({ op: "markdown", markdown: "No title\n" })), ["missing-title"]);
+  assert.deepEqual(codes(await change({ op: "replace", find: "# Plan", replace: "Plan" })), ["missing-title"]);
+  assert.equal((await change({ op: "replace", find: "# Plan", replace: "# New plan" })).status, "saved");
 });

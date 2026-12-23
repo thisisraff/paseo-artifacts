@@ -38,7 +38,7 @@ export const artboardSchema = z
   })
   .refine((b) => (b.x === undefined) === (b.y === undefined), "Supply both position coordinates");
 export const controlsSchema = z.object({
-  accent: z.string().regex(/^#[0-9a-f]{6}$/i),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   spacing: z.number().int().min(0).max(96),
 });
 export type Controls = z.infer<typeof controlsSchema>;

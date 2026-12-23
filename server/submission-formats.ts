@@ -265,14 +265,14 @@ const design: Adapter = {
   },
 };
 
+const hasTitle = (markdown: string) => /^\uFEFF? {0,3}#[ \t]+\S/m.test(markdown);
+const untitled: Problem[] = [{ code: "missing-title", problem: "This document has no title.", fix: "Start it with one # heading." }];
 const document: Adapter = {
   content: { document: ["title", "markdown"] },
   ops: () => ["markdown", "replace"],
   parts: ["find", "start", "end"],
   check: ({ markdown = "" }) =>
-    /^\uFEFF? {0,3}#[ \t]+\S/m.test(markdown)
-      ? []
-      : [{ code: "missing-title", problem: "This document has no title.", fix: "Start it with one # heading." }],
+    hasTitle(markdown) ? [] : untitled,
   async create({ root, project }, { markdown }, owner, suffix) {
     await documentRoot(root, true);
     const { key } = await writeDocument(root, `pending-${suffix}.md`, markdown!, project, owner);
@@ -318,6 +318,7 @@ const document: Adapter = {
         next = applyOps(next, [{ find: change.find, replace: change.replace }]);
       }
     }
+    if (hasTitle(markdown) && !hasTitle(next)) throw new InvalidChanges(untitled);
     return saveDocument(root, project, key, base, next, "revision");
   },
 };

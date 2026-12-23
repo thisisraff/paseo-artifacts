@@ -1218,7 +1218,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           message:
             action === "undo" || action === "redo"
               ? "History changed. Review the latest file before trying again."
-              : "The file changed on disk. Your draft hasn’t been saved.",
+              : "This document changed while you were editing. Your draft hasn’t been saved.",
         } as const;
       return {
         status: "failed",
@@ -1751,7 +1751,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           message:
             action.kind === "undo" || action.kind === "redo"
               ? "History stopped at a newer disk or agent change. Keep the current file and start a new edit."
-              : "The design changed on disk. Review it before choosing a version.",
+              : "The design changed while you were editing. Review it before choosing a version.",
         } as const;
       return {
         status: "failed",
