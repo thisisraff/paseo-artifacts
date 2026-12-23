@@ -1,6 +1,6 @@
 export const targetGuide =
   "If the user names a different design than the attached one, do not patch the attached one. Call paseo_artifacts_read with design set to the exact name the user gave for instructions on how to open it. Never infer a design from matching board text. A rename of this same artifact is not a different design: if the user refers to its previous name and read succeeds, continue the requested edit using the returned key.";
-export const tellRemoved = "If your change removes something the user added, say so in your reply.";
+export const tellRemoved = "When a change drops a line, name or fact that was there, even to shorten it, end your reply with what you left out. The user may have added it.";
 export const slideGuide =
   'For a deck read id with summary:true. For speaker notes or order, patch design and id with deckRevision (not sourceRevision) as baseRevision and a single op {op:"notes",text:"plain text up to 2000 characters"} or {op:"moveSlide",to:1} (one-based position).';
 export const revisionGuide =

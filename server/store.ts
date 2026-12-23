@@ -1,7 +1,7 @@
 // Adapted from paseo-design-canvas 0.5.0, Copyright (c) 2026 961853266hyt. See LICENSE.canvas.
 import { serializeOuter } from "parse5";
 import { readdir, rmdir, unlink } from "node:fs/promises";
-import { recover, type ArchiveItem } from "./revisions";
+import { filesAt, recover, type ArchiveItem } from "./revisions";
 import { inferControls } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -762,6 +762,18 @@ export function updatePins(
     );
     return unchanged;
   });
+}
+
+// Whether only bookkeeping changed since that revision, such as pins or the end of a brief. Nobody edited it then.
+export async function sameArtwork(root: string, key: string, project: string, since: string) {
+  const { design, files } = await checked(root, key);
+  const before = design.artifactId ? await filesAt(project, design.artifactId, since).catch(() => undefined) : undefined;
+  if (!before?.["design.json"]) return false;
+  const artwork = (all: Files) => {
+    const { generating: _, pins: __, nextPin: ___, owner: ____, ...rest } = designFile.read(all["design.json"]!);
+    return version({ ...all, "design.json": JSON.stringify(rest) });
+  };
+  return artwork(before) === artwork(files);
 }
 
 export function finishGeneration(root: string, key: string, project: string) {

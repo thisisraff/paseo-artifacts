@@ -27,7 +27,7 @@ import { SheetHistoryError } from "./sheet-history";
 import { IncompleteFormula, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
-import { InvalidChanges, preview, type DesignChange } from "./store";
+import { InvalidChanges, preview, sameArtwork, type DesignChange } from "./store";
 import { adapters, createInput, guides, inspectInput, inspectName, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
@@ -38,7 +38,7 @@ const named = "names what to make (a mockup, logo concepts, diagram, plan, repor
 const instead = "even if it's short, not as loose files or a chat answer";
 const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
 const pictures = `Draw logos, icons and illustrations yourself as inline SVG, unless the user wants a photo, a painting or a generated picture. A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved. Name an artifact by its title in bold, never as a link.`;
-const look = `If a call is rejected, leave out or replace what isn’t allowed and send it again until it’s saved. Never stop with nothing saved because of a rule. Tell the user afterwards what you changed. A design or deck isn’t finished when it’s saved: call ${checkName}, open every picture it names with your image viewing tool and fix what looks wrong, all before you reply.`;
+const look = `If a call is rejected, leave out or replace what isn’t allowed and send it again until it’s saved. Never stop with nothing saved because of a rule. Tell the user afterwards what you changed. A design or deck isn’t finished when it’s saved: call ${checkName}, open every picture it names with your image viewing tool and fix what looks wrong, all before you reply. ${tellRemoved}`;
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
 const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${look} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
@@ -151,16 +151,19 @@ const unchecked: Record<StoredFormat, string> = {
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
 
-// A brief or an Ask gives its chat a screen's own revision too. That's another mistake than an old one.
-async function requireArtifactRevision({ root, project }: Place, type: StoredFormat, key: string, sent: string) {
-  if (type !== "design") return;
+// The revision to work from: the one that was sent, or the current one if nobody edited anything since.
+async function base({ root, project }: Place, type: StoredFormat, key: string, sent: string) {
+  if (type !== "design") return sent;
   const { revision, boards } = await preview(root, key, project);
+  if (revision === sent || (await sameArtwork(root, key, project, sent))) return revision;
+  // A brief or an Ask gives its chat a screen's own revision too. That's another mistake than an old one.
   const board = boards.find(({ sourceRevision }) => sourceRevision === sent);
   if (board)
     throw reject(
       "screen-revision", `This is the sourceRevision of screen ${JSON.stringify(board.id)}. This tool needs the revision of the whole artifact.`,
       `Send ${revision}. That’s the current one, and the screen hasn’t changed since the one you sent.`, { screen: board.id },
     );
+  return sent;
 }
 
 export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, jobs: Jobs, batchOf: (agentId: string) => string) {
@@ -256,7 +259,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         const at = await place(context);
         requireSize(input);
         const { artifact, type, key, format, adapter } = await find(at.root, input.artifact);
-        const { revision, changes, planned, summary } = input;
+        const { changes, planned, summary } = input;
         const allowed = adapter.ops(format === "slides");
         const wrong = changes.flatMap(({ op }, index) =>
           allowed.includes(op)
@@ -269,10 +272,10 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         if (!changes.length && planned === undefined)
           throw reject("no-changes", "This call has no changes.", 'Put each one in changes, such as {"op":"screen","id":"home","html":"…"} for a whole screen.');
         return serialize(at.root, "revise:" + artifact, async () => {
-          const call = digest([agent.id, at.root, artifact, revision, changes, planned]);
+          const call = digest([agent.id, at.root, artifact, input.revision, changes, planned]);
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
-          await requireArtifactRevision(at, type, key, revision);
+          const revision = await base(at, type, key, input.revision);
           // Work on the design of this chat's Ask is part of that Ask, whichever tool does it.
           const asked = active.get(agent.id);
           const own = type === "design" && asked?.key === key && asked.workspaceId === agent.workspaceId ? asked : undefined;
@@ -301,7 +304,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
                   (now.revision === earlier ? "" : " The artifact has changed again since. Inspect it before you revise it."),
               };
             return {
-              status: "conflict", artifact, format, title: now.title, sent: revision, revision: now.revision,
+              status: "conflict", artifact, format, title: now.title, sent: input.revision, revision: now.revision,
               problem: "This artifact changed after the revision you sent. Nothing from this call was saved.",
               next: `Read each part you want to change with ${inspectName}, keep the other edits, then send your changes with the revision it returns. If an earlier call of yours timed out, check first whether it was saved.`,
             };
@@ -313,7 +316,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
           await show(context, at, type, key);
-          return { status: "saved", ...(await describe(at, type, key, saved)) };
+          return { status: "saved", reply: tellRemoved, ...(await describe(at, type, key, saved)) };
         });
       }, notChanged),
   });
@@ -375,16 +378,16 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
       revision: z.string().max(64).describe("The saved revision to check"),
       screens: z.array(z.string().max(120)).min(1).max(mostScreens).optional().describe("Which screens. Default the first ones not checked yet"),
     }),
-    execute: ({ artifact: id, revision, screens }, context) =>
+    execute: ({ artifact: id, revision: sent, screens }, context) =>
       answer(async () => {
         const at = await place(context);
         const { artifact, type, key, format, adapter } = await find(at.root, id);
         const stale = async () => ({
-          status: "stale", artifact, sent: revision, revision: (await adapter.describe(at, key)).revision,
+          status: "stale", artifact, sent, revision: (await adapter.describe(at, key)).revision,
           problem: "This artifact changed after the revision you sent. That check says nothing about the current one.",
           next: `Read what changed with ${inspectName}, then check the current revision.`,
         });
-        await requireArtifactRevision(at, type, key, revision);
+        const revision = await base(at, type, key, sent);
         const state = await adapter.describe(at, key);
         if (state.revision !== revision) return stale();
         const validated = { status: "validated", artifact, format, title: state.title, revision };

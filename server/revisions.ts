@@ -169,6 +169,10 @@ async function restore(objects: string, id: string, before?: Files) {
   }
   return files;
 }
+// The files of an earlier revision, while the history still has them.
+export async function filesAt(project: string, id: string, revision: string) {
+  return restore(join(await directory(project, id, false), "objects"), z.string().regex(/^[a-f0-9]{64}$/).parse(revision));
+}
 // Keep complete recent turns plus the latest snapshot for each worktree.
 // Publish the smaller log before sweeping, so a crash can only leave extra blobs.
 const limit = 100;

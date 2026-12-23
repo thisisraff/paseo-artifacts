@@ -4491,6 +4491,12 @@ test("a save by any tool clears the refusal of that screen, and only of that one
   const { status, error: none } = await f.view(key);
   assert.deepEqual([status, none], ["ready", null]);
 
+  // An edit of a screen that doesn't exist, sent again with the right ID.
+  assert.ok((await call("patch", { design: key, id: "guess", baseRevision: "0".repeat(64), ops: [{ element: "title", outerHTML: '<h1 data-art-id="title">x</h1>' }] })).isError);
+  await revise("two", "Agent again");
+  await f.finish("completed");
+  assert.equal((await f.view(key)).error, null);
+
   // A render without a screen, sent again with one.
   assert.ok((await call("render", { html: html("New") })).isError);
   await call("read", { id: "one" });
@@ -4518,4 +4524,18 @@ test("a render names the revision that a check takes, and a check says when it g
     assert.deepEqual([wrong.status, wrong.problems[0].code], ["rejected", "screen-revision"], name);
     assert.ok(wrong.problems[0].fix.includes(revision), name);
   }
+
+  // The end of a brief and its pins change design.json too, but nothing that a chat could miss.
+  await f.finish("completed");
+  const { id: request } = await f.ask(key, { board: "first", element: "city" });
+  await call("read", { request, id: "first" });
+  const later = await f.view(key);
+  assert.notEqual(later.revision, revision);
+  const checked = JSON.parse(await call("check", { artifact, revision }));
+  assert.deepEqual([checked.status === "stale", checked.revision], [false, later.revision]);
+  const change = (find: string, replace: string) => call("revise", { artifact, revision, changes: [{ op: "replace", screen: "first", find, replace }] });
+  assert.equal(JSON.parse(await change("Harbor", "Tide")).status, "saved");
+  assert.equal(JSON.parse(await call("check", { artifact, revision })).status, "stale");
+  assert.equal(JSON.parse(await change("Tide", "Wave")).status, "conflict");
+  assert.equal(JSON.parse(await call("check", { artifact, revision: "../../log" })).status, "stale");
 });

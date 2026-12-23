@@ -979,6 +979,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       // Both writes check the base revision themselves. This refuses one over content the chat hasn't read.
       const write = <T extends { revision: string }>(changes: Change[], save: () => Promise<T>) =>
         guarded(agent.id, { root, project }, storedFormat("design"), job.key, undefined, changes, () => withSummary(input.summary, save));
+      const { boards } = await preview(root, job.key, project);
+      const old = boards.find((board) => board.id === id);
+      if (!id && current !== undefined && boards.length === 1) failed = boards[0].id;
+      // A wrong ID in an edit leaves no screen without its change.
+      if ("ops" in input && !old) failed = unnamed;
       if ("ops" in input && "op" in input.ops[0]) {
         const change = input.ops[0];
         const { title: name, revision } = await write(
@@ -988,13 +993,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         );
         screenSaved(job, input.id);
         job.published = true;
-        return { text: saved(name) + `Slide saved. deckRevision ${revision}. ${checkTool} takes that one too.` };
+        return { text: saved(name) + `Slide saved. deckRevision ${revision}. ${checkTool} takes that one too. ${tellRemoved}` };
       }
       const ops = "ops" in input ? patchInput.shape.ops.parse(input.ops) : [];
       // Without a screen a render means the only one there is.
-      const { boards } = await preview(root, job.key, project);
       const target = id ?? boards[0].id;
-      if (current !== undefined && boards.length === 1) failed = target;
       const changes: Change[] = "ops" in input
         ? ops.map((op) => ("find" in op ? { op: "replace", screen: target, ...op } : { op: "element", screen: target, ...op }))
         : [{ op: "screen", ...screen, id: target, title: screen?.title ?? target, html: input.html }];
@@ -1033,7 +1036,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               JSON.stringify(missing) +
               ". Restore these exact IDs on their elements in this turn. Read this board again before rendering."
             : ". Verify the edit and resolve any handled pins.") +
-          ` artifactRevision ${revision}, which is the one for ${checkTool}.` +
+          ` ${checkTool} needs artifact design/${job.key} and artifactRevision ${revision}.` +
+          ("ops" in input || baseRevision ? " " + tellRemoved : "") +
           (warnings.length ? " Layout warning: " + warnings.join(" ") : ""),
       };
     } catch (error) {
@@ -1197,7 +1201,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
             ({ revision: await withSummary(summary, () => saveDocument(root, project, key, base, markdown, "revision")) }));
           await ref.setMetadata({ [documentRequest]: null }).catch(() => {});
           return {
-            text: "Revision saved in Artifacts. Refer to the document by title without linking.",
+            text: "Revision saved in Artifacts. Refer to the document by title without linking. " + tellRemoved,
           };
         } catch (e) {
           return {
@@ -1380,6 +1384,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       : "This chat is linked to an Artifacts design" +
         (current ? " (" + current.key + ")" : "") +
         ". A new brief attachment selects the new design for subsequent work. " +
+        tellRemoved + " " +
         drawingInstructions +
         " Follow the render guide. Never write files directly.";
     // Some providers only accept instructions in tool descriptions.
