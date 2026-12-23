@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
+import { contained, interactiveDocument } from "../client/frame";
 import { checkApp } from "../server/app";
 import { appRuntime } from "../server/app-runtime";
 import { appPage } from "../shared/app-runtime";
@@ -17,6 +18,8 @@ export default function App() {
     const timer = setInterval(() => {
       dispatchEvent(new MessageEvent("message", { data: off, source: parent }));
       postMessage(off, "*");
+      // The shell passes this on to the studio, and must not send it back.
+      parent.postMessage(off, "*");
     }, 20);
     return () => clearInterval(timer);
   }, []);
@@ -31,6 +34,7 @@ export default function App() {
   );
 }`;
 
+// In the shell, as the preview runs it.
 test("Comment keeps clicks from an App that fights it, and the keyboard reaches every part", async (t) => {
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
     if (/is not found/.test(error.message)) return null;
@@ -45,17 +49,22 @@ test("Comment keeps clicks from an App that fights it, and the keyboard reaches 
   await page.goto("http://app.test/");
   await page.evaluate(`{
     window.got = [];
-    addEventListener("message", ({ data }) => got.push(data));
     const frame = document.createElement("iframe");
+    addEventListener("message", ({ source, data }) => source === frame.contentWindow && got.push(data));
     frame.sandbox.add("allow-scripts");
-    frame.srcdoc = ${JSON.stringify(appPage(appRuntime().text, code!))};
+    frame.srcdoc = ${JSON.stringify(contained(interactiveDocument(appPage(appRuntime().text, code!), "one")))};
     document.body.append(frame);
   }`);
-  const frame = page.frameLocator("iframe");
+  const frame = page.frameLocator("iframe").frameLocator("iframe");
   const presses = (n: number) => frame.getByText("Presses " + n, { exact: true }).waitFor();
   const comment = (commenting: boolean) =>
     page.evaluate(`document.querySelector("iframe").contentWindow.postMessage({ type: "app-inspect", commenting: ${commenting} }, "*")`);
-  const picked = () => page.evaluate(`got.filter((m) => m.type === "app-pick").map((m) => m.element)`);
+  // A message goes through the shell first, so it comes a moment after the click or key.
+  const picked = async (...expected: string[]) => {
+    const all = `got.filter((m) => m.type === "app-pick").map((m) => m.element)`;
+    await page.waitForFunction(`${all}.length >= ${expected.length}`);
+    assert.deepEqual(await page.evaluate(all), expected);
+  };
   const go = frame.getByRole("button", { name: "Go" });
   await go.click();
   await presses(1);
@@ -64,14 +73,14 @@ test("Comment keeps clicks from an App that fights it, and the keyboard reaches 
   await page.waitForTimeout(100);
   await go.click();
   await frame.locator("[data-art-id=bar]").click();
-  assert.deepEqual(await picked(), ["go", "bar"]);
+  await picked("go", "bar");
   // Tab goes from part to part, outlines it, and Enter pins it.
   await go.focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  assert.deepEqual(await picked(), ["go", "bar", "chart", "bar"]);
+  await picked("go", "bar", "chart", "bar");
   assert.equal(await page.evaluate(`got.findLast((m) => m.type === "app-hover").element`), "bar");
   await presses(1);
   // Back in the App, only its own controls take the focus.

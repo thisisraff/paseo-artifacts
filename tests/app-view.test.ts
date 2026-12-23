@@ -67,7 +67,8 @@ test("a long list of valid names stays in Details", () => {
 
 test("a preview Paseo stopped says why", () => {
   assert.deepEqual(appScreen({ page, opened, stopped: "timeout", now }).banner?.text, "It took too long to start.");
-  assert.equal(appScreen({ page, opened, stopped: "navigation", now }).stage, "still");
+  const left = appScreen({ page, opened, stopped: "navigation", now });
+  assert.deepEqual([left.stage, left.banner?.text], ["still", "It tried to open another page, so it was stopped."]);
   // Another preview took over. Nothing is wrong with this one.
   const paused = appScreen({ page, opened, stopped: "stopped", now });
   assert.deepEqual([paused.stage, paused.banner, paused.failure], ["still", undefined, undefined]);

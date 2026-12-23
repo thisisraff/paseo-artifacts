@@ -40,6 +40,14 @@ test("an error names its line and component, and keeps only the App's own frames
   });
 });
 
+test("a stylesheet that didn't load says what to use instead", () => {
+  const attributes: Record<string, string> = { rel: "stylesheet", href: "https://example.com/a.css" };
+  assert.equal(
+    describeError({ type: "error", target: { getAttribute: (name: string) => attributes[name] } }).message,
+    "External stylesheets aren’t available in an App. Use Tailwind classes instead of https://example.com/a.css",
+  );
+});
+
 test("a value that fights being read still reports", () => {
   const hostile = {
     get message() { throw 1; },

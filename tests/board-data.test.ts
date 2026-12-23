@@ -1,6 +1,7 @@
 import { home } from "./home";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -390,6 +391,33 @@ async function remembering() {
   const shown = async (id: string) => (await loadPoster(t.root, t.key, id))?.html.match(/<h1[^>]*>(.*?)</)?.[1] ?? null;
   return { ...t, store, shown };
 }
+
+test("a hand edit never shows the new page before its still", async () => {
+  const { root, key, dir, store } = await remembering();
+  await store("week", "Total 0");
+  const design = JSON.parse(await readFile(join(dir, "design.json"), "utf8"));
+  const path = join(dir, design.boards.find((b: { id: string }) => b.id === "week").file);
+  const posters = join(home, "plugin-data/paseo-artifacts/posters");
+  const stills = () =>
+    (readdirSync(posters, { recursive: true }) as string[])
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => readFileSync(join(posters, name), "utf8"));
+  const revision = (await preview(root, key, project)).revision;
+  let saving = true;
+  const done = edit(root, key, revision, { kind: "text", board: "week", element: "title", text: "Second" }, project)
+    .finally(() => { saving = false; });
+  let checked = 0;
+  while (saving) {
+    const html = readFileSync(path, "utf8");
+    if (html !== live && html) {
+      checked++;
+      assert.ok(stills().some((still) => still.includes(sourceRevision(html))), "the new page has no still yet");
+    }
+    await new Promise(setImmediate);
+  }
+  await done;
+  assert.ok(checked, "the new page was seen while the edit was still running");
+});
 
 test("a still taken with other saved data is never shown as current", async () => {
   const { root, key, file, ask, source, store, shown } = await remembering();
