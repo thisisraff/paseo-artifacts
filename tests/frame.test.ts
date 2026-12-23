@@ -252,12 +252,17 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
     document.querySelector("button").onpointerdown=e=>{e.target.textContent="After"}</script>`;
   const spinner = "<style>@keyframes r{to{rotate:1turn}}p{animation:r 1s infinite}</style><p>Busy</p>";
   const endless = "<script>(function f(){document.body.dataset.at=performance.now();requestAnimationFrame(f)})()</script>";
-  async function capture(body: string, press = false) {
+  // A busy computer: the browser runs no frame until 350 ms after load.
+  const late = `<script>{const frame=requestAnimationFrame.bind(window);let free=false;
+    addEventListener("load",()=>setTimeout(()=>{free=true},350));
+    window.requestAnimationFrame=run=>frame(function wait(now){free?run(now):frame(wait)})}</script>`;
+  const cancelled = "<p>Plain</p><script>cancelAnimationFrame(requestAnimationFrame(()=>{}))</script>";
+  async function capture(body: string, press = false, before = "") {
     const page = await browser!.newPage();
     await page.route("http://still.test/", (route) =>
       route.fulfill({ contentType: "text/html", body: "<body style='margin:0'></body>" }));
     await page.goto("http://still.test/");
-    const html = contained(interactiveDocument(`<html><body>${body}</body></html>`, "one"));
+    const html = contained(before + interactiveDocument(`<html><body>${body}</body></html>`, "one"));
     const shot = page.evaluate<{ ms: number; html: string }>(`new Promise((done) => {
       const frame = document.createElement("iframe");
       let loaded = 0;
@@ -274,8 +279,9 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
     }
     return shot;
   }
-  const [finished, rest, busy, never, pressed] = await Promise.all([
+  const [finished, rest, busy, never, pressed, starved, unused] = await Promise.all([
     capture(chart), capture("<p>Plain</p>"), capture(spinner), capture(endless), capture(button + chart, true),
+    capture(chart, false, late), capture(cancelled),
   ]);
   assert.match(finished.html, /height="160"/);
   // Relative, so a slow machine doesn't fail it.
@@ -284,6 +290,8 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
   // The page loads a little before the frame around it, where this is timed.
   assert.ok(never.ms >= 2000, `never settles ${never.ms} ms`);
   assert.match(pressed.html, />Before</);
+  assert.match(starved.html, /height="160"/, "frames came late");
+  assert.ok(unused.ms < finished.ms / 2, `a cancelled frame ${unused.ms} ms`);
 });
 
 test("saved data gets one still per change, once the page has settled", async (t) => {

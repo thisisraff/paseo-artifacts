@@ -180,18 +180,29 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     const send=parent.postMessage.bind(parent);
     const frame=requestAnimationFrame.bind(window);
     let changed=0, until=0, seen=0, loaded=false, timer=0;
+    const cancel=cancelAnimationFrame.bind(window), frames=new Set();
+    let drawn=false;
     // A chart waiting to start changes nothing yet, but keeps asking for frames.
-    window.requestAnimationFrame=run=>{changed=performance.now();return frame(run);};
+    // On a busy computer one can take longer to come than a page takes to look settled.
+    window.requestAnimationFrame=run=>{
+      changed=performance.now();
+      const id=frame(now=>{frames.delete(id);run(now);});
+      frames.add(id);
+      return id;
+    };
+    window.cancelAnimationFrame=id=>{frames.delete(id);cancel(id);};
     const observer=new MutationObserver(()=>{changed=performance.now();});
     const moving=()=>document.getAnimations().some(a=>
       a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime));
     const settle=()=>{
       const now=performance.now();
-      if(now<until&&(now-changed<200||moving()))timer=setTimeout(settle,50);
+      if(now<until&&(!drawn||frames.size||now-changed<200||moving()))timer=setTimeout(settle,50);
       else take();
     };
     const wait=limit=>{
       changed=performance.now();
+      drawn=false;
+      frame(()=>{drawn=true;});
       // Count from the first change not yet pictured, or a board that keeps saving never gets a still.
       if(!timer)until=changed+limit;
       observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
