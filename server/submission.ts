@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { rmdir } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   defineAgentTool,
   type AgentToolContext,
@@ -167,6 +168,7 @@ async function base({ root, project }: Place, type: StoredFormat, key: string, s
 }
 
 type Create = z.infer<typeof createInput>;
+const siblingWait = 2000;
 // What a rule refused in each chat's current turn, by request.
 type Refused = Map<string, Map<string, { format: Create["format"]; title: string }>>;
 const titleOf = ({ title, markdown, request }: Create) => title ?? markdown?.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)?.[1].trim() ?? request;
@@ -176,7 +178,8 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
   // names what is still missing, after waiting for the creates that the chat sent at the same time.
   const creating = new Map<string, Set<Promise<unknown>>>();
   async function missing(agentId: string) {
-    await Promise.allSettled(creating.get(agentId) ?? []);
+    // A create that hangs (a stalled workspace refresh, say) must not hold up this reply, or its retries.
+    await Promise.race([Promise.allSettled(creating.get(agentId) ?? []), delay(siblingWait, undefined, { ref: false })]);
     const left = [...(refused.get(agentId) ?? [])].map(([request, { format, title }]) => `${JSON.stringify(title)} (${format}, request ${JSON.stringify(request)})`);
     return left.length ? { missing: `You aren’t done. Refused, so not saved: ${left.join(", ")}. ${again}` } : {};
   }
