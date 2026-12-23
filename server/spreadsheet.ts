@@ -487,6 +487,7 @@ function references(formula: string) {
 function clear({ manifest, sheets }: Workbook, others: Row[], ops: SpreadsheetOp[]) {
   const index = (name: string) => manifest.sheets.findIndex((info) => info.name.toLowerCase() === name.toLowerCase());
   const written = (s: number, from: number, to: number) => others.some((item) => item.s === s && item.row >= from && item.row <= to);
+  const headerOf = (s: number) => [...sheets[s]].find(([, cells]) => Object.keys(cells).length > 1)?.[0] ?? sheets[s].keys().next().value ?? 0;
   if (!ops.every((op) => op.op === "set")) return false;
   // Nor may they change what a formula that others wrote points at, or it would quietly use another row.
   const mine = ops.map((op) => ({ s: index(op.sheet), from: parseCell(op.cell).row, to: parseCell(op.cell).row + op.values.length - 1 }));
@@ -504,13 +505,13 @@ function clear({ manifest, sheets }: Workbook, others: Row[], ops: SpreadsheetOp
     const s = index(op.sheet);
     if (op.op !== "set" || s < 0) return false;
     const { row } = parseCell(op.cell);
-    const header = [...sheets[s]].find(([, cells]) => Object.keys(cells).length > 1)?.[0] ?? sheets[s].keys().next().value ?? 0;
+    const header = headerOf(s);
     if (row <= header || written(s, 1, header) || written(s, row, row + op.values.length - 1)) return false;
     return op.values.flat().every((input) => {
       if (!input || !/^[=+-]/.test(input)) return true;
       return !!references(input)?.every(({ sheet, from, to }) => {
         const t = sheet === undefined ? s : index(sheet);
-        return t >= 0 && !written(t, from, to);
+        return t >= 0 && !written(t, from, to) && (t === s || !written(t, 1, headerOf(t)));
       });
     });
   });

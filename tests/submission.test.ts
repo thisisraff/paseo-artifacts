@@ -1094,6 +1094,11 @@ test("a stale edit can't change the rows another's new formula points at", async
   await rates.change("a", rates.start, rates.set("F12", "=Rates!B2*2"));
   assert.equal((await rates.change("b", rates.start, { sheet: "Rates", ...rates.set("B2", 9) })).status, "conflict");
   assert.equal((await rates.change("b", rates.start, { sheet: "Rates", ...rates.set("B3", 9) })).status, "saved");
+  // A new header on the sheet a formula reads can change what its columns mean.
+  const relabeled = await shared(t);
+  await relabeled.change("a", relabeled.start, { sheet: "Rates", ...relabeled.set("B1", "Rate in %") });
+  assert.equal((await relabeled.change("b", relabeled.start, relabeled.set("F12", "=Rates!B3*2"))).status, "conflict");
+  assert.equal((await relabeled.change("b", relabeled.start, relabeled.set("F13", "=B5*2"))).status, "saved");
   const unknown = await shared(t);
   await unknown.change("a", unknown.start, unknown.set("F12", '=INDIRECT("B"&5)'));
   assert.equal((await unknown.change("b", unknown.start, unknown.set("B7", 5))).status, "conflict");
