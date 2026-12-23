@@ -929,3 +929,121 @@ test("a chat learns to find a spreadsheet by its title", async (t) => {
     assert.match(edit.text, /by its title with paseo_artifacts_inspect/);
   }
 });
+
+// Two chats and a person on one sheet, everyone starting from the same revision.
+async function shared(t: TestContext) {
+  const c = await chat(t);
+  const rows = [["Item", "Price", "Count", "Sum"], ...Array.from({ length: 8 }, (_, i) => ["Item " + (i + 2), 10, 1, `=B${i + 2}*C${i + 2}`]), ["Total", null, null, "=SUM(D2:D9)"]];
+  const made = await c.call(create, { request: "s", format: "spreadsheet", title: "Stall", sheets: [{ name: "Costs", rows }, { name: "Rates", rows: [["Name", "Rate"], ["Tax", 2], ["Tip", 3]] }] });
+  const name = key(made.artifact);
+  const as = async (id: string, tool: string, input: object) => {
+    const found = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === tool)!;
+    const paseo = { workspaces: { ref: () => ({ directory: c.directory, projectId: c.directory, refresh: async () => ({}) }) }, agents: { ref: () => c.agent } };
+    const result = await found.execute(found.input.parse(input), { agent: { ...c.agent, id: c.agent.id + id }, paseo } as never);
+    try { return JSON.parse(result.text!); } catch { return { status: "refused", text: result.text }; }
+  };
+  const read = (id = "a") => as(id, inspect, { artifact: made.artifact });
+  for (const id of ["a", "b"]) for (const sheet of ["Costs", "Rates"]) await as(id, inspect, { artifact: made.artifact, sheet });
+  const change = (id: string, revision: string, ...changes: object[]) =>
+    as(id, revise, { artifact: made.artifact, revision, changes: changes.map((item) => ({ sheet: "Costs", ...item })) });
+  const set = (cell: string, ...line: unknown[]) => ({ op: "set", cell, values: [line] });
+  const person = (base: string, cell: string, input: string, sheet = "Costs") => c.rpc("artifacts.spreadsheet.edit", { key: name, base, sheet, cell, input });
+  const undo = (base: string) => c.rpc("artifacts.spreadsheet.undo", { key: name, base, action: "undo" });
+  const value = async (cell: string) => (await c.rpc("artifacts.spreadsheet", { key: name, fromRow: 1, toRow: 50 })).rows.find((row: { row: number }) => row.row === Number(cell.slice(1)))?.cells[cell[0]]?.value;
+  return { ...c, name, start: made.revision as string, as, read, change, set, person, undo, value };
+}
+
+test("edits to different rows of a sheet both land, with the right total and an undo of their own", async (t) => {
+  const c = await shared(t);
+  const [a, b] = await Promise.all([c.change("a", c.start, c.set("B2", 20)), c.change("b", c.start, c.set("B3", 40))]);
+  assert.deepEqual([a.status, b.status], ["saved", "saved"]);
+  assert.equal(await c.value("D10"), "120");
+  // Whoever came second hears that the values it read may be old.
+  assert.deepEqual([a, b].map(({ others }) => !!others).sort(), [false, true]);
+  // The person too, from what they had open, and the older tool.
+  const mine = await c.person(c.start, "B4", "30");
+  assert.equal(mine.status, "saved");
+  const old = await c.as("a", editSheet, { key: c.name, base: c.start, summary: "Change", ops: [{ sheet: "Costs", ...c.set("B5", 50) }] });
+  assert.ok(old.others);
+  assert.equal(await c.value("D10"), "180");
+  // Each undo takes back one write and leaves the others.
+  const undone = await c.undo(old.revision);
+  assert.deepEqual([await c.value("B5"), await c.value("B4"), await c.value("B2"), await c.value("D10")], ["10", "30", "20", "140"]);
+  assert.equal((await c.undo(undone.revision)).status, "saved");
+  assert.deepEqual([await c.value("B4"), await c.value("B3"), await c.value("D10")], ["10", "40", "120"]);
+});
+
+test("a chat that saved over others' rows still knows its own rows and not theirs", async (t) => {
+  const c = await shared(t);
+  await c.change("a", c.start, c.set("B2", 20));
+  const b = await c.change("b", c.start, c.set("B3", 40));
+  assert.equal((await c.change("b", b.revision, c.set("B3", 41))).status, "saved");
+  const { revision } = await c.as("b", inspect, { artifact: "spreadsheet/" + c.name, start: 5, end: 6 });
+  assert.deepEqual(codes(await c.change("b", revision, c.set("B2", 1))), ["read-first"]);
+});
+
+test("a stale edit of a row someone changed is refused, whoever changed it", async (t) => {
+  const c = await shared(t);
+  const a = await c.change("a", c.start, c.set("B2", 20));
+  assert.equal((await c.change("b", c.start, c.set("C2", 5))).status, "conflict");
+  assert.equal((await c.change("b", c.start, c.set("B3", 5), c.set("C2", 5))).status, "conflict");
+  assert.equal((await c.person(c.start, "C2", "5")).status, "conflict");
+  assert.equal((await c.read()).revision, a.revision);
+  // Two chats that add a row at the same place.
+  assert.equal((await c.change("a", c.start, c.set("A11", "Extra"))).status, "saved");
+  assert.equal((await c.change("b", c.start, c.set("A11", "Another"))).status, "conflict");
+  // A lost reply is still recognized, and changes nothing.
+  const again = await c.change("a", c.start, c.set("A11", "Extra"));
+  assert.deepEqual([again.status, again.repeated], ["saved", true]);
+});
+
+test("rows that moved, a new header, undo and a restart are never merged over", async (t) => {
+  const insert = { op: "insertRows", before: 2, rows: [["New", 1, 1]] };
+  const moved = await shared(t);
+  await moved.change("a", moved.start, insert);
+  assert.equal((await moved.change("b", moved.start, moved.set("B5", 5))).status, "conflict");
+  assert.equal((await moved.change("b", moved.start, moved.set("B20", 5))).status, "conflict");
+
+  const inserting = await shared(t);
+  await inserting.change("a", inserting.start, inserting.set("B8", 5));
+  assert.equal((await inserting.change("b", inserting.start, insert)).status, "conflict");
+
+  const header = await shared(t);
+  await header.change("a", header.start, header.set("B1", "Price in cents"));
+  assert.equal((await header.change("b", header.start, header.set("B5", 5))).status, "conflict");
+  const renaming = await shared(t);
+  await renaming.change("a", renaming.start, renaming.set("B5", 5));
+  assert.equal((await renaming.change("b", renaming.start, renaming.set("B1", "Cost"))).status, "conflict");
+
+  // An insert that was undone leaves the very same sheet, so the revision counts again.
+  const undone = await shared(t);
+  const added = await undone.change("a", undone.start, insert);
+  await undone.undo(added.revision);
+  assert.equal((await undone.change("b", added.revision, undone.set("B5", 5))).status, "conflict");
+  assert.equal((await undone.change("b", undone.start, undone.set("B5", 5))).status, "saved");
+
+  const disk = await shared(t);
+  const file = join(disk.directory, "artifacts/spreadsheets", disk.name, "sheet1.jsonl");
+  await writeFile(file, (await readFile(file, "utf8")).replace("Item 8", "Item eight"));
+  assert.equal((await disk.change("b", disk.start, disk.set("B5", 5))).status, "conflict");
+});
+
+test("a stale formula is refused when a row it refers to changed", async (t) => {
+  const c = await shared(t);
+  await c.change("a", c.start, c.set("B3", 40));
+  await c.person(c.start, "B3", "4", "Rates");
+  const attempt = async (formula: string) => (await c.change("b", c.start, c.set("F12", formula))).status;
+  for (const formula of ["=B3", "=sum($b$2:$b$9)", "=SUM(B:B)", "=SUM(2:4)", "=Rates!B3*2", "=SUM('Rates'!B2:B3)", '=INDIRECT("B"&3)', "=SUM(B4:INDEX(B1:B2,2))", "=OFFSET(B5,-2,0)"])
+    assert.equal(await attempt(formula), "conflict", formula);
+  for (const [i, formula] of ["=B4+B5", "=SUM(B4:B9)", "=Rates!B2", '=LOG10(B5)&"B3"', "=1+1"].entries())
+    assert.equal((await c.change("b", c.start, c.set("F" + (13 + i), formula))).status, "saved", formula);
+});
+
+test("a width someone sets doesn't hold up an edit", async (t) => {
+  const c = await shared(t);
+  const wide = await c.rpc("artifacts.spreadsheet.width", { key: c.name, sheet: "Costs", column: "A", width: 30 });
+  assert.equal(wide.status, "saved");
+  const saved = await c.change("b", c.start, c.set("B3", 5));
+  assert.deepEqual([saved.status, saved.others], ["saved", undefined]);
+  assert.equal((await c.rpc("artifacts.spreadsheet", { key: c.name, fromRow: 1, toRow: 5 })).widths.A, 30);
+});

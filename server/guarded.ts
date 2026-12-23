@@ -33,8 +33,12 @@ export async function guarded<T extends { revision: string }>(
   const adapter = adapters[type];
   const at = address(place, type, key);
   const before = await adapter.contents(place, key);
-  if (revision !== undefined && before.revision !== revision) throw new ChangedDesign();
+  // Such changes can go on a newer revision. `save` decides that, with the file locked.
+  const merges = adapter.merges?.(changes);
+  const stale = revision !== undefined && before.revision !== revision;
+  if (stale && !merges) throw new ChangedDesign();
   const skipped = unseen(await seen(agentId, at), before.parts, adapter.needs(changes, before.parts));
+  if (skipped.size && stale) throw new ChangedDesign();
   if (skipped.size)
     throw new InvalidChanges(
       [...new Set(skipped.values())].flatMap((why) =>
@@ -49,7 +53,8 @@ export async function guarded<T extends { revision: string }>(
   // Someone may have saved in between. Then this chat hasn't seen what is there now.
   if (after?.revision === saved.revision) {
     const { wrote, moved } = adapter.wrote(changes, before.parts);
-    await note(agentId, at, (known) => afterWrite(known, before.parts, after.parts, wrote, moved));
+    // A merge may include edits saved since `before`. They aren't this chat's, so it learns only what it wrote.
+    await note(agentId, at, (known) => afterWrite(known, merges ? after.parts : before.parts, after.parts, wrote, moved));
   }
   return saved;
 }

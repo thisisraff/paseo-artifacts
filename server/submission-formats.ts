@@ -101,10 +101,12 @@ type Adapter = {
   contents(place: Place, key: string): Promise<{ revision: string; parts: Parts }>;
   // What a call replaces, and what it wrote once it's saved.
   needs(changes: Change[], parts: Parts): Need[];
+  // Whether `revise` may put these changes on a newer revision, when others changed different parts.
+  merges?(changes: Change[]): boolean;
   wrote(changes: Change[], before: Parts): { wrote: string[]; moved?: (part: string) => string };
   // Names parts for a chat that has to read them first, and says how.
   where(parts: string[]): { screen?: string; what: string; how: string }[];
-  revise(place: Place, key: string, revision: string, changes: Change[], options: { batch: string; planned?: number }): Promise<string>;
+  revise(place: Place, key: string, revision: string, changes: Change[], options: { batch: string; planned?: number }): Promise<{ revision: string; others?: string }>;
 };
 
 // More than one tool result can carry.
@@ -262,10 +264,10 @@ const design: Adapter = {
       if (kind === "screen") return { screen, what: `Screen ${screen}`, how: `Read it with screen ${JSON.stringify(screen)}` };
       return { ...(screen && { screen }), what: screen ? `The notes of ${screen}` : "The slide order", how: "Read the overview, without screen" };
     }),
-  revise: ({ root, project }, key, revision, changes, options) => {
+  async revise({ root, project }, key, revision, changes, options) {
     const unnamed = changes.findIndex((change) => change.op === "replace" && !change.screen);
     if (unnamed >= 0) throw reject("missing-field", "This change names no screen.", "Pass the screen to change.", { change: unnamed + 1 });
-    return reviseDesign(root, key, project, revision, changes as DesignChange[], options);
+    return { revision: await reviseDesign(root, key, project, revision, changes as DesignChange[], options) };
   },
 };
 
@@ -323,7 +325,7 @@ const document: Adapter = {
       }
     }
     if (hasTitle(markdown) && !hasTitle(next)) throw new InvalidChanges(untitled);
-    return saveDocument(root, project, key, base, next, "revision");
+    return { revision: await saveDocument(root, project, key, base, next, "revision") };
   },
 };
 
@@ -407,8 +409,8 @@ const spreadsheet: Adapter = {
         how: `Read it with sheet ${JSON.stringify(sheet)}, start ${first} and end ${last}`,
       };
     }),
-  revise: async ({ root, project }, key, base, changes) =>
-    (await editSpreadsheet(root, project, key, base, changes as SpreadsheetOp[])).revision,
+  merges: (changes) => changes.every(({ op }) => op === "set"),
+  revise: ({ root, project }, key, base, changes) => editSpreadsheet(root, project, key, base, changes as SpreadsheetOp[]),
 };
 
 export const adapters: Record<StoredFormat, Adapter> = { design, document, spreadsheet };
