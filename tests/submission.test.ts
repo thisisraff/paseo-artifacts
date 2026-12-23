@@ -12,6 +12,7 @@ import { formatSchema } from "../shared/library";
 assert.ok(home);
 const create = "paseo_artifacts_create";
 const inspect = "paseo_artifacts_inspect";
+const revise = "paseo_artifacts_revise";
 const format = formatSchema.enum.design;
 const page = (name: string, extra = "") =>
   `<!doctype html><html><body><main data-art-id="root"><h1 data-art-id="title">${name}</h1>${extra}</main></body></html>`;
@@ -202,4 +203,168 @@ test("only interactive workspace chats get the tools, with one line on when to u
   const plain = await c.open({ capabilities: { tools: true, disabledTools: [], appendSystemPrompt: false } });
   assert.equal(plain.appendSystemPrompt, undefined);
   assert.match(plain.tools.find((tool: AgentToolDefinition) => tool.name === create).description, /names what to make/);
+});
+
+const slides = (...ids: string[]) => ids.map((id) => ({ id, title: "Slide " + id, notes: "Say " + id, html: page(id) }));
+const codes = (result: { problems: { code: string }[] }) => result.problems.map((p) => p.code);
+
+test("one ordinary chat makes and revises every format, each by its own ID, without a reload", async (t) => {
+  const c = await chat(t);
+  const design = await c.call(create, { request: "d", format, title: "Mockup", screens: [screen("one"), screen("two")] });
+  const doc = await c.call(create, { request: "p", format: "document", markdown: "# Launch plan\n\nWe start in May.\n" });
+  const deck = await c.call(create, { request: "s", format: "slides", title: "Pitch", screens: slides("intro", "ask") });
+  const sheet = await c.call(create, {
+    request: "b", format: "spreadsheet", title: "Budget",
+    sheets: [
+      { name: "Costs", rows: [["Item", "Amount"], ["Ferry", 40], [], ["Total", "=SUM(B2:B3)*Rates!A1"]], formats: { B: "0.00" } },
+      { name: "Rates", rows: [[2]] },
+    ],
+  });
+  for (const made of [design, doc, deck, sheet]) assert.equal(made.status, "saved", JSON.stringify(made));
+  assert.match(doc.artifact, /^document\/launch-plan-[a-f0-9]{12}\.md$/);
+  assert.equal(doc.title, "Launch plan");
+  assert.equal(sheet.formulaErrors, undefined);
+  assert.deepEqual((await c.call(inspect, {})).artifacts.map((a: { format: string }) => a.format).sort(), [format, "document", "slides", "spreadsheet"]);
+  // The most recent artifact is the sheet. Every revision still goes to the one it names.
+  const edits = [
+    [design, [{ op: "element", screen: "two", element: "title", outerHTML: '<h1 data-art-id="title">Changed</h1>' }]],
+    [doc, [{ op: "replace", find: "in May", replace: "in June" }]],
+    [deck, [{ op: "notes", screen: "ask", text: "Pause here" }, { op: "move", screen: "ask", to: 1 }, { op: "replace", screen: "intro", find: ">intro<", replace: ">Hello<" }]],
+    [sheet, [{ op: "set", sheet: "Costs", cell: "B2", values: [[50]] }, { op: "insertRows", sheet: "Costs", before: 3, rows: [["Hotel", 10]] }]],
+  ] as const;
+  for (const [made, changes] of edits) {
+    const result = await c.call(revise, { artifact: made.artifact, revision: made.revision, summary: "Adjusted", changes });
+    assert.equal(result.status, "saved", JSON.stringify(result));
+    assert.equal(result.artifact, made.artifact);
+    assert.notEqual(result.revision, made.revision);
+    assert.equal((await c.call(inspect, { artifact: made.artifact })).revision, result.revision);
+  }
+  assert.match((await c.call(inspect, { artifact: design.artifact, screen: "two" })).html, /Changed/);
+  assert.equal((await c.call(inspect, { artifact: design.artifact, screen: "one" })).html, page("one"));
+  assert.match((await c.call(inspect, { artifact: doc.artifact })).markdown, /in June/);
+  const read = await c.call(inspect, { artifact: deck.artifact });
+  assert.deepEqual(read.screens.map((s: { id: string; notes: string }) => [s.id, s.notes]), [["ask", "Pause here"], ["intro", "Say intro"]]);
+  const rows = (await c.call(inspect, { artifact: sheet.artifact, sheet: "Costs" })).rows;
+  assert.deepEqual(rows.at(-1).values, { B: "120.00" });
+  // One agent turn's design edits undo together, like edits from Ask.
+  const shown = await c.rpc("artifacts.preview", { key: key(design.artifact) });
+  assert.equal(shown.undoAgent, true);
+});
+
+test("a retry of any format, or of a revision, never saves twice", async (t) => {
+  const c = await chat(t);
+  const inputs = [
+    { request: "p", format: "document", markdown: "# Plan\n\nText\n" },
+    { request: "s", format: "slides", title: "Pitch", screens: slides("a") },
+    { request: "b", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [["A", 1]] }] },
+  ];
+  for (const input of inputs) {
+    const [first, second] = await Promise.all([c.call(create, input), c.call(create, input)]);
+    assert.equal(first.status, "saved", JSON.stringify(first));
+    await c.restart();
+    const third = await c.call(create, input);
+    for (const again of [second, third]) assert.deepEqual([again.artifact, again.repeated], [first.artifact, true]);
+  }
+  const { artifacts } = await c.call(inspect, {});
+  assert.equal(artifacts.length, 3);
+  const { artifact } = artifacts.find((a: { format: string }) => a.format === "spreadsheet");
+  const { revision } = await c.call(inspect, { artifact });
+  const insert = { artifact, revision, changes: [{ op: "insertRows", sheet: "Costs", before: 1, rows: [["New", 2]] }] };
+  // Either call may arrive first.
+  const both = await Promise.all([c.call(revise, insert), c.call(revise, insert)]);
+  assert.deepEqual(both.map((result) => result.status), ["saved", "saved"]);
+  assert.deepEqual(both.map((result) => result.repeated).sort(), [true, undefined]);
+  assert.equal(both[0].revision, both[1].revision);
+  assert.equal((await c.call(inspect, { artifact })).rows.length, 2);
+});
+
+test("a revision based on an old version keeps the person's edit and must read it before replacing it", async (t) => {
+  const c = await chat(t);
+  const doc = await c.call(create, { request: "p", format: "document", markdown: "# Plan\n\nOurs\n" });
+  const mine = "# Plan\n\nThe person's words\n";
+  const saved = await c.rpc("artifacts.document.save", { key: key(doc.artifact), base: doc.revision, markdown: mine });
+  const change = (revision: string, markdown = "# Plan\n\nAgent\n") => c.call(revise, { artifact: doc.artifact, revision, changes: [{ op: "markdown", markdown }] });
+  const conflict = await change(doc.revision);
+  assert.equal(conflict.isError, true);
+  assert.deepEqual([conflict.status, conflict.revision], ["conflict", saved.revision]);
+  // Copying the new revision out of the refusal isn't enough to write over what it holds.
+  assert.deepEqual(codes(await change(conflict.revision)), ["read-first"]);
+  assert.equal((await c.call(inspect, { artifact: doc.artifact })).markdown, mine);
+  assert.equal((await change(conflict.revision, mine + "\nAgent\n")).status, "saved");
+
+  const design = await c.call(create, { request: "d", format, title: "Mockup", screens: [screen("one"), screen("two")] });
+  const edited = await c.rpc("artifacts.edit", { key: key(design.artifact), revision: design.revision, edit: { kind: "text", board: "one", element: "title", text: "Mine" } });
+  assert.equal(edited.status, "saved");
+  const redo = (revision: string) => c.call(revise, { artifact: design.artifact, revision, changes: [{ op: "screen", ...screen("one", page("Agent")) }] });
+  const refused = await redo(design.revision);
+  assert.equal(refused.status, "conflict");
+  await c.call(inspect, { artifact: design.artifact, screen: "two" });
+  assert.deepEqual(codes(await redo(refused.revision)), ["read-first"]);
+  assert.match((await c.call(inspect, { artifact: design.artifact, screen: "one" })).html, /Mine/);
+  assert.equal((await redo(refused.revision)).status, "saved");
+
+  const sheet = await c.call(create, { request: "b", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [["A", 1]] }] });
+  await c.rpc("artifacts.spreadsheet.edit", { key: key(sheet.artifact), base: sheet.revision, sheet: "Costs", cell: "B1", input: "9" });
+  const cell = await c.call(revise, { artifact: sheet.artifact, revision: sheet.revision, changes: [{ op: "set", sheet: "Costs", cell: "B1", values: [[2]] }] });
+  assert.equal(cell.status, "conflict");
+  assert.equal((await c.call(inspect, { artifact: sheet.artifact })).rows[0].cells.B, "9");
+});
+
+test("a deck sent in parts says which slides are saved and that it isn't finished", async (t) => {
+  const c = await chat(t);
+  const first = await c.call(create, { request: "s", format: "slides", title: "Pitch", planned: 4, screens: slides("a", "b") });
+  assert.deepEqual(first.screens, ["a", "b"]);
+  assert.deepEqual([first.unfinished.saved, first.unfinished.planned], [2, 4]);
+  const [good, bad] = slides("c", "d");
+  const add = (...screens: object[]) => c.call(revise, { artifact: first.artifact, revision: first.revision, changes: screens.map((s) => ({ op: "screen", ...s })) });
+  const failed = await add(good, { ...bad, html: page("d", '<img src="d.png">') });
+  assert.equal(failed.status, "rejected");
+  assert.deepEqual([failed.saved, failed.notSaved], [["a", "b"], ["c", "d"]]);
+  assert.deepEqual([failed.unfinished.saved, failed.unfinished.planned], [2, 4]);
+  assert.deepEqual(failed.problems.map((p: { code: string; change: number; screen: string }) => [p.code, p.change, p.screen]), [["external-asset", 2, "d"]]);
+  assert.deepEqual((await c.call(inspect, { artifact: first.artifact })).unfinished.saved, 2);
+  const third = await add(good);
+  assert.deepEqual([third.screens, third.unfinished.saved], [["a", "b", "c"], 3]);
+  // The person settles for three.
+  const done = await c.call(revise, { artifact: first.artifact, revision: third.revision, planned: 3 });
+  assert.deepEqual([done.status, done.unfinished], ["saved", undefined]);
+  const wrong = await c.call(revise, { artifact: first.artifact, revision: done.revision, changes: [{ op: "screen", ...screen("e") }] });
+  assert.deepEqual(codes(wrong), ["slide-size"]);
+});
+
+test("formula errors are reported on a saved workbook, apart from formulas that can't be saved", async (t) => {
+  const c = await chat(t);
+  const input = (rows: unknown[][]) => ({ request: "b", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows }] });
+  const broken = await c.call(create, input([["=(1+", "=1+"], ["ok"]]));
+  assert.equal(broken.status, "rejected");
+  assert.deepEqual(broken.problems.map((p: { code: string; cell: string }) => [p.code, p.cell]), [["invalid-formula", "Costs!A1"], ["invalid-formula", "Costs!B1"]]);
+  assert.deepEqual((await c.call(inspect, {})).artifacts, []);
+  const saved = await c.call(create, input([["=1/0", 4], ["=NOPE(B1)", "=B1*2"]]));
+  assert.equal(saved.status, "saved");
+  assert.deepEqual(saved.formulaErrors.map((e: { cell: string; value: string }) => [e.cell, e.value]), [["Costs!A1", "#DIV/0!"], ["Costs!A2", "#NAME?"]]);
+  const fixed = await c.call(revise, { artifact: saved.artifact, revision: saved.revision, changes: [{ op: "set", sheet: "Costs", cell: "A1", values: [["=B1/2"], ["=B1"]] }] });
+  assert.deepEqual([fixed.status, fixed.formulaErrors], ["saved", undefined]);
+  const missing = await c.call(revise, { artifact: saved.artifact, revision: fixed.revision, changes: [{ op: "set", sheet: "Nope", cell: "A1", values: [[1]] }] });
+  assert.match(missing.problems[0].fix, /Costs/);
+});
+
+test("a revision that can't apply changes nothing and says where", async (t) => {
+  const c = await chat(t);
+  const design = await c.call(create, { request: "d", format, title: "Mockup", screens: [screen("one"), screen("two")] });
+  const doc = await c.call(create, { request: "p", format: "document", markdown: "# Plan\n\nyes yes\n" });
+  const send = (made: { artifact: string; revision: string }, ...changes: object[]) => c.call(revise, { artifact: made.artifact, revision: made.revision, changes });
+  const mixed = await send(design,
+    { op: "element", screen: "one", element: "title", outerHTML: '<h1 data-art-id="title">New</h1>' },
+    { op: "element", screen: "two", element: "gone", outerHTML: "<p></p>" },
+    { op: "replace", screen: "three", find: "a", replace: "b" });
+  assert.deepEqual(mixed.problems.map((p: { code: string; change: number }) => [p.code, p.change]), [["no-match", 2], ["unknown-screen", 3]]);
+  assert.equal((await c.call(inspect, { artifact: design.artifact })).revision, design.revision);
+  assert.deepEqual(codes(await send(doc, { op: "replace", find: "yes", replace: "no" })), ["no-match"]);
+  assert.deepEqual(codes(await send(doc, { op: "notes", screen: "one", text: "x" })), ["wrong-change"]);
+  assert.deepEqual(codes(await send(design, { op: "move", screen: "one", to: 2 })), ["wrong-change"]);
+  assert.deepEqual(codes(await send(doc)), ["no-changes"]);
+  assert.deepEqual(codes(await c.call(create, { request: "x", format: "document", title: "Plan" })), ["missing-field"]);
+  assert.deepEqual(codes(await c.call(create, { request: "x", format, title: "A", markdown: "# A", screens: [screen("one")] })), ["unexpected-field"]);
+  assert.deepEqual(codes(await c.call(create, { request: "x", format: "document", markdown: "No heading" })), ["missing-title"]);
+  assert.deepEqual(codes(await send({ artifact: "document/none.md", revision: doc.revision }, { op: "markdown", markdown: "# A" })), ["unknown-artifact"]);
 });

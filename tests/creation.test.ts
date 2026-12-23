@@ -24,7 +24,7 @@ import {
 } from "../shared/creation";
 
 // Every interactive workspace chat has these, with or without a brief.
-const anyChat = ["paseo_artifacts_create", "paseo_artifacts_inspect"];
+const anyChat = ["paseo_artifacts_create", "paseo_artifacts_revise", "paseo_artifacts_inspect"];
 const toolNames = (tools?: { name: string }[]) => tools?.map((tool) => tool.name);
 async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent") {
   const directory = sharedDirectory ?? await mkdtemp(join(tmpdir(), "brief-test-"));

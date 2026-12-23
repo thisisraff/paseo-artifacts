@@ -6,12 +6,12 @@ import { inferControls } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
-import { manifestSchema, type Controls, type screenSchema } from "../shared/design";
+import { manifestSchema, type Controls } from "../shared/design";
 import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
-import { BoardValidationError, validateBoard } from "./board";
+import { BoardValidationError, boardProblems, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
 import { followHeading, patchPage } from "./html-patch";
@@ -58,23 +58,38 @@ export async function initialize(root: string, title: string, project = root, ow
   return key;
 }
 
-export type NewScreen = Omit<z.infer<typeof screenSchema>, "title"> & { title?: string; html: string };
-// A complete design in one save. It appears with all its screens or not at all.
+export type NewScreen = {
+  id: string;
+  title?: string;
+  width?: number;
+  height?: number;
+  mode?: "static" | "interactive";
+  group?: string;
+  notes?: string;
+  html: string;
+};
+const screenSize = { width: 1200, height: 800 };
+// A complete design or deck in one save. It appears with all its screens or not at all.
 export async function createDesign(
   root: string,
   project: string,
   suffix: string,
-  { title, owner, controls, screens }: { title: string; owner: string; controls?: Controls; screens: NewScreen[] },
+  { title, owner, kind, controls, planned, screens }: {
+    title: string; owner: string; kind?: "deck"; controls?: Controls; planned?: number; screens: NewScreen[];
+  },
 ) {
   const files: Files = {};
   const boards = screens.map(({ html, ...screen }) => {
     const file = screen.id + ".html";
     files[file] = html;
     const links = validateBoard(html, undefined, undefined, screen.mode);
-    return { ...screen, file, links, sourceRevision: sourceRevision(html) };
+    return { ...(kind ? slideSize : screenSize), ...screen, file, links, sourceRevision: sourceRevision(html) };
   });
   const artifactId = randomUUID();
-  const design = manifestSchema.parse({ artifactId, title, owner, controls, boards });
+  const design = manifestSchema.parse({
+    artifactId, title, owner, kind, controls, boards,
+    planned: planned && planned > boards.length ? planned : undefined,
+  });
   files["design.json"] = designFile.write(design, 2);
   const key = designKey(title, suffix);
   const dir = await folder(root, key, true);
@@ -84,7 +99,124 @@ export async function createDesign(
     await rmdir(dir).catch(() => {});
     throw error;
   }
-  return key;
+  return { key, revision: version(files) };
+}
+
+export type DesignChange =
+  | ({ op: "screen" } & NewScreen)
+  | { op: "element"; screen: string; element: string; outerHTML: string }
+  | { op: "replace"; screen: string; find: string; replace: string }
+  | { op: "notes"; screen: string; text: string }
+  | { op: "move"; screen: string; to: number };
+export type ChangeProblem = { code: string; change?: number; screen?: string; line?: number; element?: string; problem: string; fix: string };
+export class InvalidChanges extends Error {
+  constructor(readonly problems: ChangeProblem[]) {
+    super("Invalid changes");
+  }
+}
+// Several changes to any screens in one save, based on the whole design's revision.
+// Every problem is collected first, so a refused call changes nothing.
+export function reviseDesign(
+  root: string,
+  key: string,
+  project: string,
+  expected: string,
+  changes: DesignChange[],
+  { batch, planned }: { batch: string; planned?: number },
+) {
+  return serialize(root, key, async () => {
+    const { dir, design, files, revision } = await checked(root, key);
+    if (revision !== expected) throw new ChangedDesign();
+    const { boards } = design;
+    if (boards.length === 1 && files[boards[0].file] === placeholder)
+      throw new BoardValidationError("This design still waits for the first screen of its brief. The chat with that brief has to make it.");
+    const deck = design.kind === "deck";
+    const problems: ChangeProblem[] = [];
+    const pages = new Map<string, { change: number; html: string }>();
+    const failed = new Set<string>();
+    const retitled = new Set<string>();
+    let added = false;
+    for (const [index, change] of changes.entries()) {
+      const id = change.op === "screen" ? change.id : change.screen;
+      if (failed.has(id)) continue;
+      const fail = (code: string, problem: string, fix: string) => {
+        failed.add(id);
+        problems.push({ code, change: index + 1, screen: id, problem, fix });
+      };
+      let board = boards.find((item) => item.id === id);
+      if (change.op === "screen") {
+        const { op: _, html, ...details } = change;
+        if (details.title) retitled.add(id);
+        if (board) Object.assign(board, details, { mode: details.mode });
+        else {
+          const { width, height } = deck ? boards[0] : screenSize;
+          const name = id + ".html";
+          const file = name in files || boards.some((item) => item.file === name) ? id + "_" + randomUUID() + ".html" : name;
+          board = { width, height, ...details, file, links: [] };
+          boards.push(board);
+          added = true;
+        }
+        const wrong = deck && sizeError(board, boards[0]);
+        if (wrong) fail("slide-size", `This slide is ${board.width}×${board.height}.`, wrong);
+        else pages.set(id, { change: index + 1, html });
+        continue;
+      }
+      if (!board) {
+        fail("unknown-screen", `There’s no screen ${JSON.stringify(id)}.`, "Use one of: " + boards.map((item) => item.id).join(", ") + ".");
+      } else if (change.op === "notes") {
+        if (change.text) board.notes = change.text;
+        else delete board.notes;
+      } else if (change.op === "move") {
+        if (change.to > boards.length) {
+          fail("position", `There’s no position ${change.to}.`, `Use 1 to ${boards.length}.`);
+          continue;
+        }
+        boards.splice(boards.indexOf(board), 1);
+        boards.splice(change.to - 1, 0, board);
+      } else {
+        const before = pages.get(id)?.html ?? files[board.file];
+        if (!before) {
+          fail("unreadable-screen", "This screen’s file is missing.", "Tell the user. Don’t repair the file directly.");
+          continue;
+        }
+        try {
+          const op = change.op === "element"
+            ? { element: change.element, outerHTML: change.outerHTML }
+            : { find: change.find, replace: change.replace };
+          pages.set(id, { change: index + 1, html: applyOps(before, [op]) });
+        } catch (error) {
+          if (!(error instanceof BoardValidationError)) throw error;
+          const target = change.op === "element" ? `data-art-id ${JSON.stringify(change.element)}` : "this exact text";
+          fail("no-match", `Couldn’t change ${target}.`, error.message.replace(/^Operation 1/, "The text"));
+        }
+      }
+    }
+    const most = deck ? slideLimit : 24;
+    if (boards.length > most)
+      problems.push({ code: "too-many-screens", problem: `This would make ${boards.length} screens.`, fix: `Keep it to ${most}.` });
+    const patch: Files = {};
+    for (const [id, { change, html }] of pages) {
+      const board = boards.find((item) => item.id === id)!;
+      const found = failed.has(id) ? [] : boardProblems(html, board.mode);
+      problems.push(...found.map((problem) => ({ ...problem, change, screen: id })));
+      if (failed.has(id) || found.length) continue;
+      board.links = validateBoard(html, undefined, undefined, board.mode);
+      board.sourceRevision = sourceRevision(html);
+      const before = files[board.file];
+      if (deck && board.title && before && !retitled.has(id)) board.title = followHeading(board.title, before, html);
+      patch[board.file] = html;
+    }
+    if (problems.length) throw new InvalidChanges(problems);
+    const target = planned ?? design.planned;
+    if (target && target > boards.length) design.planned = target;
+    else delete design.planned;
+    const artifactId = (design.artifactId ??= randomUUID());
+    const next: Files = { ...files, ...patch, "design.json": designFile.write(manifestSchema.parse(design), 2) };
+    // Like a rendered screen, an added one starts a new undo history.
+    if (version(next) !== revision)
+      await commit(dir, project, root, artifactId, added ? "agent" : "revision", files, next, added ? undefined : batch);
+    return version(next);
+  });
 }
 
 // Undo initialize() when its brief was never delivered. Only an untouched placeholder
@@ -432,6 +564,7 @@ export async function preview(root: string, key: string, project = root) {
   });
   return {
     kind: design.kind,
+    planned: design.planned,
     title: design.title,
     owner: design.owner,
     pins: (design.pins ?? []).map((p) => ({

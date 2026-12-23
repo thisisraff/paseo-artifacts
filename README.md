@@ -54,6 +54,10 @@ To move a Git install to a later release, replace `<tag>` in `paseo plugin updat
 
 To work in an existing chat, use its **Artifact** button. To open an artifact you already have next to a chat, choose **+ → Artifacts** above the chat. Briefs and any context you send through **Ask** go to your chosen agent provider.
 
+You can also just ask in any workspace chat. When you clearly want something to look at or share, such as a plan, mockup, budget or deck, the agent makes it as an artifact, and it can make several of any format in one chat. Ask it to change one and it revises the artifact you name. If you edited that artifact in the meantime, your edit stays and the agent has to read it first. To be asked before anything is made, open **Settings → Plugins → Artifacts** and turn off **Create artifacts automatically when a chat clearly asks for one**. Your choice applies to every chat on that host.
+
+Chats that were open before you installed or updated Artifacts get this the next time they’re opened.
+
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |

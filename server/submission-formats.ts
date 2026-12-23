@@ -1,0 +1,271 @@
+import { z } from "zod";
+import { controlsSchema, screenSchema, slugSchema } from "../shared/design";
+import type { Format, StoredFormat } from "../shared/library";
+import { notesLimit, sizeError, slideLimit, slideSize } from "../shared/slides";
+import { cellInput, columnName, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
+import { boardProblems } from "./board";
+import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
+import { boardWarnings } from "./board-diagnostics";
+import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
+import { ChangedDesign, sourceRevision } from "./files";
+import { guidance, revisionGuide, slideGuide } from "./guidance";
+import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet } from "./spreadsheet";
+import { createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
+
+export const reviseName = "paseo_artifacts_revise";
+export type Problem = ChangeProblem & { cell?: string };
+export const reject = (code: string, problem: string, fix: string, at: Partial<Problem> = {}) =>
+  new InvalidChanges([{ code, ...at, problem, fix }]);
+
+const newScreen = {
+  ...screenSchema.shape,
+  width: screenSchema.shape.width.optional(),
+  height: screenSchema.shape.height.optional(),
+  notes: z.string().max(notesLimit).optional().describe("Speaker notes, for slides only"),
+  html: z.string().describe("Complete HTML document"),
+};
+const cell = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(cellInput).nullable();
+const planned = z.number().int().min(1).max(slideLimit).optional()
+  .describe("Slides only: how many the finished deck will have, when you send it in parts");
+export const createInput = z.object({
+  request: z.string().trim().min(1).max(120)
+    .describe("Your own short ID for this one artifact. Repeat it on every retry. Use a new one for another artifact."),
+  format: z.enum(["design", "document", "slides", "spreadsheet"]),
+  title: z.string().trim().min(1).max(64).optional().describe("Short name, not the brief. A document uses its # heading instead"),
+  screens: z.array(z.object(newScreen)).min(1).max(slideLimit).optional().describe("Design screens, or slides in order"),
+  planned,
+  controls: controlsSchema.optional().describe("Designs and slides: starting values the user can adjust"),
+  markdown: z.string().optional().describe("Document: complete Markdown that starts with a # title"),
+  sheets: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(31).regex(/^[^[\]:*?/\\]+$/),
+        rows: z.array(z.array(cell)).describe("Rows from A1. [] leaves a row empty"),
+        formats: z.record(columnName, z.string().max(255)).optional().describe('Excel number format by column, such as {"C":"0.00 €"}'),
+      }),
+    )
+    .min(1)
+    .max(64)
+    .optional()
+    .describe("Spreadsheet: every sheet with its rows"),
+});
+type Create = z.infer<typeof createInput>;
+
+const changeInput = z.union([
+  z.strictObject({ op: z.literal("screen"), ...newScreen }).describe("Add a screen or slide, or replace the one with this id"),
+  z.strictObject({ op: z.literal("element"), screen: slugSchema, element: elementId, outerHTML: z.string().min(1) })
+    .describe("Replace one element, found by its data-art-id"),
+  z.strictObject({ op: z.literal("replace"), screen: slugSchema.optional(), find: z.string().min(1), replace: z.string() })
+    .describe("Replace text that occurs exactly once in a screen’s source or a document"),
+  z.strictObject({ op: z.literal("notes"), screen: slugSchema, text: z.string().max(notesLimit) }).describe("Set a slide’s speaker notes"),
+  z.strictObject({ op: z.literal("move"), screen: slugSchema, to: z.number().int().min(1).max(slideLimit) }).describe("Move a slide to a position"),
+  z.strictObject({ op: z.literal("markdown"), markdown: z.string() }).describe("Replace a whole document"),
+  ...spreadsheetOp.options,
+]);
+type Change = z.infer<typeof changeInput>;
+export const reviseInput = z.object({
+  artifact: z.string().max(300).describe("Artifact ID from create or inspect"),
+  revision: z.string().max(64).describe("The revision your changes are based on"),
+  summary: z.string().trim().min(1).max(140).optional().describe("What changed, in at most 140 characters"),
+  changes: z.array(changeInput).max(200).default([]).describe("Applied in order and saved together, or not at all"),
+  planned,
+});
+export const inspectInput = z.object({
+  guide: z.enum(["design", "document", "slides", "spreadsheet"]).optional().describe("How to make this format"),
+  artifact: z.string().max(300).optional().describe("Artifact ID such as design/logo-concepts-1a2b3c4d5e6f"),
+  screen: z.string().max(120).optional().describe("One screen or slide, with its HTML"),
+  element: elementId.optional().describe("With screen: only the element with this data-art-id"),
+  find: z.string().min(1).max(512).optional().describe("Only the places with this exact text, in a screen or a document"),
+  sheet: z.string().max(31).optional().describe("Sheet name. Default the first"),
+  start: z.number().int().min(1).optional().describe("First sheet row or document line"),
+  end: z.number().int().min(1).optional().describe("Last sheet row or document line. Sheets return 50 rows by default"),
+});
+type Inspect = z.infer<typeof inspectInput>;
+
+type Place = { root: string; project: string };
+type Adapter = {
+  // Everything a call may hold besides its ID, and the operations a revision may use.
+  content: Partial<Record<Format, readonly (keyof Create)[]>>;
+  ops: (deck: boolean) => readonly Change["op"][];
+  parts: readonly (keyof Inspect)[];
+  check(input: Create): Problem[];
+  create(place: Place, input: Create, owner: string, suffix: string): Promise<{ key: string; revision: string }>;
+  // The title, revision and state of what is saved now.
+  describe(place: Place, key: string): Promise<{ format: Format; title: string; revision: string } & Record<string, unknown>>;
+  // `read` names the parts returned, as `touches` names the parts a change can overwrite.
+  read(place: Place, key: string, input: Inspect): Promise<{ read: string[]; result: { revision: string } & Record<string, unknown> }>;
+  touches(change: Change): string;
+  revise(place: Place, key: string, revision: string, changes: Change[], options: { batch: string; planned?: number }): Promise<string>;
+};
+
+// More than one tool result can carry.
+const readLimit = 100_000;
+const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
+
+const design: Adapter = {
+  content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
+  ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
+  parts: ["screen", "element", "find"],
+  check({ format, screens = [] }) {
+    const problems: Problem[] = [];
+    const seen = new Set<string>();
+    const size = (index: number) => ({ width: screens[index].width ?? slideSize.width, height: screens[index].height ?? slideSize.height });
+    if (format === "design" && screens.length > 24)
+      problems.push({ code: "too-many-screens", problem: `This has ${screens.length} screens.`, fix: "Keep a design to 24." });
+    for (const [index, { id, html, mode, notes }] of screens.entries()) {
+      if (seen.has(id))
+        problems.push({ code: "duplicate-screen", screen: id, problem: "Two screens share this ID.", fix: "Give every screen its own ID." });
+      seen.add(id);
+      const wrong = format === "slides" && sizeError(size(index), index ? size(0) : undefined);
+      if (wrong) problems.push({ code: "slide-size", screen: id, problem: `This slide is ${size(index).width}×${size(index).height}.`, fix: wrong });
+      if (format === "design" && notes !== undefined)
+        problems.push({ code: "unexpected-field", screen: id, problem: "Only slides have notes.", fix: "Leave out notes, or use format slides." });
+      problems.push(...boardProblems(html, mode).map((problem) => ({ ...problem, screen: id })));
+    }
+    return problems;
+  },
+  create: ({ root, project }, { format, title, screens, controls, planned }, owner, suffix) =>
+    createDesign(root, project, suffix, {
+      title: title!, owner, controls, planned, screens: screens!, kind: format === "slides" ? "deck" : undefined,
+    }),
+  async describe({ root, project }, key) {
+    const { kind, title, revision, boards, planned } = await preview(root, key, project);
+    const saved = boards.filter((board) => board.html || board.error);
+    const warnings = saved.flatMap((board) =>
+      board.html ? boardWarnings(board.html, board).map((warning) => ({ screen: board.id, warning })) : [],
+    );
+    return {
+      format: kind ? "slides" : "design", title, revision, screens: saved.map(({ id }) => id),
+      ...(planned && {
+        unfinished: {
+          saved: saved.length, planned,
+          note: `Only ${saved.length} of ${planned} slides are saved. Add the rest with ${reviseName}, or set planned to the number the user wants. Don’t call the deck finished before that.`,
+        },
+      }),
+      ...(warnings.length && { warnings }),
+    };
+  },
+  async read({ root, project }, key, input) {
+    const { title, revision, controls, boards, planned } = await preview(root, key, project);
+    const saved = boards.filter((board) => board.html || board.error);
+    if (input.screen === undefined) {
+      if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
+      return {
+        read: ["order"],
+        result: {
+          title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
+          screens: saved.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
+            id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
+          })),
+        },
+      };
+    }
+    const board = saved.find(({ id }) => id === input.screen);
+    if (!board)
+      throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
+    const { id, html } = board;
+    if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
+    const part = { title, revision, screen: id };
+    if (input.element) {
+      const { startOffset, endOffset } = elementRange(html, input.element);
+      return { read: [id], result: { ...part, outerHTML: html.slice(startOffset, endOffset) } };
+    }
+    if (input.find) return { read: [id], result: { ...part, ...excerpts(html, input.find) } };
+    if (html.length > readLimit) throw tooLong("Read parts of it with element or find.");
+    return { read: [id], result: { ...part, html } };
+  },
+  touches: (change) =>
+    change.op === "screen" ? change.id : change.op === "notes" || change.op === "move" ? "order" : (change as { screen: string }).screen,
+  revise: ({ root, project }, key, revision, changes, options) => {
+    const unnamed = changes.findIndex((change) => change.op === "replace" && !change.screen);
+    if (unnamed >= 0) throw reject("missing-field", "This change names no screen.", "Pass the screen to change.", { change: unnamed + 1 });
+    return reviseDesign(root, key, project, revision, changes as DesignChange[], options);
+  },
+};
+
+const document: Adapter = {
+  content: { document: ["title", "markdown"] },
+  ops: () => ["markdown", "replace"],
+  parts: ["find", "start", "end"],
+  check: ({ markdown = "" }) =>
+    /^\uFEFF? {0,3}#[ \t]+\S/m.test(markdown)
+      ? []
+      : [{ code: "missing-title", problem: "This document has no title.", fix: "Start it with one # heading." }],
+  async create({ root, project }, { markdown }, owner, suffix) {
+    await documentRoot(root, true);
+    const { key } = await writeDocument(root, `pending-${suffix}.md`, markdown!, project, owner);
+    return { key, revision: sourceRevision(markdown!) };
+  },
+  async describe({ root }, key) {
+    const { title, revision } = await documentContent(root, key);
+    return { format: "document", title, revision };
+  },
+  async read({ root }, key, { find, start, end }) {
+    const { markdown, title, revision } = await documentContent(root, key);
+    if (find) return { read: ["document"], result: { title, revision, ...excerpts(markdown, find) } };
+    const lines = markdown.split("\n");
+    const text = start || end ? lines.slice((start ?? 1) - 1, end).join("\n") : markdown;
+    if (text.length > readLimit) throw tooLong(`Read parts of its ${lines.length} lines with start and end, or with find.`);
+    return { read: ["document"], result: { title, revision, lines: lines.length, markdown: text } };
+  },
+  touches: () => "document",
+  async revise({ root, project }, key, base, changes) {
+    const { markdown, revision } = await documentContent(root, key);
+    if (revision !== base) throw new ChangedDesign();
+    let next = markdown;
+    for (const [index, change] of changes.entries()) {
+      if (change.op === "markdown") next = change.markdown;
+      else if (change.op === "replace") {
+        if (change.screen) throw reject("unexpected-field", "Documents have no screens.", "Leave out screen.", { change: index + 1 });
+        const count = next.split(change.find).length - 1;
+        if (count !== 1)
+          throw reject("no-match", count ? "This text occurs more than once." : "This exact text isn’t in the document.", "Include enough surrounding text for exactly one match.", { change: index + 1 });
+        next = applyOps(next, [{ find: change.find, replace: change.replace }]);
+      }
+    }
+    return saveDocument(root, project, key, base, next, "revision");
+  },
+};
+
+const spreadsheet: Adapter = {
+  content: { spreadsheet: ["title", "sheets"] },
+  ops: () => ["set", "insertRows"],
+  parts: ["sheet", "start", "end"],
+  check({ sheets = [] }) {
+    const names = sheets.map(({ name }) => name.toLowerCase());
+    return names.flatMap((name, index) =>
+      names.indexOf(name) < index
+        ? [{ code: "duplicate-sheet", problem: `Two sheets are named ${JSON.stringify(sheets[index].name)}.`, fix: "Give every sheet its own name. Case doesn’t count." }]
+        : [],
+    );
+  },
+  create: ({ root, project }, { title, sheets }, owner, suffix) =>
+    createSpreadsheet(root, project, suffix, { title: title!, owner, sheets: sheets! }),
+  async describe({ root }, key) {
+    const { errors, ...state } = await describeSpreadsheet(root, key);
+    return {
+      format: "spreadsheet", ...state,
+      ...(errors.length && {
+        formulaErrors: errors.slice(0, 50),
+        formulaErrorsNote: `The workbook is saved. ${errors.length} of its formulas calculate to an error. Fix them or tell the user.`,
+      }),
+    };
+  },
+  async read({ root }, key, { sheet, start, end }) {
+    const { key: _, ...result } = await readSpreadsheet(root, key, sheet, start, end);
+    return { read: [result.sheet], result };
+  },
+  touches: (change) => (change as SpreadsheetOp).sheet,
+  revise: async ({ root, project }, key, base, changes) =>
+    (await editSpreadsheet(root, project, key, base, changes as SpreadsheetOp[])).revision,
+};
+
+export const adapters: Record<StoredFormat, Adapter> = { design, document, spreadsheet };
+
+const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. Embed a small image as data:image/png;base64 (or jpeg, webp, gif). Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
+export const guides: Record<Format, string> = {
+  design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts.\n${guidance.design.replace(revisionGuide + "\n", "")}`,
+  slides: `Each slide is a screen of 1920×1080: ${page} Order the screens as the deck. One call takes about 100 KB. For a longer deck set planned to the full number of slides, send the first ones, then add the rest with ${reviseName} and op screen. The deck is unfinished until every planned slide is saved.\n${guidance.slides.replace(revisionGuide + " " + slideGuide + "\n", "").replace("On each new render include screen.notes", "On every slide include notes")}`,
+  document: `Send complete plain Markdown. No front matter, wrapper fence or HTML.\n${guidance.document}`,
+  spreadsheet: `Send every sheet with its rows from A1. Cells hold what a person would type in Excel: 14.5, "2027-05-01", "=SUM(D2:D9)". Start with a header row, keep one kind of value per column and give amounts a number format. Use live formulas for totals, and refer to other sheets as Rates!B2. Later insert rows inside a total’s range so its formula expands. A saved workbook can still list formulaErrors. Fix those before you call it done.`,
+};

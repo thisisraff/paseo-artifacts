@@ -18,12 +18,16 @@ For **Ask**, resolve the intended agent’s native composer by ID with `useCompo
 
 ## From an ordinary chat
 
-Paseo attaches tools only when a chat opens, so every interactive workspace chat gets the create and inspect tools from `server/submission.ts` then. No brief, Ask or reload is needed.
+Paseo attaches tools only when a chat opens, so every interactive workspace chat gets `paseo_artifacts_create`, `paseo_artifacts_revise` and `paseo_artifacts_inspect` then. No brief, Ask or reload is needed. `server/submission.ts` holds the shared lifecycle and `server/submission-formats.ts` the part each format owns. Both use the same validation, storage and history as the editors. The other spreadsheet tools stay available.
 
-- **Create** sends a complete design with a request ID chosen by the agent. All its screens are saved together or not at all. A rejected call lists each problem with a code, screen, line, explanation and fix.
-- The chat ID and request ID decide the end of the folder name. Repeating a request finds that folder again, including after a restart, and never writes over later edits.
-- **Inspect** lists the workspace’s designs, or reads the one whose artifact ID it’s given. Nothing falls back to the latest artifact.
-- `board.ts` holds one set of HTML rules. Editing stops at the first broken rule. Create collects them all.
+- **Create** sends a complete artifact with a request ID chosen by the agent. The chat ID and request ID decide the end of its name. Repeating a request finds that artifact again, including after a restart, and never writes over later edits.
+- **Revise** needs an artifact ID and the revision its changes are based on. All changes in a call are saved together or not at all. Nothing falls back to the latest artifact.
+- **Inspect** lists artifacts or reads one, whole or in part.
+- A **rejected** call saved nothing. It lists each problem with a code, its place, an explanation and a fix. `board.ts` holds one set of HTML rules. Editing stops at the first broken rule, while create and revise collect them.
+- A **conflict** means the artifact changed after the given revision. The reply names the current one. The agent then has to read each part it wants to replace, so it can’t write over an edit it hasn’t seen. That record is kept in memory.
+- Repeating a revision whose reply was lost returns the saved result while the daemon keeps running. After a restart the same call is a conflict.
+- A deck can arrive in several calls. `planned` in `design.json` keeps the intended number of slides until they’re all there, and every reply says how many are missing.
+- A formula that can’t be read rejects the call. A formula that calculates to an error is saved and listed in `formulaErrors`.
 - A saved result says that its appearance wasn’t checked. Passing the rules says nothing about how a page looks.
 - With automatic creation off, a valid create call saves nothing until the user has replied to the offer.
 
@@ -63,7 +67,7 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 - The manifest `paseo-plugin.json` identifies the plugin as `paseo-artifacts`. Its store is `$PASEO_HOME/plugin-data/paseo-artifacts/`. Preserve artifact IDs, project and workspace hashes, `log.json`, `objects/`, `archived/` markers and `personal.json`.
 - The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
-- The agent tool prefix is `paseo_artifacts_`. Every interactive workspace chat has `paseo_artifacts_create` and `paseo_artifacts_inspect`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
+- The agent tool prefix is `paseo_artifacts_`. Every interactive workspace chat has `paseo_artifacts_create`, `paseo_artifacts_revise` and `paseo_artifacts_inspect`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
 - Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Paseo stores the plugin’s host setting `creating` with its value `automatic`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
 
 ## Revisions and storage

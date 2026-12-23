@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   defineAgentTool,
   type AgentToolContext,
@@ -8,221 +8,300 @@ import {
   type PluginServerContext,
   type PluginSessionOpenRequest,
 } from "@getpaseo/plugin/server";
-import { z } from "zod";
-import { controlsSchema, screenSchema } from "../shared/design";
-import { BoardValidationError, boardProblems } from "./board";
-import { argumentBudget, argumentBytes, elementId, elementRange, excerpts } from "./board-patch";
-import { boardWarnings } from "./board-diagnostics";
-import { opensHint } from "./change-summary";
+import type { z } from "zod";
+import { storageKeys, storedFormat, type StoredFormat } from "../shared/library";
+import { BoardValidationError } from "./board";
+import { argumentBudget, argumentBytes } from "./board-patch";
+import { opensHint, withSummary } from "./change-summary";
 import type { Consent } from "./consent";
 import type { Job } from "./creation";
-import { listDesigns } from "./designs";
-import { serialize } from "./files";
+import { ChangedDesign, DocumentError, serialize } from "./files";
 import { operations } from "./formats";
-import { guidance, revisionGuide } from "./guidance";
+import { SheetHistoryError } from "./sheet-history";
+import { IncompleteFormula, SpreadsheetError } from "./spreadsheet";
+import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
-import { createDesign, preview } from "./store";
+import { InvalidChanges } from "./store";
+import { adapters, createInput, guides, inspectInput, reject, reviseInput, reviseName } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
 export const inspectName = "paseo_artifacts_inspect";
 
 // When an ordinary chat should make an artifact. Change the policy here, in one line.
-const named = "names what to make (a mockup, logo concepts, diagram or another design) to look at, present or share";
+const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
 const instead = "even if it's short, not as loose files or a chat answer";
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
-const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${never}`;
+const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
 const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${never}`;
 
-const designContract = `Each screen is one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. Embed a small image as data:image/png;base64 (or jpeg, webp, gif). Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. Link screens with <button data-art-id="open" data-art-to="screen-id">. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen. Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts.`;
-const guides = { design: designContract + "\n" + guidance.design.replace(revisionGuide + "\n", "") };
-
-type Problem = { code: string; screen?: string; line?: number; element?: string; problem: string; fix: string };
-class Rejected extends Error {
-  constructor(readonly problems: Problem[]) {
-    super("Rejected");
-  }
-}
-const reject = (code: string, problem: string, fix: string, at: Partial<Problem> = {}) =>
-  new Rejected([{ code, ...at, problem, fix }]);
 const reply = (value: object, isError = false) => ({ text: JSON.stringify(value), ...(isError && { isError }) });
-
-async function place({ agent, paseo }: AgentToolContext) {
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+type Place = { root: string; project: string };
+async function place({ agent, paseo }: AgentToolContext): Promise<Place> {
   const ref = agent.workspaceId && !agent.background ? paseo.workspaces.ref(agent.workspaceId) : null;
   if (!ref || !(await ref.refresh()) || !ref.directory)
     throw reject("no-workspace", "This chat’s workspace isn’t available.", "Tell the user to retry in a chat that belongs to an open workspace.");
   return { root: ref.directory, project: ref.projectId ?? ref.directory };
 }
+
 // Known problems go back to the agent whole. Anything else keeps its details in the host's log.
-async function answer(run: () => Promise<object>, after: string) {
+function problemsOf(error: unknown) {
+  if (error instanceof InvalidChanges) return error.problems;
+  if (error instanceof IncompleteFormula)
+    return error.all.map(({ where, reason }) => ({
+      code: "invalid-formula", cell: where, problem: "This formula can’t be read, so it can’t be saved.", fix: reason,
+    }));
+  if (error instanceof NewerArtifacts)
+    return reject("newer-version", error.message, "Tell the user to update Artifacts on this host.").problems;
+  if (error instanceof SheetHistoryError)
+    return reject("history", error.message, "Tell the user. Don’t repair the files directly.").problems;
+  if (error instanceof BoardValidationError || error instanceof DocumentError || error instanceof SpreadsheetError)
+    return reject("invalid-request", "Artifacts can’t do this.", error.message).problems;
+  console.error("Artifacts tool failed", error);
+  return reject("storage", "Artifacts couldn’t read or write its files.", "Retry once with the same input. If it fails again, tell the user to check the workspace folder and free disk space.").problems;
+}
+async function answer(run: () => Promise<{ status?: string } & Record<string, unknown>>, after: string) {
   try {
-    return reply(await run());
+    const result = await run();
+    return reply(result, result.status === "conflict" || result.status === "rejected");
   } catch (error) {
-    if (!(error instanceof Rejected || error instanceof NewerArtifacts || error instanceof BoardValidationError))
-      console.error("Artifacts tool failed", error);
-    const { problems } =
-      error instanceof Rejected
-        ? error
-        : error instanceof NewerArtifacts
-          ? reject("newer-version", error.message, "Tell the user to update Artifacts on this host.")
-          : error instanceof BoardValidationError
-            ? reject("invalid-request", "This artifact can’t answer that.", error.message)
-            : reject("storage", "Artifacts couldn’t read or write its files.", "Retry once with the same input. If it fails again, tell the user to check the workspace folder and free disk space.");
-    return reply({ status: "rejected", problems, next: after }, true);
+    return reply({ status: "rejected", problems: problemsOf(error), next: after }, true);
   }
 }
-const reference = (key: string) => "design/" + key;
-const list = async (root: string) =>
-  (await listDesigns(root)).map((item) => ({
-    artifact: reference(item.key),
-    format: "kind" in item && item.kind === "deck" ? "slides" : "design",
+
+async function list(root: string, types: readonly StoredFormat[] = storageKeys) {
+  const found = await Promise.all(types.map((type) => operations[type].list(root)));
+  return found.flat().map((item) => ({
+    artifact: item.type + "/" + item.key,
+    format: "kind" in item && item.kind === "deck" ? "slides" : item.type,
     title: item.title,
     ...("broken" in item && { unreadable: true }),
   }));
-
-const createInput = z.object({
-  request: z
-    .string()
-    .trim()
-    .min(1)
-    .max(120)
-    .describe("Your own short ID for this one artifact. Repeat it on every retry. Use a new one for another artifact."),
-  format: z.literal("design"),
-  title: z.string().trim().min(1).max(64).describe("Short name, not the brief"),
-  screens: z
-    .array(screenSchema.extend({ html: z.string().describe("Complete HTML document") }))
-    .min(1)
-    .max(24),
-  controls: controlsSchema.optional().describe("Starting values the user can adjust"),
-});
-
-function requireValid(input: z.infer<typeof createInput>) {
-  if (argumentBytes(input) > argumentBudget)
-    throw reject("too-large", `The input is ${argumentBytes(input)} bytes. One call takes ${argumentBudget}.`, "Simplify the markup or embedded images, or send fewer screens.");
-  const problems: Problem[] = [];
-  const seen = new Set<string>();
-  for (const { id, html, mode } of input.screens) {
-    if (seen.has(id))
-      problems.push({ code: "duplicate-screen", screen: id, problem: "Two screens share this ID.", fix: "Give every screen its own ID." });
-    seen.add(id);
-    problems.push(...boardProblems(html, mode).map((problem) => ({ ...problem, screen: id })));
-  }
-  if (problems.length) throw new Rejected(problems);
 }
+// An ID is only ever compared with what the workspace holds, never used as a path.
+async function find(root: string, artifact: string) {
+  const type = storageKeys.find((key) => artifact.startsWith(key + "/"));
+  const item = type && (await list(root, [type])).find((entry) => entry.artifact === artifact);
+  if (item) return { ...item, type, key: artifact.slice(type.length + 1), adapter: adapters[type] };
+  const all = await list(root);
+  throw reject(
+    "unknown-artifact",
+    `This workspace has no artifact ${JSON.stringify(artifact)}.`,
+    all.length
+      ? "Use one of: " + all.slice(0, 50).map((entry) => `${entry.artifact} (${JSON.stringify(entry.title)})`).join(", ") + "."
+      : `There are none yet. Make one with ${createName}.`,
+  );
+}
+function requireSize(input: unknown) {
+  const bytes = argumentBytes(input);
+  if (bytes > argumentBudget)
+    throw reject("too-large", `The input is ${bytes} bytes. One call takes ${argumentBudget}.`, "Send fewer or simpler parts. Add the rest in later calls.");
+}
+function requireValid(input: z.infer<typeof createInput>) {
+  requireSize(input);
+  const adapter = adapters[storedFormat(input.format)];
+  const takes = adapter.content[input.format]!;
+  const problems = [
+    ...(["title", "screens", "planned", "controls", "markdown", "sheets"] as const).flatMap((field) =>
+      input[field] !== undefined && !takes.includes(field)
+        ? reject("unexpected-field", `Format ${input.format} doesn’t take ${field}.`, `Send only ${takes.join(", ")}.`).problems
+        : [],
+    ),
+    ...(input.format === "document" ? (["markdown"] as const) : (["title", takes[1]] as const)).flatMap((field) =>
+      input[field] === undefined ? reject("missing-field", `Format ${input.format} needs ${field}.`, `Add ${field}.`).problems : [],
+    ),
+  ];
+  if (!problems.length) problems.push(...adapter.check(input));
+  if (problems.length) throw new InvalidChanges(problems);
+}
+const unseen: Record<StoredFormat, string> = {
+  design: "not checked: the HTML follows the rules, but how it looks hasn’t been verified",
+  document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
+  spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
+};
 
-export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>) {
+export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, batchOf: (agentId: string) => string) {
+  // After a refusal the agent holds a revision whose content it hasn't read. It has to read each part
+  // it's about to replace, or copying that revision would write over someone's edit.
+  const unread = new Map<string, { revision: string; read: Set<string> }>();
+  // Revisions saved lately, to recognize one whose reply never arrived. After a restart it's a conflict.
+  const applied = new Map<string, string>();
+
+  async function describe(at: Place, type: StoredFormat, key: string, saved?: string) {
+    const state = await adapters[type].describe(at, key);
+    return {
+      artifact: type + "/" + key, ...state,
+      // Someone may have edited it since this save. Only the saved revision is the agent's own.
+      revision: saved ?? state.revision,
+      preview: unseen[type],
+      open: opensHint(state.title),
+    };
+  }
+  // Shows the artifact's card in this chat. A chat with a brief or an Ask keeps the one it works on.
+  async function show({ agent, paseo }: AgentToolContext, { root }: Place, format: StoredFormat, key: string) {
+    if (format === "spreadsheet") touch(agent, key);
+    if (agent.metadata["paseo-artifacts.enabled"] === true) return;
+    const rootId = createHash("sha256").update(root).digest("hex");
+    await paseo.agents
+      .ref(agent.id)
+      .setMetadata({ "paseo-artifacts.latest": { format, agentId: agent.id, workspaceId: agent.workspaceId, key, rootId } })
+      .catch(() => {});
+  }
+
   const create = defineAgentTool({
     name: createName,
-    description: `Save a new design to the user's Artifacts tab in one call, from any chat. Before the first one in a chat, read ${inspectName} with guide "design". A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
+    description: `Save a new design, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
     input: createInput,
     execute: (input, context) =>
       answer(async () => {
-        const { agent, paseo, signal } = context;
-        const { root, project } = await place(context);
-        // The chat and its request name the folder, so a retry finds it even after a restart.
-        const suffix = createHash("sha256").update(JSON.stringify([agent.id, input.request])).digest("hex").slice(0, 12);
-        return serialize(root, "create:" + suffix, async () => {
-          const describe = async (key: string) => {
-            const { title, revision, boards } = await preview(root, key, project);
-            const warnings = boards.flatMap((board) =>
-              board.html ? boardWarnings(board.html, board).map((warning) => ({ screen: board.id, warning })) : [],
-            );
+        const { agent, signal } = context;
+        const at = await place(context);
+        const type = storedFormat(input.format);
+        // The chat and its request name the file, so a retry finds it even after a restart.
+        const suffix = digest([agent.id, input.request]).slice(0, 12);
+        return serialize(at.root, "create:" + suffix, async () => {
+          const made = (await list(at.root)).find(({ artifact }) => artifact.replace(/\.md$/, "").endsWith("-" + suffix));
+          if (made) {
+            const [format, key] = made.artifact.split("/") as [StoredFormat, string];
+            const state = await describe(at, format, key);
+            unread.set(agent.id + "\n" + made.artifact, { revision: state.revision, read: new Set() });
             return {
-              artifact: reference(key), format: "design", title, revision, screens: boards.map((board) => board.id),
-              ...(warnings.length && { warnings }),
-              preview: "not checked: the HTML follows the rules, but how it looks hasn’t been verified",
-              open: opensHint(title),
+              status: "saved", repeated: true, ...state,
+              note: "An earlier call with this request made this artifact. This call changed nothing. Inspect it before you revise it. For a different artifact use a new request.",
             };
-          };
-          const made = (await listDesigns(root)).find(({ key }) => key.endsWith("-" + suffix))?.key;
-          if (made)
-            return {
-              status: "saved", repeated: true, ...(await describe(made)),
-              note: "An earlier call with this request made this artifact. This call changed nothing. For a different artifact use a new request.",
-            };
+          }
           const brief = active.get(agent.id);
           if (brief?.working && !brief.revising && !brief.published)
             throw reject(
               "brief-waiting",
               "The user’s attached brief already has an empty artifact waiting.",
-              `Finish it with ${operations[brief.format === "document" || brief.format === "spreadsheet" ? brief.format : "design"].tools[0]} first. Use ${createName} only for a separate artifact.`,
+              `Finish it with ${operations[storedFormat(brief.format ?? "design")].tools[brief.format === "spreadsheet" ? 1 : 0]} first. Use ${createName} only for a separate artifact.`,
             );
           requireValid(input);
-          const ask = await consent.ask(input.title, createName, context);
+          const adapter = adapters[type];
+          const save = () =>
+            adapter.create(at, input, agent.id, suffix).catch((error) => {
+              // Paseo stopped halfway through an earlier call. Its folder has no artifact in it.
+              if (error.code !== "EEXIST") throw error;
+              throw reject("interrupted", "An earlier call with this request was interrupted and left an unusable folder.", "Send it again with a new request.");
+            });
+          const title = input.title ?? input.markdown!.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)![1].trim();
+          const ask = await consent.ask(title, createName, context);
           if (ask) return { status: "needs-approval", next: ask };
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again with the same request if the user still wants it.");
-          const key = await createDesign(root, project, suffix, { ...input, owner: agent.id }).catch((error) => {
-            // Paseo stopped halfway through an earlier call. Its folder has no design in it.
-            if (error.code !== "EEXIST") throw error;
-            throw reject("interrupted", "An earlier call with this request was interrupted and left an unusable folder.", "Send it again with a new request.");
-          });
-          // Shows its card in this chat. A chat with a brief or an Ask keeps the design it works on.
-          if (agent.metadata["paseo-artifacts.enabled"] !== true)
-            await paseo.agents
-              .ref(agent.id)
-              .setMetadata({
-                "paseo-artifacts.latest": {
-                  format: "design", agentId: agent.id, workspaceId: agent.workspaceId, key,
-                  rootId: createHash("sha256").update(root).digest("hex"),
-                },
-              })
-              .catch(() => {});
-          return { status: "saved", ...(await describe(key)) };
+          const { key, revision } = await save();
+          await show(context, at, type, key);
+          return { status: "saved", ...(await describe(at, type, key, revision)) };
         });
       }, "Nothing was saved."),
   });
+
+  const revise = defineAgentTool({
+    name: reviseName,
+    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again.`,
+    input: reviseInput,
+    execute: (input, context) =>
+      answer(async () => {
+        const { agent, signal } = context;
+        const at = await place(context);
+        requireSize(input);
+        const { artifact, type, key, format, adapter } = await find(at.root, input.artifact);
+        const { revision, changes, planned, summary } = input;
+        const allowed = adapter.ops(format === "slides");
+        const wrong = changes.flatMap(({ op }, index) =>
+          allowed.includes(op)
+            ? []
+            : reject("wrong-change", `Format ${format} doesn’t take ${op}.`, "Use " + allowed.join(", ") + ".", { change: index + 1 }).problems,
+        );
+        if (wrong.length) throw new InvalidChanges(wrong);
+        if (planned !== undefined && format !== "slides")
+          throw reject("unexpected-field", "Only slides take planned.", "Leave it out.");
+        if (!changes.length && planned === undefined)
+          throw reject("no-changes", "This call has no changes.", "Send at least one.");
+        return serialize(at.root, "revise:" + artifact, async () => {
+          const holder = agent.id + "\n" + artifact;
+          const call = digest([holder, revision, changes, planned]);
+          const held = unread.get(holder);
+          if (held?.revision === revision) {
+            const state = await adapter.describe(at, key);
+            const parts = [state.screens, (state.sheets as { name: string }[] | undefined)?.map(({ name }) => name), ["order", "document"]].flat();
+            const skipped = [...new Set(changes.map(adapter.touches))].filter((part) => parts.includes(part) && !held.read.has(part));
+            if (skipped.length)
+              throw reject(
+                "read-first",
+                "This revision holds content you haven’t read, perhaps someone’s edit: " + skipped.join(", ") + ".",
+                `Read it with ${inspectName}${type === "design" ? " (screen for a screen, no screen for order and notes)" : type === "spreadsheet" ? " (sheet)" : ""}, keep what others changed and send your changes again.`,
+              );
+          }
+          if (signal?.aborted)
+            throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
+          let saved: string;
+          try {
+            saved = await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch: batchOf(agent.id), planned }));
+          } catch (error) {
+            const now = await describe(at, type, key);
+            if (!(error instanceof ChangedDesign)) {
+              if (type !== "design") throw error;
+              // Say what a partly sent deck holds, so nobody reports more than that.
+              const { screens, unfinished } = now as { screens?: string[]; unfinished?: object };
+              const sent = changes.flatMap((change) => (change.op === "screen" ? [change.id] : []));
+              return {
+                status: "rejected", artifact, problems: problemsOf(error), saved: screens, notSaved: sent, unfinished,
+                next: "Nothing from this call was saved. The artifact is as it was.",
+              };
+            }
+            const earlier = applied.get(call);
+            if (now.revision !== earlier) unread.set(holder, { revision: now.revision, read: new Set() });
+            if (earlier)
+              return {
+                status: "saved", repeated: true, ...now,
+                note: "An earlier identical call saved these changes. This call changed nothing." +
+                  (now.revision === earlier ? "" : " The artifact has changed again since. Inspect it before you revise it."),
+              };
+            return {
+              status: "conflict", artifact, format, title: now.title, sent: revision, revision: now.revision,
+              problem: "This artifact changed after the revision you sent. Nothing from this call was saved.",
+              next: `Read each part you want to change with ${inspectName}, keep the other edits, then send your changes with the revision it returns. If an earlier call of yours timed out, check first whether it was saved.`,
+            };
+          }
+          unread.delete(holder);
+          applied.set(call, saved);
+          if (applied.size > 500) applied.delete(applied.keys().next().value!);
+          await show(context, at, type, key);
+          return { status: "saved", ...(await describe(at, type, key, saved)) };
+        });
+      }, "Nothing was saved."),
+  });
+
   const inspect = defineAgentTool({
     name: inspectName,
     description:
-      "Read artifacts in this workspace. Without input it lists them with their artifact IDs. With guide it returns how to make that format. With artifact it returns the title, revision and screens. Add screen for its HTML, or screen with element (a data-art-id) or find (exact text) for only that part.",
-    input: z.object({
-      guide: z.enum(["design"]).optional(),
-      artifact: z.string().max(200).optional().describe("Artifact ID such as design/logo-concepts-1a2b3c4d5e6f"),
-      screen: z.string().max(120).optional(),
-      element: elementId.optional(),
-      find: z.string().min(1).max(512).optional(),
-    }),
+      "Read artifacts in this workspace. Without input it lists them with their artifact IDs. With guide it returns how to make that format. With artifact it returns the title, revision and content: a design's or deck's screens, a document's Markdown or a spreadsheet's rows. Read only the part you need with screen, element, find, sheet, start and end.",
+    input: inspectInput,
     execute: (input, context) =>
       answer(async () => {
         if (input.guide) return { guide: guides[input.guide] };
-        const { root, project } = await place(context);
-        const artifacts = await list(root);
-        if (!input.artifact) return { artifacts };
-        const item = artifacts.find(({ artifact }) => artifact === input.artifact);
-        if (!item)
-          throw reject(
-            "unknown-artifact",
-            `This workspace has no artifact ${JSON.stringify(input.artifact)}.`,
-            artifacts.length
-              ? "Use one of: " + artifacts.slice(0, 50).map(({ artifact, title }) => `${artifact} (${JSON.stringify(title)})`).join(", ") + "."
-              : `There are none yet. Make one with ${createName}.`,
-          );
-        const { title, revision, controls, boards } = await preview(root, item.artifact.slice(reference("").length), project);
-        const head = { artifact: item.artifact, format: item.format, title, revision };
-        const saved = boards.filter((board) => board.html || board.error);
-        if (input.screen === undefined)
-          return {
-            ...head, controls,
-            screens: saved.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
-              id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
-            })),
-          };
-        const board = saved.find(({ id }) => id === input.screen);
-        if (!board)
-          throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
-        const { html } = board;
-        if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: board.id });
-        const part = { ...head, screen: board.id };
-        if (input.element) {
-          const { startOffset, endOffset } = elementRange(html, input.element);
-          return { ...part, outerHTML: html.slice(startOffset, endOffset) };
+        const at = await place(context);
+        if (!input.artifact) return { artifacts: await list(at.root) };
+        const { artifact, format, type, key, adapter } = await find(at.root, input.artifact);
+        const extra = (["screen", "element", "find", "sheet", "start", "end"] as const).filter(
+          (part) => input[part] !== undefined && !adapter.parts.includes(part),
+        );
+        if (extra.length)
+          throw reject("unexpected-field", `Format ${format} can’t be read by ${extra.join(", ")}.`, "Use " + adapter.parts.join(", ") + ".");
+        const { read, result } = await adapter.read(at, key, input);
+        if (type === "spreadsheet") touch(context.agent, key);
+        const held = unread.get(context.agent.id + "\n" + artifact);
+        if (held) {
+          if (held.revision !== result.revision) Object.assign(held, { revision: result.revision, read: new Set() });
+          for (const part of read) held.read.add(part);
         }
-        if (input.find) return { ...part, ...excerpts(html, input.find) };
-        return { ...part, html };
+        return { artifact, format, ...result };
       }, "Nothing changed."),
   });
-  return [create, inspect];
+  return [create, revise, inspect];
 }
 
 type Open = (
@@ -231,7 +310,10 @@ type Open = (
 ) => Promise<PluginHookResult<"agent.open.before">>;
 // Rides on the one Artifacts open hook, so these tools are there before anyone chooses an artifact.
 export function withSubmissionTools(server: PluginServerContext, consent: Consent, active: ReadonlyMap<string, Job>) {
-  const tools: AgentToolDefinition[] = submissionTools(consent, active);
+  // One agent turn's design edits undo together.
+  const batches = new Map<string, string>();
+  const batchOf = (id: string) => batches.get(id) ?? batches.set(id, randomUUID()).get(id)!;
+  const tools: AgentToolDefinition[] = submissionTools(consent, active, batchOf);
   const addHook = (name: string, handler: Open) =>
     server.addHook(
       name as "agent.open.before",
@@ -242,7 +324,9 @@ export function withSubmissionTools(server: PluginServerContext, consent: Consen
               try {
                 return await handler(payload, context);
               } finally {
-                consent.turnEnded((payload as unknown as { agent: { id: string } }).agent.id);
+                const { agent } = payload as unknown as { agent: { id: string } };
+                batches.delete(agent.id);
+                consent.turnEnded(agent.id);
               }
             }
           : handler,

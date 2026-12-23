@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. If you edit an artifact while the agent works on it, your edit is kept.
+- **Creation setting** — In **Settings → Plugins → Artifacts**, choose whether agents create artifacts automatically or ask you first.
+
 ## 0.1.0
 
 ### Added

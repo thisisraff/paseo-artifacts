@@ -51,6 +51,8 @@ export const manifestSchema = z
     artifactId: z.string().uuid().optional(),
     controls: controlsSchema.optional(),
     kind: z.literal("deck").optional(),
+    // How many slides a deck should end up with, while some are still missing.
+    planned: z.number().int().min(1).max(slideLimit).optional(),
     boards: z.array(artboardSchema).min(1).max(slideLimit),
   })
   .superRefine(({ boards, kind }, ctx) => {

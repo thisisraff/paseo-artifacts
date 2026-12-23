@@ -375,6 +375,7 @@ test("a chat opened before spreadsheets existed already has their tools, so Ask 
   const before = await f.open(empty);
   assert.deepEqual(before.tools.map((tool: { name: string }) => tool.name), [
     "paseo_artifacts_create",
+    "paseo_artifacts_revise",
     "paseo_artifacts_inspect",
     "paseo_artifacts_read_spreadsheet",
     "paseo_artifacts_edit_spreadsheet",
