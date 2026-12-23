@@ -140,36 +140,50 @@ export async function storePoster(
   revision: string,
   data: Snapshot,
   state?: string,
-  handEdit = false,
 ) {
-  const checked = validate(data);
   return serialize(root, key, async () => {
     const { path, file } = await boardSource(root, key, id);
     if (sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
-    const { dir, name } = await location(root, key, id, true);
-    const current = { ...checked, revision, state };
-    let value = JSON.stringify(current);
-    try {
-      const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
-      const previous = [];
-      const seen = new Set([revision]);
-      for (const entry of [latest, ...edits]) {
-        if (seen.has(entry.revision)) continue;
-        if (previous.length >= (handEdit ? 16 : 4)) break;
-        seen.add(entry.revision);
-        previous.push(entry);
-        const candidate = JSON.stringify({ ...current, edits: previous });
-        if (Buffer.byteLength(candidate) > 1_500_000) break;
-        value = candidate;
-      }
-    } catch {
-      // Missing or corrupt caches never prevent a fresh capture.
-    }
-    await atomic(dir, name, value);
-    const identity = JSON.stringify([path, id]);
-    captures.get(identity)?.forEach((changed) => changed());
+    await keepPoster(root, key, id, revision, data, state);
     return true;
   });
+}
+
+// For a caller that already holds the design's lock. A hand edit stores its still just before
+// the page, so nobody sees the new page without one. Older revisions keep theirs in `edits`.
+export async function keepPoster(
+  root: string,
+  key: string,
+  id: string,
+  revision: string,
+  data: Snapshot,
+  state?: string,
+  handEdit = false,
+) {
+  const checked = validate(data);
+  const { path } = await boardSource(root, key, id);
+  const { dir, name } = await location(root, key, id, true);
+  const current = { ...checked, revision, state };
+  let value = JSON.stringify(current);
+  try {
+    const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
+    const previous = [];
+    const seen = new Set([revision]);
+    for (const entry of [latest, ...edits]) {
+      if (seen.has(entry.revision)) continue;
+      if (previous.length >= (handEdit ? 16 : 4)) break;
+      seen.add(entry.revision);
+      previous.push(entry);
+      const candidate = JSON.stringify({ ...current, edits: previous });
+      if (Buffer.byteLength(candidate) > 1_500_000) break;
+      value = candidate;
+    }
+  } catch {
+    // Missing or corrupt caches never prevent a fresh capture.
+  }
+  await atomic(dir, name, value);
+  const identity = JSON.stringify([path, id]);
+  captures.get(identity)?.forEach((changed) => changed());
 }
 
 // Static revisions are already inert markup. Keep their two most recent hashes

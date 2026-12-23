@@ -13,7 +13,7 @@ import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { BoardValidationError, validateBoard } from "./board";
 import { dataRevision, readState } from "./board-data";
-import { loadPoster, storePoster } from "./posters";
+import { keepPoster, loadPoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
 import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
@@ -284,7 +284,7 @@ export async function edit(
   project = root,
   agent?: { design: string; batch: string },
 ) {
-  const { title, updatedStill } = await serialize(root, key, async () => {
+  return serialize(root, key, async () => {
     const action = editSchema.parse(input);
     const state = await checked(root, key);
     const title = state.design.title;
@@ -320,10 +320,9 @@ export async function edit(
         boards.splice(change.to - 1, 0, slide);
       }
       await save(root, project, state, agent ? "revision" : "layout", {}, agent?.batch);
-      return { title };
+      return title;
     }
     const patch: Files = {};
-    let still;
     if (action.kind === "controls") state.design.controls = action.values;
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
@@ -340,12 +339,10 @@ export async function edit(
         if (before) {
           const next = patchPage(before.html, action);
           validateBoard(next);
-          still = {
-            board: board.id,
-            revision: sourceRevision(updated),
-            data: { ...before, html: next },
-            state: data,
-          };
+          const revision = sourceRevision(updated);
+          await keepPoster(root, key, board.id, revision, { ...before, html: next }, data, true).catch(
+            () => {},
+          );
         }
       }
       board.sourceRevision = sourceRevision(updated);
@@ -354,19 +351,8 @@ export async function edit(
       patch[board.file] = updated;
     }
     await save(root, project, state, action.kind, patch);
-    return { title, updatedStill: still };
+    return title;
   });
-  if (updatedStill)
-    await storePoster(
-      root,
-      key,
-      updatedStill.board,
-      updatedStill.revision,
-      updatedStill.data,
-      updatedStill.state,
-      true,
-    ).catch(() => {});
-  return title;
 }
 
 export async function preview(root: string, key: string, project = root) {
