@@ -125,7 +125,8 @@ const part = process.argv[2];
 let group = "";
 const check = (name, run) => (!part || !group || part === group) && every(name, run);
 const button = (name) => page.getByRole("button", { name, exact: true });
-const frame = page.frameLocator('iframe[data-testid="interactive-preview"]');
+// An App runs one frame deeper, in the shell that stops it from leaving.
+const frame = page.frameLocator('iframe[data-testid="interactive-preview"]').frameLocator("iframe");
 const alert = page.locator(".artifacts-app").getByRole("alert");
 const shot = async (name) => {
   for (const colorScheme of ["dark", "light"]) {
@@ -192,6 +193,7 @@ try {
   await save("Loop app", budget("Before the loop"));
   await save("Working app", worker);
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
+  await save("Leaving app", freezer(`onClick={() => { location.href = "http://127.0.0.1:${listener.address().port}/left"; }}`));
   await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
   const exported = { Text: '"hello"', Number: "42", Element: "<p>Hi</p>" };
@@ -532,10 +534,23 @@ try {
     await alert.waitFor({ state: "detached" });
     return "banner over the last still, and Restart runs it again";
   });
+  await check("an App that opens another page is stopped, and no request leaves", async () => {
+    await open("Leaving app");
+    await frame.getByText("Still fine").waitFor();
+    await page.waitForTimeout(1500);
+    await frame.getByRole("button", { name: "Go" }).click();
+    await alert.getByText("It tried to open another page, so it was stopped.").waitFor();
+    await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    assert.equal(hits, 0);
+    await button("Restart").click();
+    await frame.getByText("Still fine").waitFor();
+    return "banner over the last still, and Restart runs it again";
+  });
   await check("an App may work for 3 seconds, and one frozen for longer goes after about 5", async () => {
     await open("Working app");
     await frame.getByText("Worked 0 times").waitFor();
-    const inner = await (await page.locator('iframe[data-testid="interactive-preview"]').elementHandle()).contentFrame();
+    const inner = await (await frame.owner().elementHandle()).contentFrame();
     const press = async (name, offset) => {
       const { x, y } = await frame.getByRole("button", { name }).boundingBox();
       const pings = await inner.title();
