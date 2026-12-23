@@ -756,3 +756,60 @@ test("a refusal says to go on, and a picture drawn in the chat doesn't count as 
   const { guide } = await c.call(inspect, { guide: format });
   assert.match(guide, /copy its file into the workspace/);
 });
+
+const readSheet = "paseo_artifacts_read_spreadsheet";
+const editSheet = "paseo_artifacts_edit_spreadsheet";
+// The older spreadsheet tools answer some errors in plain text.
+async function sheets(t: TestContext) {
+  const c = await chat(t);
+  const text = async (name: string, input: object) => {
+    const tool = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === name)!;
+    const result = await tool.execute(tool.input.parse(input), { agent: c.agent, paseo: { workspaces: { ref: () => ({ directory: c.directory, projectId: c.directory, refresh: async () => ({}) }) } } } as never);
+    return { isError: !!result.isError, text: result.text! };
+  };
+  const rows = Array.from({ length: 120 }, (_, i) => ["Item " + (i + 1), i]);
+  const made = await c.call(create, { request: "s", format: "spreadsheet", title: "Workshop inventory", sheets: [{ name: "Stock", rows }] });
+  const sheet = key(made.artifact);
+  const set = (base: string, cell: string) => text(editSheet, { key: sheet, base, summary: "Change", ops: [{ op: "set", sheet: "Stock", cell, values: [["7"]] }] });
+  const person = async (base: string, cell: string) => {
+    const saved = await c.rpc("artifacts.spreadsheet.edit", { key: sheet, base, sheet: "Stock", cell, input: "999" });
+    assert.equal(saved.status, "saved");
+    return saved.revision as string;
+  };
+  return { ...c, text, made, sheet, set, person };
+}
+test("the older spreadsheet tools can't write over a row the chat hasn't seen either", async (t) => {
+  const c = await sheets(t);
+  const now = await c.person(c.made.revision, "B2");
+  const conflict = await c.call(revise, { artifact: c.made.artifact, revision: c.made.revision, changes: [{ op: "set", sheet: "Stock", cell: "B2", values: [[7]] }] });
+  assert.deepEqual([conflict.status, conflict.revision], ["conflict", now]);
+  const refused = await c.set(conflict.revision, "B2");
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /^read-first: Sheet "Stock", row 2: it changed.*paseo_artifacts_read_spreadsheet/s);
+  // Either tool's read is enough for the other's change.
+  await c.call(inspect, { artifact: c.made.artifact, start: 2, end: 2 });
+  const saved = await c.set(now, "B2");
+  assert.equal(saved.isError, false);
+  // Its own change counts as seen, and the next one by a person doesn't.
+  const again = await c.set(JSON.parse(saved.text).revision, "B2");
+  assert.equal(again.isError, false);
+  const later = await c.person(JSON.parse(again.text).revision, "B111");
+  assert.equal((await c.text(readSheet, { key: c.sheet, fromRow: 1, toRow: 50 })).isError, false);
+  assert.match((await c.set(later, "B111")).text, /^read-first: .*row 111/);
+  assert.equal((await c.text(readSheet, { key: c.sheet, fromRow: 111, toRow: 111 })).isError, false);
+  const change = await c.call(revise, { artifact: c.made.artifact, revision: later, changes: [{ op: "set", sheet: "Stock", cell: "B111", values: [[7]] }] });
+  assert.equal(change.status, "saved");
+});
+
+test("a chat learns to find a spreadsheet by its title", async (t) => {
+  const c = await sheets(t);
+  await c.restart();
+  const policy = c.session().appendSystemPrompt.join("\n");
+  assert.match(policy, /spreadsheet.*title.*paseo_artifacts_inspect.*paseo_artifacts_revise/s);
+  assert.doesNotMatch(policy, /paseo_artifacts_(read|edit)_spreadsheet/);
+  for (const wrong of ["Workshop inventory", "workshop-inventory"]) {
+    assert.match((await c.text(readSheet, { key: wrong })).text, /by its title with paseo_artifacts_inspect/);
+    const edit = await c.text(editSheet, { key: wrong, base: c.made.revision, summary: "Change", ops: [{ op: "set", sheet: "Stock", cell: "A1", values: [["x"]] }] });
+    assert.match(edit.text, /by its title with paseo_artifacts_inspect/);
+  }
+});

@@ -10,7 +10,7 @@ import type { PluginRpcContract } from "@getpaseo/plugin";
 // @ts-expect-error Plain JS fixture script shared with QA.
 import { writeLisbonBudget } from "../scripts/spreadsheet.mjs";
 import contribute from "../index.server";
-import { spreadsheetTools } from "../server/spreadsheet-tools";
+import { spreadsheetTools, stopWorking } from "../server/spreadsheet-tools";
 import { askNotice } from "../shared/spreadsheet";
 import { archive } from "../server/revisions";
 import { dragWidth, historyKey, rebaseCell, settleCell, sheetStatus, typedWidth } from "../client/sheet-state";
@@ -77,6 +77,9 @@ async function studio(t: TestContext) {
     },
   } as unknown as PluginServerContext);
   const at = { workspaceId: "studio", key: "lisbon-budget" };
+  const writer = { agent: { id: "writer", workspaceId: "studio" }, paseo } as never;
+  t.after(() => stopWorking("writer"));
+  const agentRead = () => spreadsheetTools[0].execute({ key: "lisbon-budget" } as never, writer);
   const call = (name: string, input: object) => handlers[name]({ ...at, ...input });
   return {
     root,
@@ -96,20 +99,21 @@ async function studio(t: TestContext) {
     export: () => call("artifacts.spreadsheet.export", {}),
     list: () => handlers["artifacts.list"]({ workspaceId: "studio" }),
     file: (name: string) => readFile(join(dir, name), "utf8"),
-    agentEdit: (base: string, ops: object[]) =>
-      spreadsheetTools[1].execute(
+    // An agent has to read rows before it replaces them.
+    agentEdit: async (base: string, ops: object[]) =>
+      (await agentRead(), spreadsheetTools[1]).execute(
         spreadsheetTools[1].input.parse({ key: "lisbon-budget", base, ops }) as never,
-        { agent: { workspaceId: "studio" }, paseo } as never,
+        writer,
       ),
-    agentEditWith: (summary: string | undefined, base: string) =>
-      spreadsheetTools[1].execute(
+    agentEditWith: async (summary: string | undefined, base: string) =>
+      (await agentRead(), spreadsheetTools[1]).execute(
         spreadsheetTools[1].input.parse({
           key: "lisbon-budget",
           base,
           ops: [{ op: "set", sheet: "Budget", cell: "D2", values: [[summary ? "3" : "4"]] }],
           summary,
         }) as never,
-        { agent: { workspaceId: "studio" }, paseo } as never,
+        writer,
       ),
   };
 }

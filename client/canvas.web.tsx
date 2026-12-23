@@ -942,6 +942,8 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       )}
       {playback.toolbar}
       {(conflict || notice) && (
+        // A notice lies over the canvas, so the page stays under the pointer.
+        <div style={conflict ? undefined : { position: "relative", height: 0, zIndex: 6 }}>
         <div
           role="alert"
           style={{
@@ -950,6 +952,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
             alignItems: "center",
             gap: 6,
             color: c.statusDanger,
+            background: c.surface0,
             flexWrap: "wrap",
           }}
         >
@@ -977,6 +980,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
               </button>
             </>
           )}
+        </div>
         </div>
       )}
       <div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>

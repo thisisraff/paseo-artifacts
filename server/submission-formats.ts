@@ -15,6 +15,7 @@ import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadshee
 import { createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
 
 export const reviseName = "paseo_artifacts_revise";
+export const inspectName = "paseo_artifacts_inspect";
 export type Problem = ChangeProblem & { cell?: string };
 export const reject = (code: string, problem: string, fix: string, at: Partial<Problem> = {}) =>
   new InvalidChanges([{ code, ...at, problem, fix }]);
@@ -24,7 +25,7 @@ const newScreen = {
   width: screenSchema.shape.width.optional(),
   height: screenSchema.shape.height.optional(),
   notes: z.string().max(notesLimit).optional().describe("Speaker notes, for slides only"),
-  html: z.string().describe("Complete HTML document. Every visible element needs a unique data-art-id. Follow the guide in paseo_artifacts_inspect"),
+  html: z.string().describe("Complete HTML document. Every visible element needs a unique data-art-id. Follow the guide in " + inspectName),
 };
 const cell = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(cellInput).nullable();
 const planned = z.number().int().min(1).max(slideLimit).optional()
@@ -64,7 +65,7 @@ const changeInput = z.union([
   z.strictObject({ op: z.literal("markdown"), markdown: z.string() }).describe("Replace a whole document"),
   ...spreadsheetOp.options,
 ]);
-type Change = z.infer<typeof changeInput>;
+export type Change = z.infer<typeof changeInput>;
 export const reviseInput = z.object({
   artifact: z.string().max(300).describe("Artifact ID from create or inspect"),
   revision: z.string().max(64).describe("The revision your changes are based on"),
@@ -84,7 +85,7 @@ export const inspectInput = z.object({
 });
 type Inspect = z.infer<typeof inspectInput>;
 
-type Place = { root: string; project: string };
+export type Place = { root: string; project: string };
 type Adapter = {
   // Everything a call may hold besides its ID, and the operations a revision may use.
   content: Partial<Record<Format, readonly (keyof Create)[]>>;

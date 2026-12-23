@@ -63,7 +63,7 @@ test("the bundled plugin loads IronCalc and answers a spreadsheet tool call", as
   );
   const read = opened.tools.find((tool: { name: string }) => tool.name === "paseo_artifacts_read_spreadsheet");
   const paseo = { workspaces: { ref: () => ({ refresh: async () => ({}), directory: root, projectId: "trip" }) } };
-  const result = await read.execute({ key: "lisbon-budget", fromRow: 22, toRow: 22 }, { agent: { workspaceId: "studio" }, paseo });
+  const result = await read.execute({ key: "lisbon-budget", fromRow: 22, toRow: 22 }, { agent: { id: "chat", workspaceId: "studio" }, paseo });
   assert.equal(result.isError, undefined, result.text);
   assert.equal(JSON.parse(result.text).rows[0].values.D, "110.30 €", "SUM evaluated by IronCalc");
 });

@@ -19,18 +19,17 @@ import type { Consent } from "./consent";
 import type { Job } from "./creation";
 import { ChangedDesign, DocumentError, serialize } from "./files";
 import { operations } from "./formats";
+import { guarded, noteCreated, noteRead } from "./guarded";
 import { ImageError, importImage, importName } from "./images";
 import { drawScreens, mostScreens } from "./previews";
-import { afterRead, afterWrite, remember, seen, unseen } from "./seen";
 import { SheetHistoryError } from "./sheet-history";
 import { IncompleteFormula, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
 import { InvalidChanges, preview } from "./store";
-import { adapters, createInput, guides, inspectInput, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
+import { adapters, createInput, guides, inspectInput, inspectName, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
-export const inspectName = "paseo_artifacts_inspect";
 export const checkName = "paseo_artifacts_check";
 
 // When an ordinary chat should make an artifact. Change the policy here, in one line.
@@ -154,10 +153,6 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
   // Revisions saved lately, to recognize one whose reply never arrived. After a restart it's a conflict.
   const applied = new Map<string, string>();
 
-  // Without this record the agent has to read again, so a failure here never fails the call.
-  async function note(agentId: string, at: Place, artifact: string, change: Parameters<typeof remember>[2]) {
-    await remember(agentId, at.root + "\n" + artifact, change).catch((error) => console.error("Artifacts couldn’t record a read", error));
-  }
   async function describe(at: Place, type: StoredFormat, key: string, saved?: string) {
     const state = await adapters[type].describe(at, key);
     return {
@@ -230,8 +225,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again with the same request if the user still wants it.");
           const { key, revision } = await save();
-          const now = await adapter.contents(at, key).catch(() => undefined);
-          if (now?.revision === revision) await note(agent.id, at, type + "/" + key, () => afterWrite({}, {}, now.parts, Object.keys(now.parts)));
+          await noteCreated(agent.id, at, type, key, revision);
           await show(context, at, type, key);
           return { status: "saved", ...(await describe(at, type, key, revision)) };
         });
@@ -265,21 +259,10 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
           let saved: string;
-          let before!: Awaited<ReturnType<typeof adapter.contents>>;
           try {
-            before = await adapter.contents(at, key);
-            if (before.revision !== revision) throw new ChangedDesign();
-            const skipped = unseen(await seen(agent.id, at.root + "\n" + artifact), before.parts, adapter.needs(changes, before.parts));
-            if (skipped.size)
-              throw new InvalidChanges(
-                [...new Set(skipped.values())].flatMap((why) =>
-                  adapter.where([...skipped.keys()].filter((part) => skipped.get(part) === why)).map(({ what, how, ...where }) => ({
-                    code: "read-first", ...where, problem: `${what}: ${why}, so this could write over someone’s edit.`,
-                    fix: `${how} (${inspectName}), keep what others changed and send your changes again.`,
-                  })),
-                ),
-              );
-            saved = await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch: batchOf(agent.id), planned }));
+            ({ revision: saved } = await guarded(agent.id, at, type, key, revision, changes, async () => ({
+              revision: await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch: batchOf(agent.id), planned })),
+            })));
           } catch (error) {
             const now = await describe(at, type, key);
             if (!(error instanceof ChangedDesign)) {
@@ -304,12 +287,6 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               problem: "This artifact changed after the revision you sent. Nothing from this call was saved.",
               next: `Read each part you want to change with ${inspectName}, keep the other edits, then send your changes with the revision it returns. If an earlier call of yours timed out, check first whether it was saved.`,
             };
-          }
-          const after = await adapter.contents(at, key).catch(() => undefined);
-          // Someone may have saved in between. Then this chat hasn't seen what is there now.
-          if (after?.revision === saved) {
-            const { wrote, moved } = adapter.wrote(changes, before.parts);
-            await note(agent.id, at, artifact, (known) => afterWrite(known, before.parts, after.parts, wrote, moved));
           }
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
@@ -349,7 +326,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           throw reject("unexpected-field", `Format ${format} can’t be read by ${extra.join(", ")}.`, "Use " + adapter.parts.join(", ") + ".");
         const { saw, result } = await adapter.read(at, key, input);
         if (type === "spreadsheet") touch(context.agent, key);
-        await note(context.agent.id, at, artifact, (known) => afterRead(known, saw));
+        await noteRead(context.agent.id, at, type, key, saw);
         return { artifact, format, ...result };
       }, "Nothing changed."),
   });
