@@ -1,4 +1,3 @@
-import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { storageMessage } from "../shared/storage";
 import { useAgents, useRpc, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +6,6 @@ import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { exportDocument, readDocument, saveDocument, reconcileDocument, wordPath } from "../shared/document";
 import { diffLines } from "../shared/document-diff";
 import { DocumentMarkdown } from "./document-markdown";
-import { drawDiagrams } from "../shared/pictures";
 import { useCopyPath } from "./copy-path";
 import { Loader } from "./loader";
 import { afterSave, documentStatus, editsDocument, type DocumentView, type DocumentPatch } from "./workspace";
@@ -39,13 +37,6 @@ const Ask: ComponentType<AskProps> | null =
   Platform.OS === "web" ? require("./document-ask.web").Ask : null;
 const Source: ComponentType<SourceProps> | null =
   Platform.OS === "web" ? require("./document.web").Source : null;
-const drawPictures:
-  | ((
-      markdown: string,
-      draw: (sources: string[]) => Promise<RpcOutput<typeof drawDiagrams>>,
-    ) => Promise<RpcInput<typeof exportDocument>["pictures"]>)
-  | null =
-  Platform.OS === "web" ? require("./pictures.web").drawPictures : null;
 
 export function DocumentEditor({
   name,
@@ -68,7 +59,6 @@ export function DocumentEditor({
   const write = useRpc(saveDocument);
   const reconcile = useRpc(reconcileDocument);
   const toWord = useRpc(exportDocument);
-  const draw = useRpc(drawDiagrams);
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<{
     base: string;
@@ -140,8 +130,7 @@ export function DocumentEditor({
     setExporting(true);
     setExportNote(undefined);
     try {
-      const pictures = await drawPictures?.(data!.markdown!, (sources) => draw({ sources }));
-      const result = await toWord({ workspaceId, key: name, base: revision, pictures });
+      const result = await toWord({ workspaceId, key: name, base: revision });
       setExportNote({
         base: revision,
         failed: result.status === "failed",

@@ -19,7 +19,7 @@ import {
 import { decodeHTMLStrict } from "entities";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
-import { pictureKind, svgImage } from "../shared/pictures";
+import { pictureKind } from "../shared/pictures";
 import { DocumentError } from "./files";
 
 // docx assigns random hyperlink IDs and stamps the package at creation. Only
@@ -89,7 +89,7 @@ function imageRun({ data, type, width, height }: Picture, text: string) {
 export async function wordFile(
   markdown: string,
   picture: (href: string) => Promise<Picture>,
-  drawn: Map<string, Picture>,
+  drawn: Map<string, Picture & { title: string }>,
 ) {
   const warnings = new Set<string>();
   const children: (Paragraph | Table)[] = [];
@@ -258,8 +258,7 @@ export async function wordFile(
           const kind = pictureKind(token);
           const image = kind && drawn.get(token.text);
           if (image) {
-            const title = kind === "svg" ? decodeHTMLStrict(svgImage(token.text)?.title ?? "") || "Picture" : "Diagram";
-            para([imageRun(image, title)]);
+            para([imageRun(image, image.title)]);
             break;
           }
           if (kind)

@@ -17,6 +17,11 @@ for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json"))
     .sort()
     .map(local);
   if (name === "jszip") texts[0] = texts[0].split("\nGPL version 3")[0];
+  if (name === "@resvg/resvg-wasm")
+    texts.push(
+      "Shipped unmodified. Its source form is available at https://github.com/yisibl/resvg-js/tree/v" + version + ".",
+      read("scripts/licenses/MPL-2.0.txt"),
+    );
   if (name === "isarray")
     texts.push(local("README.md").split("## License")[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">"));
   if (name === "https")

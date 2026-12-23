@@ -18,8 +18,8 @@ import {
   saveDocument as saveDocumentRpc,
 } from "../shared/document";
 import { operations } from "./formats";
-import { drawDiagrams } from "../shared/pictures";
-import { drawDiagram } from "./diagrams";
+import { drawPicture } from "../shared/pictures";
+import { drawPicture as draw } from "./pictures";
 import { exportWord } from "./export";
 import { DocumentError, serialize } from "./files";
 import { spreadsheetBrief, stopWorking, touch } from "./spreadsheet-tools";
@@ -1206,10 +1206,10 @@ export function registerCreation(server: PluginServerContext) {
       } as const;
     }
   }
-  server.handle(exportDocument, async ({ workspaceId, key, base, pictures }, { paseo }) => {
+  server.handle(exportDocument, async ({ workspaceId, key, base }, { paseo }) => {
     try {
       const { root } = await resolveWorkspace(paseo, workspaceId);
-      return await exportWord(root, key, base, pictures);
+      return await exportWord(root, key, base);
     } catch (error) {
       return {
         status: "failed" as const,
@@ -1220,7 +1220,7 @@ export function registerCreation(server: PluginServerContext) {
       };
     }
   });
-  server.handle(drawDiagrams, ({ sources }) => Promise.all(sources.map(drawDiagram)));
+  server.handle(drawPicture, ({ document, ...picture }) => draw(document, picture));
   server.handle(saveDocumentRpc, ({ workspaceId, key, base, markdown }, { paseo }) =>
     change(paseo, workspaceId, key, base, markdown),
   );

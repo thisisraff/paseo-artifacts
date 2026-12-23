@@ -87,7 +87,7 @@ async function libraryHost(os: "android" | "web") {
     // A menu entry.
     if (typeof props.title === "string" && typeof props.onClick === "function")
       actions.set(props.title, props.onClick as () => void);
-    return [element, props.accessibilityLabel, props.children];
+    return [element, props.accessibilityLabel, props.children ?? props.html];
   };
   const members: { id: string; projectId?: string | null }[] = [{ id: "live" }];
   const queries = new Map<string, string>();
@@ -502,19 +502,16 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
     return JSON.stringify(module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } }));
   };
   const diagram = "```mermaid\nflowchart LR\n A --> [\n```";
-  pages.diagram = [{ error: "Error at line 2" }];
+  pages.picture = { reason: "Artifacts can’t draw this diagram. Error at line 2" };
   assert.match(show("# Flow\n\n" + diagram), /A --> \[.*can’t draw this diagram. Error at line 2/);
-  pages.diagram = [{ svg: "<svg/>" }];
-  assert.match(show("Before\n\n" + diagram), /Before.*HtmlFrame/);
+  pages.picture = { png: "UE5H", width: 90, height: 40, title: "Flow" };
+  assert.match(show("Before\n\n" + diagram + "\n\nAfter"), /Before.*Flow.*HtmlFrame.*data:image\/png;base64,UE5H.*After/);
   assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
-  pages.diagram = undefined;
+  pages.picture = undefined;
   assert.match(show(diagram), /Drawing diagram/);
   // The computer can't be asked. Paseo's own renderer gets the block.
-  pages.failed = "diagram";
+  pages.failed = "picture";
   assert.match(show(diagram), /Markdown.*A --> \[/);
-  const picture = show("Before\n\n```svg\n<svg viewBox='0 0 9 9'><script>x</script></svg>\n```\n\nAfter");
-  assert.match(picture, /Before.*HtmlFrame.*After/);
-  assert.match(show("```svg\nnot one\n```"), /not one.*Picture not drawn/);
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

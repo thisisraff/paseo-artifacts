@@ -70,9 +70,20 @@ flowchart LR
 ```
 ````
 
-Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws the diagram with its bundled Mermaid, and nothing is fetched. On desktop and web, each picture is drawn to a PNG in an isolated frame, where scripts, event handlers and external files do nothing. A picture gets 3 seconds and a document 15. One that takes longer stays as code, and the page stays responsive in Chrome and the desktop app. Safari and Firefox don’t give the frame its own process, so a hostile picture can hold them up. On the phone, each picture is an image in its own web view, with no time limit. Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own Mermaid renderer shows the diagram. A document with more than 100 pictures is left to Paseo entirely.
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws them to PNG in a worker with its bundled Mermaid, SVG renderer and fonts. Scripts and event handlers in an SVG do nothing, and nothing is fetched.
+
+A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
+
+Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own renderer shows the block.
 
 Choose **Export**. The `.docx` contains the same PNGs that Preview shows. A block that Preview leaves as code stays as code in Word, and the export message says so.
+
+The renderer covers static SVG. These differ from a browser:
+
+- HTML inside `<foreignObject>` isn't drawn.
+- CSS `var()` and newer colour functions such as `oklch()` don't work. Use hex, `rgb()` or named colours.
+- All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour.
+- Arimo covers Latin, Greek, Cyrillic and Hebrew. A picture with characters it and the emoji font lack, such as Chinese, Arabic, ✓ or ★, stays as code and names them.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
 

@@ -2,13 +2,27 @@ import { defineRpc } from "@getpaseo/plugin";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
 import { z } from "zod";
 
-export const diagramLimit = 100;
-// Draws or refuses each Mermaid source on its own, in order.
-export const drawDiagrams = defineRpc({
-  name: "artifacts.document.diagrams",
-  input: z.strictObject({ sources: z.array(z.string()).max(diagramLimit) }),
-  output: z.array(z.union([z.object({ svg: z.string() }), z.object({ error: z.string() })])),
+// A document shows this many different pictures, in Preview and in Word.
+export const pictureLimit = 100;
+export type Picture = { kind: "mermaid" | "svg"; source: string };
+// Draws or refuses one picture. The ID ties together the pictures of one document.
+export const drawPicture = defineRpc({
+  name: "artifacts.document.picture",
+  input: z.strictObject({ document: z.string(), kind: z.enum(["mermaid", "svg"]), source: z.string() }),
+  output: z.union([
+    z.object({ png: z.string(), width: z.number(), height: z.number(), title: z.string() }),
+    z.object({ reason: z.string() }),
+  ]),
 });
+// Both sides work it out from the text, so they agree without sending it.
+export function documentId(markdown: string) {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let i = 0; i < markdown.length; i++) {
+    a = Math.imul(a ^ markdown.charCodeAt(i), 2654435761);
+    b = Math.imul(b ^ markdown.charCodeAt(i), 1597334677);
+  }
+  return [markdown.length, a >>> 0, b >>> 0].join("-");
+}
 
 export function pictureKind(token: Token) {
   if (token.type !== "code") return undefined;
@@ -29,10 +43,9 @@ function blocks(tokens: Token[]) {
 }
 const mayHavePictures = (markdown: string) => /(?:`{3}|~{3})[ \t]*(?:mermaid|svg)/i.test(markdown);
 export const pictureBlocks = (markdown: string) =>
-  mayHavePictures(markdown) ? blocks(lex(markdown)) : [];
+  mayHavePictures(markdown) ? blocks(lex(markdown)).slice(0, pictureLimit) : [];
 
-type Picture = { kind: "mermaid" | "svg"; source: string };
-export type Part = { text: string; picture?: Picture };
+export type Part = { text: string; picture?: Picture; over?: boolean };
 
 const lines = (text: string, first: string, rest: string) =>
   text.replace(/^(?=[^\n])/gm, (_, at: number) => (at ? rest : first));
@@ -74,9 +87,9 @@ function split(tokens: Token[]): Part[] {
 export function documentParts(markdown: string): Part[] {
   if (!mayHavePictures(markdown)) return [{ text: markdown }];
   const tokens = lex(markdown);
-  // Each picture is a frame of its own, so a document can't ask for thousands.
-  if (blocks(tokens).length > diagramLimit) return [{ text: markdown }];
   const parts = split(tokens);
+  const over = new Set(blocks(tokens).slice(pictureLimit).map((picture) => picture.source));
+  for (const part of parts) if (part.picture && over.has(part.picture.source)) part.over = true;
   // A link can be defined in another piece.
   const definitions = tokens.filter((t) => t.type === "def").map((t) => t.raw.trim()).join("\n");
   if (definitions)
@@ -92,10 +105,9 @@ const positive = (value?: string) => {
   return size > 0 && size < 100_000 ? size : undefined;
 };
 
-// As an image an SVG runs no scripts or handlers and loads nothing, so its markup needs no
-// filtering. An image has to be sized XML, so supply what markup written for HTML leaves out.
+// A renderer needs sized XML, so supply what markup written for HTML leaves out.
 export function svgImage(source: string) {
-  // Runs in Paseo's own page, so every step reads the source once, whatever it holds.
+  // This can't be interrupted, so every step reads the source once, whatever it holds.
   const start = source.search(/<svg[\s/>]/);
   if (start < 0) return null;
   const root = /^<svg(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(source.slice(start, start + 20_000))?.[0];
@@ -113,10 +125,5 @@ export function svgImage(source: string) {
   const svg = `<svg${names} width="${width}" height="${height}"${rest}` + source.slice(start + root.length);
   // Still escaped, as in the source.
   const [, title = ""] = /^[^>]*>([^<]*)</.exec(source.split(/<title(?=[\s>])/, 2)[1] ?? "") ?? [];
-  try {
-    return { uri: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg), width, height, title: title.trim() };
-  } catch {
-    // Half of a surrogate pair can't be encoded.
-    return null;
-  }
+  return { svg, width, height, title: title.trim() };
 }
