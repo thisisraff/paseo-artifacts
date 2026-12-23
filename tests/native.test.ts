@@ -507,6 +507,8 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
   pages.picture = { png: "UE5H", width: 90, height: 40, title: "Flow" };
   assert.match(show("Before\n\n" + diagram + "\n\nAfter"), /Before.*Flow.*HtmlFrame.*data:image\/png;base64,UE5H.*After/);
   assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
+  pages.picture = { reason: "Word will show this as code. The pictures before it took too long.", again: true };
+  assert.match(show(diagram), /took too long.*Try again/);
   pages.picture = undefined;
   assert.match(show(diagram), /Drawing diagram/);
   // The computer can't be asked. Paseo's own renderer gets the block.

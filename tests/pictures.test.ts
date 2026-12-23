@@ -81,13 +81,18 @@ test("a picture that never finishes stays code, and nothing else waits for it", 
 
 test("leaving a slow document lets the next one draw first, and a document has 15 seconds at most", async () => {
   const start = performance.now();
-  const left = drawnPictures(document(...Array.from({ length: 7 }, (_, i) => slow("left " + i)), good("left")));
+  const markdown = document(...Array.from({ length: 7 }, (_, i) => slow("left " + i)), good("left"));
+  // Export has less than Paseo's 30 seconds, so here it says why it stopped.
+  const left = drawnPictures(markdown, 25_000);
+  await assert.rejects(drawnPictures(markdown, 500), /Export took too long\. Try again, or simplify the pictures\./);
   const next = await drawnPictures(document(good("next")));
   assert.equal(next.size, 1);
   // One slow picture may already be on its way.
   assert.ok(performance.now() - start < 8000);
   assert.equal((await left).size, 0);
   assert.ok(performance.now() - start < 25_000);
+  // The good one never had its turn, so opening the document again draws it.
+  assert.ok("png" in (await drawPicture(documentId(markdown), svg(good("left")))));
 });
 
 test("a picture's size is bounded, whatever it holds", async () => {
@@ -114,11 +119,68 @@ test("a picture that asks for gigabytes is ended before it gets them", async () 
 
 test("a character no font has is named, not drawn as an empty box", async () => {
   const text = (words: string) => svg(`<svg viewBox="0 0 90 20"><title>\u6771</title><!-- \u4eac --><text y="15">${words}</text></svg>`);
-  assert.ok("png" in (await drawPicture("text", text("Za\u017c\u00f3\u0142\u0107 \u041f\u0440\u0438 \u20ac5 \u2192 \u2705 \ud83d\ude80 \u26a0\ufe0f"))));
-  for (const words of ["\u6771\u4eac", "&#x6771;&#20140;"]) {
-    const drawn = await drawPicture("text", text(words));
-    assert.ok("reason" in drawn);
-    assert.match(drawn.reason, /no font for these characters: \u6771 \u4eac$/);
+  assert.ok("png" in (await drawPicture("text", text("Za\u017c\u00f3\u0142\u0107 \u041f\u0440\u0438 \u20ac5 \u2192 \u2705 \ud83d\ude80 \u26a0\ufe0f \u2713 \u2717 \u2605 \u2606 \u25c6"))));
+  for (const words of ["\u6771\u4eac", "&#x6771;&#20140;"])
+    assert.deepEqual(await drawPicture("text", text(words)), { reason: "Picture not drawn. Artifacts has no font for: \u6771 \u4eac" });
+  // Paseo draws this one itself in Preview, so the note is about Word.
+  assert.deepEqual(await drawPicture("text", { kind: "mermaid", source: "graph TD; A[\u6771]" }), {
+    reason: "Word will show this as code. Artifacts has no font for: \u6771",
+  });
+});
+
+test("what the renderer would silently skip is named, and the block stays code", async () => {
+  const shape = (attributes: string, css = "", more = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><rect width="90" height="40" ${attributes}/>${more}</svg>`;
+  const refused: [string, string][] = [
+    [shape("", "", '<foreignObject width="9" height="9"/>'), "foreignObject"],
+    [shape('class="a"', ":root{--a:red}.a{fill:var(--a)}"), "var()"],
+    [shape('style="fill:&#118;ar(--a)"'), "var()"],
+    [shape('fill="oklch(70% .15 200)"'), "oklch()"],
+    [shape('fill="rgb(none 0 0)"'), "rgb(none 0 0)"],
+    [shape('stroke-width="1rem"'), "the unit rem"],
+    [shape('style="font:caption"'), "font: caption"],
+    [shape("", "rect:nth-child(2){fill:red}"), "the selector rect:nth-child(2)"],
+    [shape("", "@supports (x:y){rect{fill:red}}"), "@supports"],
+    [shape('style="transform-origin:center;transform:rotate(9deg)"'), "CSS transform-origin"],
+    [shape('style="transform:translate(10%, 0)"'), "% in transform"],
+  ];
+  for (const [source, feature] of refused)
+    assert.deepEqual(await drawPicture("skipped", svg(source)), {
+      reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + feature,
+    });
+});
+
+test("CSS the renderer can't read is drawn from its exact equivalent", async () => {
+  const draw = async (source: string) => {
+    const drawn = await drawPicture("same", svg(source));
+    assert.ok("png" in drawn, source + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const rect = (attributes: string, css = "", root = "") =>
+    `<svg viewBox="0 0 90 40"${root}><style>${css}</style><rect x="5" y="5" width="50" height="30" ${attributes}/></svg>`;
+  const text = (attributes: string) => `<svg viewBox="0 0 90 40"><text x="5" y="30" ${attributes}>Plan</text></svg>`;
+  const pairs: [string, string][] = [
+    [rect('fill="rgb(255 0 0 / .4)"'), rect('fill="#ff000066"')],
+    [rect('fill="hsl(120deg 100% 50% / 40%)"'), rect('fill="#00ff0066"')],
+    [rect('fill="currentcolor" color="red"'), rect('fill="red"')],
+    [rect('style="transform:translate(4px, 2px)"'), rect('transform="translate(4 2)"')],
+    [rect('fill="red"', "/* } */ rect:hover, rect { FILL: rgb(0 0 255) }"), rect('fill="blue"')],
+    [rect('fill="red"', "@media (prefers-color-scheme: dark) { rect { fill: blue } }"), rect('fill="red"')],
+    [text('style="font:italic 600 20px/1.5 system-ui"'), text('font-size="20" font-weight="700" font-style="italic"')],
+    [text(""), text('font-size="16"')],
+  ];
+  for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
+  assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
+  // Text that only mentions a feature isn't one.
+  await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
+});
+
+test("checking hostile CSS takes time in proportion to its size", async () => {
+  const long = 200_000;
+  for (const css of ["/*".repeat(long), "{".repeat(long), "(".repeat(long), "a,".repeat(long), "'".repeat(long + 1), "a{b:" + "1e".repeat(long), "a{fill:" + "rgb(".repeat(long)]) {
+    const start = performance.now();
+    await drawPicture("css", svg(`<svg viewBox="0 0 9 9"><style>${css}</style></svg>`));
+    assert.ok(performance.now() - start < 2500, css.slice(0, 9));
   }
 });
 
@@ -158,7 +220,7 @@ test("a diagram is drawn without a browser, and a broken one says where", async 
   assert.ok("png" in drawn && drawn.width > 50 && drawn.title === "Diagram");
   const broken = await mermaid("flowchart LR\n  A --> --> [");
   assert.ok("reason" in broken);
-  assert.match(broken.reason, /can’t draw this diagram.*line 2/);
+  assert.match(broken.reason, /can’t draw it: .*line 2/);
   assert.doesNotMatch(broken.reason, /\n/);
   for (const source of ["", "nonsense", "flowchart LR\n" + "A-->B\n".repeat(20000)])
     assert.ok("reason" in (await mermaid(source)), source.slice(0, 20));

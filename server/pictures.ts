@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 import { decodeHTMLStrict } from "entities";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { documentId, pictureBlocks, svgImage, type drawPicture as rpc, type Picture } from "../shared/pictures";
-import { sourceRevision } from "./files";
+import { DocumentError, sourceRevision } from "./files";
 // Paseo compiles the server to one file, where even import() is parsed at every start. As bytes,
 // these cost a start little until the first picture.
 import mermaid from "mermaid/dist/mermaid.min.js" with { type: "bytes" };
@@ -11,6 +11,8 @@ import wasm from "@resvg/resvg-wasm/index_bg.wasm" with { type: "bytes" };
 import regular from "@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf" with { type: "bytes" };
 import italic from "@expo-google-fonts/arimo/400Regular_Italic/Arimo_400Regular_Italic.ttf" with { type: "bytes" };
 import bold from "@expo-google-fonts/arimo/700Bold/Arimo_700Bold.ttf" with { type: "bytes" };
+import boldItalic from "@expo-google-fonts/arimo/700Bold_Italic/Arimo_700Bold_Italic.ttf" with { type: "bytes" };
+import symbols from "@expo-google-fonts/noto-sans-symbols-2/400Regular/NotoSansSymbols2_400Regular.ttf" with { type: "bytes" };
 import emoji from "@expo-google-fonts/noto-emoji/400Regular/NotoEmoji_400Regular.ttf" with { type: "bytes" };
 import code from "./picture-worker.cjs" with { type: "bytes" };
 
@@ -22,7 +24,7 @@ const documentTime = 15_000;
 // A few hundred nested layers can ask for 4 GB well within that time.
 const pictureMemory = 1_000_000_000;
 
-type Reply = { svg?: string; png?: Uint8Array; missing?: string; error?: string; broken?: boolean };
+type Reply = { svg?: string; png?: Uint8Array; missing?: string; unsupported?: string; error?: string; broken?: boolean };
 let worker: Worker | undefined;
 let idle: ReturnType<typeof setTimeout>;
 
@@ -55,7 +57,7 @@ async function ready() {
   if (worker) return worker;
   const next = new Worker(new TextDecoder().decode(code), {
     eval: true, env: {}, execArgv: [],
-    workerData: { engine, wasm, fonts: [regular, italic, bold, emoji], mermaid },
+    workerData: { engine, wasm, fonts: [regular, italic, bold, boldItalic, symbols, emoji], mermaid },
   });
   // Starting isn't the picture's fault, so it has its own time.
   if (!(await reply(next, 20_000))) {
@@ -69,12 +71,15 @@ async function ready() {
 }
 
 export type Drawn = RpcOutput<typeof rpc>;
-const slow = { reason: "Picture not drawn. It takes too long to draw. Simplify it." };
-const invalid = { reason: "Picture not drawn. Check that the SVG is complete and valid." };
+// Preview shows an SVG that isn't drawn as code. Paseo may still draw a diagram there.
+const refused = (kind: Picture["kind"], why: string) => ({
+  reason: (kind === "svg" ? "Picture not drawn. " : "Word will show this as code. ") + why,
+});
+const slow = "It takes too long to draw. Simplify it.";
 
 async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const start = performance.now();
-  async function ask(job: { source: string } | { svg: string; width: number }) {
+  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean }) {
     const answer = reply(worker!, ms - (performance.now() - start));
     worker!.postMessage(job);
     const result = await answer;
@@ -83,24 +88,25 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   }
   let svg = source;
   if (kind === "mermaid") {
-    const cannot = (why: string) => ({ reason: "Artifacts can’t draw this diagram. " + why });
-    if (source.length > 50_000) return cannot("It is too large. Split it into smaller ones.");
+    if (source.length > 50_000) return refused(kind, "It is too large. Split it into smaller ones.");
     const result = await ask({ source });
-    if (!result) return slow;
-    if (!result.svg) return cannot(result.error?.trim().split("\n")[0].slice(0, 240) || "Check its syntax.");
+    if (!result) return refused(kind, slow);
+    if (!result.svg)
+      return refused(kind, "Artifacts can’t draw it: " + (result.error?.trim().split("\n")[0].slice(0, 240) || "check its syntax."));
     svg = result.svg;
   }
   const image = svgImage(svg);
+  const invalid = refused(kind, "Check that the SVG is complete and valid.");
   if (!image) return invalid;
   const { width, height } = image;
   // Twice the size it has in Preview, which is at most 760 px across, and 4 million pixels.
   const scale = Math.min(2, 1520 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
-  const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)) });
-  if (!result) return slow;
-  if (result.missing)
-    return { reason: `Picture not drawn. Artifacts has no font for these characters: ${result.missing}` };
+  const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg" });
+  if (!result) return refused(kind, slow);
+  if (result.missing) return refused(kind, "Artifacts has no font for: " + result.missing);
+  if (result.unsupported) return refused(kind, "Artifacts can’t draw what it uses: " + result.unsupported);
   // The renderer refuses the largest ones itself, before drawing.
-  if (!result.png) return result.broken || result.error?.includes("limit") ? slow : invalid;
+  if (!result.png) return result.broken || result.error?.includes("limit") ? refused(kind, slow) : invalid;
   const title = decodeHTMLStrict(image.title) || (kind === "svg" ? "Picture" : "Diagram");
   return { png: Buffer.from(result.png).toString("base64"), width, height, title };
 }
@@ -149,11 +155,19 @@ export function drawPicture(document: string, picture: Picture): Promise<Drawn> 
   const result = new Promise<Drawn>((resolve, reject) => {
     async function run() {
       try {
-        if (drawing.left <= 0) return resolve(slow);
-        await ready();
+        const allowed = Math.min(pictureTime, drawing.left);
+        if (allowed > 0) await ready();
         const start = performance.now();
-        const drawn = await draw(picture, Math.min(pictureTime, drawing.left));
+        const drawn = allowed > 0 && (await draw(picture, allowed));
         drawing.left -= performance.now() - start;
+        // The document ran out of time, which says nothing about this picture.
+        if (!drawn || ("reason" in drawn && drawing.left <= 0 && allowed < pictureTime)) {
+          drawing.asked.delete(key);
+          return resolve({
+            ...refused(picture.kind, "The pictures before it took too long. Simplify them, or try again."),
+            again: true,
+          });
+        }
         if ("png" in drawn) {
           // Kept by its bytes above, not for as long as the document is known.
           remember(key, drawn);
@@ -163,6 +177,9 @@ export function drawPicture(document: string, picture: Picture): Promise<Drawn> 
       } catch (error) {
         drawing.asked.delete(key);
         reject(error);
+      } finally {
+        // Trying again, or exporting it, gets the whole time for what is left.
+        if (!waiting.some((job) => job.drawing === drawing)) drawing.left = documentTime;
       }
     }
     waiting.push({ drawing, run });
@@ -172,11 +189,17 @@ export function drawPicture(document: string, picture: Picture): Promise<Drawn> 
   return result;
 }
 
-// Every picture Preview shows, for Word, by the text of its block.
-export async function drawnPictures(markdown: string) {
+// Every picture Preview shows, for Word, by the text of its block. Paseo gives up on an export after
+// 30 seconds, and other documents may be drawn first.
+export async function drawnPictures(markdown: string, time = 22_000) {
   const document = documentId(markdown);
   const blocks = pictureBlocks(markdown);
-  const results = await Promise.all(blocks.map((block) => drawPicture(document, block)));
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(reject, time, new DocumentError("Export took too long. Try again, or simplify the pictures."));
+  });
+  const results = await Promise.race([Promise.all(blocks.map((block) => drawPicture(document, block))), late])
+    .finally(() => clearTimeout(timer));
   return new Map(blocks.flatMap(({ source }, i) => {
     const drawn = results[i];
     return "png" in drawn ? [[source, { ...drawn, type: "png" as const, data: Buffer.from(drawn.png, "base64") }]] : [];

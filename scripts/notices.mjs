@@ -2,6 +2,13 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+// What upstream compiled into the renderer. A new version needs a new list.
+const crates = (version) => {
+  const text = read("scripts/licenses/resvg-wasm-crates.txt");
+  if (!text.startsWith("Rust crates compiled into @resvg/resvg-wasm " + version + "\n"))
+    throw Error("Update scripts/licenses/resvg-wasm-crates.txt for " + version);
+  return text;
+};
 const sections = [
   "Paseo Artifacts third-party notices\n\n" +
     "See LICENSE for the adapted Design Canvas 0.5.0 code and its upstream notices.\n" +
@@ -21,6 +28,7 @@ for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json"))
     texts.push(
       "Shipped unmodified. Its source form is available at https://github.com/yisibl/resvg-js/tree/v" + version + ".",
       read("scripts/licenses/MPL-2.0.txt"),
+      crates(version),
     );
   if (name === "isarray")
     texts.push(local("README.md").split("## License")[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">"));

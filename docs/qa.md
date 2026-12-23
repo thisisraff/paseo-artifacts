@@ -72,18 +72,29 @@ flowchart LR
 
 Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws them to PNG in a worker with its bundled Mermaid, SVG renderer and fonts. Scripts and event handlers in an SVG do nothing, and nothing is fetched.
 
-A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
+A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
 
-Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own renderer shows the block.
+Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
 
-Choose **Export**. The `.docx` contains the same PNGs that Preview shows. A block that Preview leaves as code stays as code in Word, and the export message says so.
+Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
 
-The renderer covers static SVG. These differ from a browser:
+The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
-- HTML inside `<foreignObject>` isn't drawn.
-- CSS `var()` and newer colour functions such as `oklch()` don't work. Use hex, `rgb()` or named colours.
+- HTML inside `<foreignObject>`.
+- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
+- Units such as `rem` and `vw`, and percentages in a CSS `transform`.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes set in CSS.
+- Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- Right-to-left `direction`, small caps and `paint-order` on text.
+- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji.
+
+These look different without a notice:
+
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour.
-- Arimo covers Latin, Greek, Cyrillic and Hebrew. A picture with characters it and the emoji font lack, such as Chinese, Arabic, ✓ or ★, stays as code and names them.
+- Animations are left out. The picture shows each shape without them.
+- Rounded corners and shadows on the picture as a whole are left out.
+- Pictures from other addresses are left out, because nothing is fetched.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
 

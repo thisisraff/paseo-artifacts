@@ -41,25 +41,260 @@ function characters(font) {
   return found;
 }
 
-const known = new Set(fonts.flatMap((font) => [...characters(font)]));
+const covered = new Set(fonts.flatMap((font) => [...characters(font)]));
 function unknown(svg) {
   const shown = svg
     .replace(/<!--[^]*?-->|<(title|desc|style|metadata|script)\b[^>]*(?:\/>|>[^]*?<\/\1\s*>)|<[^>]*>/g, " ")
     .replace(/&#(?:x([\da-f]+)|(\d+));/gi, (_, hex, dec) => String.fromCodePoint(hex ? parseInt(hex, 16) : +dec));
   // Spaces, joiners and combining marks draw nothing of their own.
-  return [...new Set(shown.match(/[^\p{C}\p{Z}\p{M}]/gu))].filter((c) => !known.has(c.codePointAt(0)));
+  return [...new Set(shown.match(/[^\p{C}\p{Z}\p{M}]/gu))].filter((c) => !covered.has(c.codePointAt(0)));
+}
+
+// resvg skips what it can't read and says nothing, so a fill turns black or text goes missing.
+// What has an exact equivalent it does read is rewritten. Anything else it would skip is named.
+const words = (list) => new Set(list.split(" "));
+const presentation = words(
+  "alignment-baseline baseline-shift clip-path clip-rule color color-interpolation color-interpolation-filters " +
+  "color-rendering direction display dominant-baseline fill fill-opacity fill-rule filter flood-color flood-opacity " +
+  "font-family font-kerning font-size font-stretch font-style font-variant font-weight image-rendering isolation " +
+  "letter-spacing lighting-color marker marker-end marker-mid marker-start mask mix-blend-mode opacity overflow " +
+  "paint-order shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap " +
+  "stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor text-decoration text-rendering " +
+  "transform unicode-bidi vector-effect visibility white-space word-spacing writing-mode",
+);
+const lengths = words("x y x1 y1 x2 y2 width height r rx ry cx cy fx fy fr dx dy offset startOffset textLength markerWidth markerHeight refX refY pathLength");
+// Without effect in an SVG picture, or only on its size, movement or outer edge.
+const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline|color-scheme|print-color|forced-color|transform-box|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align)/;
+// Of these, a shape takes only a width and height, and the whole picture only a border and padding.
+const outer = /^(?:background|border|padding|width$|height$)/;
+const known = words(
+  "url rgb rgba hsl hsla matrix translate scale rotate skewx skewy " +
+  "blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia",
+);
+const units = words("em ex px in cm mm pt pc deg grad rad turn");
+const system = words(
+  "canvas canvastext linktext visitedtext activetext buttonface buttontext buttonborder field fieldtext highlight " +
+  "highlighttext selecteditem selecteditemtext mark marktext graytext accentcolor accentcolortext",
+);
+
+// Values it reads past.
+const ignored = {
+  "vector-effect": /^non/i, "white-space": /^(?:pre|break)/i, "font-variant": /^(?!normal)/i, "font-weight": /^lighter/i,
+  "paint-order": /^(?!normal|fill)/i, "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
+  direction: /^rtl/i, fr: /[1-9]/, pathLength: /./,
+};
+
+const hex = (n) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, "0");
+// rgb() and hsl() in any notation, as #rrggbbaa.
+function colour(name, inside) {
+  const parts = inside.trim().split(/\s*[,/]\s*|\s+/).map((part) => /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%|deg)?$/i.exec(part));
+  if (parts.length < 3 || parts.length > 4 || parts.some((part) => !part)) return;
+  const share = ([, n, unit], whole) => (unit ? n / 100 : n / whole);
+  const alpha = parts[3] ? hex(share(parts[3], 1)) : "ff";
+  if (/^rgb/i.test(name)) return "#" + parts.slice(0, 3).map((part) => hex(share(part, 255))).join("") + alpha;
+  const [s, l] = parts.slice(1, 3).map((part) => Math.min(1, Math.max(0, share(part, 100))));
+  const channel = (n) => {
+    const k = (n + (((parts[0][1] % 360) + 360) % 360) / 30) % 12;
+    return hex(l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return "#" + channel(0) + channel(8) + channel(4) + alpha;
+}
+
+// One CSS token at a time, so that no input is read twice.
+const token = /\/\*[^]*?(?:\*\/|$)|"(?:[^"\\]+|\\[^])*"?|'(?:[^'\\]+|\\[^])*'?|[(){};]|[^"'(){};/]+|[^]/g;
+function parse(css) {
+  const tokens = css.match(token) ?? [];
+  let at = 0;
+  function block(top) {
+    const items = [];
+    let [text, round] = ["", 0];
+    const add = () => {
+      if (text.trim()) items.push({ text: text.trim() });
+      text = "";
+    };
+    while (at < tokens.length) {
+      const next = tokens[at++];
+      if (next.startsWith("/*")) text += " ";
+      else if (round <= 0 && next === "{") {
+        const start = text.trim();
+        text = "";
+        items.push({ start, items: block() });
+      } else if (round <= 0 && next === "}" && !top) break;
+      else if (round <= 0 && next === ";") add();
+      else {
+        round += next === "(" ? 1 : next === ")" ? -1 : 0;
+        text += next;
+      }
+    }
+    add();
+    return items;
+  }
+  return block(true);
+}
+
+const decode = (text) =>
+  text.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, x, d, name) =>
+    name ? { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name] : String.fromCodePoint(x ? parseInt(x, 16) : +d));
+const encode = (text) => text.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+// Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
+function supported(svg, handwritten) {
+  const missing = new Set();
+  let background;
+  const refuse = (what) => void missing.add(what);
+
+  function value(name, given) {
+    const [, text, important] = /^([^]*?)\s*(!\s*important)?$/i.exec(given);
+    if (name === "font-family") return given;
+    if (/^(?:initial|unset|revert|revert-layer)$/i.test(text)) return refuse(text.toLowerCase()), given;
+    const paint = /^(?:fill|stroke|color|(?:stop|flood|lighting)-color|background|background-color)$/.test(name);
+    // Strings and url() stay as they are.
+    const result = text.replace(
+      /"[^"]*"|'[^']*'|\burl\([^)]*\)|\b((?:rgb|hsl)a?)\(([^()]*)\)|([a-z][\w-]*)\(|#[\da-f]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?([a-z]+)|[a-z][\w-]*/gi,
+      (part, model, inside, call, unit) => {
+        if (model) return colour(model, inside) ?? (refuse(model.toLowerCase() + "(" + inside.trim().slice(0, 40) + ")"), part);
+        if (call && !known.has(call.toLowerCase())) refuse(call.toLowerCase() + "()");
+        if (unit) {
+          if (!units.has(unit.toLowerCase())) refuse("the unit " + unit);
+          // The only lengths and angles a transform takes in SVG.
+          if (name === "transform") return /^(?:px|deg)$/i.test(unit) ? part.slice(0, -unit.length) : (refuse(unit + " in transform"), part);
+          return part.toLowerCase();
+        }
+        if (!paint) return part;
+        const word = part.toLowerCase();
+        if (system.has(word)) refuse("the colour " + part);
+        return word === "currentcolor" ? "currentColor" : word === "rebeccapurple" ? "#663399" : part;
+      },
+    );
+    // The same of the two weights it has, for one it can't read.
+    if (name === "font-weight" && /^\d+$/.test(text) && text % 100) return String(text > 500 ? 700 : 400) + (important ? " !important" : "");
+    if (name === "transform" && text.includes("%")) refuse("% in transform");
+    const skipped = handwritten ? ignored[name] : undefined;
+    // It reads paint-order for shapes, but not for text.
+    if (skipped?.test(text) && (name !== "paint-order" || svg.includes("<text"))) refuse(name + ": " + text.slice(0, 40));
+    return result + (important ? " !important" : "");
+  }
+
+  function font(given) {
+    const [, text, important = ""] = /^([^]*?)\s*(!\s*important)?$/i.exec(given);
+    const size = "(?:[\\d.]+(?:px|pt|pc|em|ex|in|cm|mm|%)|(?:xx?-)?(?:small|large)|medium|smaller|larger)";
+    const parts = new RegExp("^((?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|[1-9]00)\\s+)*)(" + size + ")(?:\\s*/\\s*[\\w.%]+)?\\s+(\\S[^]*)$", "i").exec(text);
+    if (!parts) return refuse("font: " + text.slice(0, 40)), "";
+    const pick = (words) => parts[1].match(words)?.[0] ?? "normal";
+    return [
+      ["font-style", pick(/italic|oblique/i)], ["font-variant", pick(/small-caps/i)],
+      ["font-weight", pick(/bolder|bold|lighter|\d+/i)], ["font-size", parts[2]], ["font-family", parts[3]],
+    ].map(([name, v]) => name + ":" + value(name, v) + (important && " !important")).join(";");
+  }
+
+  // root: whether these declarations are for the picture as a whole.
+  function declarations(items, root) {
+    const kept = [];
+    for (const { text } of items) {
+      if (text === undefined) {
+        refuse("nested CSS rules");
+        continue;
+      }
+      const colon = text.indexOf(":");
+      const name = text.slice(0, colon).trim().toLowerCase();
+      const given = text.slice(colon + 1).trim();
+      if (colon < 1 || !given || name.startsWith("--")) continue;
+      if (!presentation.has(name) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
+      if (name === "font") kept.push(font(given));
+      else if (presentation.has(name)) kept.push(name + ":" + value(name, given));
+      else if (!handwritten || idle.test(name)) continue;
+      else if (root && /^background(?:-color)?$/.test(name)) {
+        const fill = value(name, given).replace(/\s*!important$/, "");
+        if (/\s|\(|currentColor/.test(fill) || (background && background !== fill)) refuse("CSS " + name);
+        else if (!/^(?:none|transparent)$/i.test(fill)) background = fill;
+      } else if (!outer.test(name) || (root ? /^[bp]/ : /^[wh]/).test(name)) refuse("CSS " + name);
+    }
+    return kept.filter(Boolean).join(";");
+  }
+
+  let top;
+  // Whether a selector is for the picture as a whole.
+  const whole = (selector) =>
+    selector === ":root" ||
+    (/^(?:svg)?(?:[.#][\w-]+)*$/.test(selector) &&
+      (selector.match(/[.#][\w-]+/g) ?? []).every((part) =>
+        (part[0] === "#" ? [top.id] : (top.class ?? "").split(/\s+/)).includes(part.slice(1))));
+
+  function rules(items) {
+    let css = "";
+    for (const { start, items: inner, text } of items) {
+      if (text !== undefined) continue;
+      if (start[0] === "@") {
+        const [, name, query] = /^@([\w-]*)\s*([^]*)$/.exec(start);
+        if (/^(?:font-face|property|page|(?:-\w+-)?keyframes)/i.test(name)) continue;
+        if (/^media$/i.test(name) && /^(?:screen|all|\(\s*prefers-color-scheme\s*:\s*light\s*\))$/i.test(query)) css += rules(inner);
+        else if (!/^media$/i.test(name) || !/^(?:print|\(\s*prefers-(?:color-scheme\s*:\s*dark|reduced-motion(?:\s*:\s*reduce)?|contrast\s*:\s*more)\s*\))$/i.test(query))
+          refuse("@" + name);
+        continue;
+      }
+      // Commas inside :is() and [] don't end a selector.
+      for (const selector of start.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? []) {
+        const one = selector.trim();
+        // Nothing is ever hovered, focused or selected in a picture, and shapes have no ::before.
+        if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(one)) continue;
+        const kept = declarations(inner, whole(one));
+        if (!kept) continue;
+        if (handwritten) {
+          const odd = one.replace(/\[[\w-]+(?:[~|]?=(?:"[^"]*"|'[^']*'|[\w-]+))?\]/g, "").match(/~|\[|:(?!first-child\b)[\w-]+|&/);
+          if (odd) refuse("the selector " + one.slice(0, 40));
+          if (/!important/.test(kept)) refuse("!important");
+        }
+        css += one + "{" + kept + "}";
+      }
+    }
+    return css;
+  }
+
+  const result = svg.replace(
+    /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
+    (tag, type, css, name, attributes) => {
+      if (css !== undefined) {
+        // The renderer reads only the type. A browser also leaves out CSS for another medium.
+        if (/\stype\s*=\s*["'](?!text\/css["']|["'])/i.test(type)) return "";
+        const medium = /\smedia\s*=\s*["']([^"']*)/i.exec(type)?.[1].trim();
+        if (medium && !/^(?:all|screen)$/i.test(medium)) return refuse("media=" + medium.slice(0, 40)), "";
+        const plain = css.split(/<!\[CDATA\[([^]*?)\]\]>/).map((part, i) => (i % 2 ? part : decode(part))).join("");
+        return "<style>" + encode(rules(parse(plain))) + "</style>";
+      }
+      if (!name) return tag;
+      if (/^(?:\w+:)?foreignObject$/.test(name)) refuse("foreignObject");
+      const read = [...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)];
+      const first = !top;
+      top ??= Object.fromEntries(read.map(([, key, given]) => [key, decode(given.slice(1, -1))]));
+      return "<" + name + attributes.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals, quoted) => {
+        const given = decode(quoted.slice(1, -1));
+        let next = given;
+        if (key === "style") next = declarations(parse(given), first);
+        else if (/^(?:xlink:)?href$/.test(key)) {
+          if (/^\s*data:image\/(?:webp|avif|bmp|x-icon)/i.test(given)) refuse(given.trim().slice(5, 20).split(/[;,]/)[0] + " images");
+        } else if (key === "transform-origin") refuse(key);
+        else if (key !== "transform" && (presentation.has(key) || lengths.has(key))) next = value(key, given);
+        return next === given ? whole : key + equals + '"' + encode(next) + '"';
+      }) + ">";
+    },
+  );
+  return { svg: result, background, missing: [...missing].slice(0, 5).join(", ") };
 }
 
 const largest = 3_000_000;
-function picture({ Resvg }, { svg, width }) {
+function picture({ Resvg }, { svg: source, width, handwritten }) {
   const font = {
-    fontBuffers: fonts, defaultFontFamily: "Arimo", sansSerifFamily: "Arimo", serifFamily: "Arimo",
+    fontBuffers: fonts, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
     monospaceFamily: "Arimo", cursiveFamily: "Arimo", fantasyFamily: "Arimo",
   };
+  // Only valid XML gets past this, which is what the checks read.
+  new Resvg(source, { font }).free();
+  const missing = unknown(source);
+  if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
+  const { svg, background, missing: unsupported } = supported(source, handwritten);
+  if (unsupported) return { unsupported };
   for (;;) {
-    const drawing = new Resvg(svg, { font, fitTo: { mode: "width", value: width } });
-    const missing = unknown(svg);
-    if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
+    const drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: width } });
     const image = drawing.render();
     const png = image.asPng();
     image.free();

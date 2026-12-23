@@ -11,7 +11,8 @@ export const drawPicture = defineRpc({
   input: z.strictObject({ document: z.string(), kind: z.enum(["mermaid", "svg"]), source: z.string() }),
   output: z.union([
     z.object({ png: z.string(), width: z.number(), height: z.number(), title: z.string() }),
-    z.object({ reason: z.string() }),
+    // again: the document ran out of time, so asking again may draw it.
+    z.object({ reason: z.string(), again: z.boolean().optional() }),
   ]),
 });
 // Both sides work it out from the text, so they agree without sending it.
