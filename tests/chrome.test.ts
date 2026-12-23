@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,9 @@ for (const [name, code] of Object.entries(stuck))
     assert.ok(await exits(await fake.pid()), "it still runs");
   });
 
-test("a missing Chrome says so, which tests skip on", async () => {
+test("a missing Chrome says so, in the words tests skip on", async (t) => {
+  // A channel this Mac doesn't have stands in for Google Chrome, without starting any browser.
+  if (process.platform !== "darwin" || existsSync("/Applications/Microsoft Edge Canary.app")) return t.skip("needs a Mac without Edge Canary");
+  await assert.rejects(launchChrome(limit, { channel: "msedge-canary" }), /is not found/);
   await assert.rejects(launchChrome(limit, { executablePath: "/nowhere/chrome", channel: undefined }), /nowhere/);
 });
