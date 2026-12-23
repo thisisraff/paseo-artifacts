@@ -7,7 +7,8 @@ import { documentContent, documentRoot } from "./documents";
 import { DocumentError, safe, serialize } from "./files";
 import { exportName } from "./exports";
 import { wordFile, type Picture } from "./word";
-import { documentName } from "../shared/document";
+import type { RpcInput } from "@getpaseo/plugin";
+import { documentName, type exportDocument } from "../shared/document";
 
 function localPictures(dir: string) {
   let remaining = 20_000_000;
@@ -41,6 +42,22 @@ function localPictures(dir: string) {
   };
 }
 
+// Keep only real PNGs. A block whose picture is missing stays as code.
+function drawnPictures(pictures: RpcInput<typeof exportDocument>["pictures"]) {
+  const drawn = new Map<string, Picture>();
+  for (const { source, png, width } of pictures) {
+    const data = Buffer.from(png, "base64");
+    try {
+      const size = imageSize(data);
+      if (size.type === "png" && size.width && size.height)
+        drawn.set(source, { data, type: "png", width, height: (width * size.height) / size.width });
+    } catch {
+      // Not an image.
+    }
+  }
+  return drawn;
+}
+
 async function checkDestination(path: string) {
   try {
     await safe(path);
@@ -54,7 +71,12 @@ async function checkDestination(path: string) {
 
 // A generated sibling never enters the Markdown revision log. Stage beside
 // the destination so a failed export cannot truncate an earlier Word file.
-export function exportWord(root: string, key: string, base: string) {
+export function exportWord(
+  root: string,
+  key: string,
+  base: string,
+  pictures: RpcInput<typeof exportDocument>["pictures"] = [],
+) {
   documentName.parse(key);
   return serialize(root, key, async () => {
     const dir = await documentRoot(root);
@@ -67,7 +89,7 @@ export function exportWord(root: string, key: string, base: string) {
       return doc.markdown;
     };
     await checkDestination(destination);
-    const { data, warnings } = await wordFile(await current(), localPictures(dir));
+    const { data, warnings } = await wordFile(await current(), localPictures(dir), drawnPictures(pictures));
     const temp = join(await safe(dir, true), ".tmp-" + randomUUID());
     try {
       await writeFile(temp, data, { flag: "wx", mode: 0o644 });

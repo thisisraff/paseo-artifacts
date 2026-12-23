@@ -8,9 +8,9 @@ import { usePoster } from "./poster.web";
 import { still } from "./still.web";
 import { useCopyPath } from "./copy-path";
 
-async function raster(html: string, width: number, height: number) {
+export async function rasterImage(source: string, width: number, height: number) {
   const image = new Image();
-  image.src = still({ html, width, height });
+  image.src = source;
   await image.decode();
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -29,7 +29,11 @@ async function raster(html: string, width: number, height: number) {
   }
 }
 
-async function base64(blob: Blob) {
+// Async, so a page that can't be made into a still rejects too.
+const raster = async (html: string, width: number, height: number) =>
+  rasterImage(still({ html, width, height }), width, height);
+
+export async function base64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject();

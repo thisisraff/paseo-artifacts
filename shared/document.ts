@@ -51,7 +51,15 @@ const current = {
 };
 export const exportDocument = defineRpc({
   name: "artifacts.document.export",
-  input: z.object(current).strict(),
+  input: z
+    .object({
+      ...current,
+      // Mermaid and SVG blocks as the client drew them, found by their text. Width is on the page.
+      pictures: z
+        .array(z.strictObject({ source: z.string(), png: z.base64(), width: z.number().positive() }))
+        .default([]),
+    })
+    .strict(),
   output: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("exported"),

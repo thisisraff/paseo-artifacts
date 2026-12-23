@@ -1,9 +1,10 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Markdown, Icon } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, View, Text } from "react-native";
+import { DocumentMarkdown } from "./document-markdown";
 import { sourceOf } from "../shared/new-artifact";
 import type { Card } from "../shared/gallery";
 import { displayFormat, formats } from "../shared/library";
@@ -302,7 +303,7 @@ export function VersionPreview({
       {data.markdown !== undefined ? (
         <ScrollView style={{ width: "100%" }} contentContainerStyle={{ padding: 16 }}>
           {data.markdown.trim() ? (
-            <Markdown>{data.markdown}</Markdown>
+            <DocumentMarkdown theme={theme}>{data.markdown}</DocumentMarkdown>
           ) : (
             <Text style={muted}>Empty document</Text>
           )}

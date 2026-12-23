@@ -124,6 +124,7 @@ async function libraryHost(os: "android" | "web") {
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
+            useMemo: (make: () => unknown) => make(),
             useSyncExternalStore: () => "",
             useRef: () => ({}),
             useId: () => "id",
@@ -492,6 +493,24 @@ test("phone cards and documents expose navigation, never creation or mutation ac
   );
   assert.doesNotMatch(restored, /Keep mine|Take theirs|Local draft|Save|Export/);
   assert.match(restored, /Packing list/);
+});
+
+test("a document explains a broken diagram and shows an SVG as an image, on the phone", async () => {
+  const { module, props, pages } = await libraryHost("android");
+  const show = (markdown: string) => {
+    pages.document = { key: "flow.md", markdown, revision: "abc" };
+    return JSON.stringify(module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } }));
+  };
+  const broken = "```mermaid\nflowchart LR\n A --> [\n```";
+  pages.diagrams = [{ error: "Error at line 2" }];
+  assert.match(show("# Flow\n\n" + broken), /A --> \[.*Diagram not drawn. Error at line 2/);
+  pages.diagrams = [{ svg: "<svg/>" }];
+  assert.doesNotMatch(show(broken), /not drawn/);
+  pages.diagrams = undefined;
+  assert.doesNotMatch(show(broken), /not drawn/);
+  const picture = show("Before\n\n```svg\n<svg viewBox='0 0 9 9'><script>x</script></svg>\n```\n\nAfter");
+  assert.match(picture, /Before.*HtmlFrame.*After/);
+  assert.match(show("```svg\nnot one\n```"), /not one.*Picture not drawn/);
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

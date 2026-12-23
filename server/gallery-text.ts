@@ -1,4 +1,5 @@
 import { decodeHTMLStrict } from "entities";
+import { pictureKind } from "../shared/pictures";
 import { marked, type MarkedToken, type Token } from "marked";
 
 // Read labels, not link destinations. Join inline tokens without introducing
@@ -19,6 +20,7 @@ function visible(tokens: Token[], separator = ""): string {
         case "br":
           return "\n";
         case "code":
+          return pictureKind(token) === "svg" ? "" : token.text;
         case "codespan":
         case "escape":
           return token.text;

@@ -55,6 +55,27 @@ For generation, read the [sign-in details](#create-a-design-with-a-real-agent) a
 4. Make an unsaved edit and change the same file on disk. **Compare** shows both versions. **Keep editing** leaves the conflict marked and **Review** reopens it. **Keep mine** asks for confirmation before replacing the disk version. **Take theirs** stores your draft in history and keeps the current disk file. **Undo** restores that draft to disk and **Redo** brings back the other version.
 5. Return to the Library and reopen the document and the design. In Paseo 0.21.5 ordinary file links in chat open the native file viewer. The plugin SDK has no handler to redirect those links into the workspace panel, so the agent is asked to identify the document by its title in Artifacts.
 
+### Diagrams and SVG
+
+Add these two blocks to a document and open **Preview**.
+
+````md
+```mermaid
+flowchart LR
+  A[Merge] --> B{Checks pass?} -->|Yes| C[Deploy]
+```
+
+```svg
+<svg viewBox="0 0 320 120"><title>Blue circle</title><circle cx="160" cy="60" r="50" fill="#2563eb"/></svg>
+```
+````
+
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. Nothing is fetched. Paseo draws the diagram, and Artifacts shows the SVG as an image in an isolated frame, where scripts, event handlers and external files do nothing. Break either block. Its source appears with a short reason below it. Start an SVG block at the left margin. Inside a list or quote it shows as code in Preview.
+
+Choose **Export**. The `.docx` contains a PNG of each block, drawn on a light background. The server draws diagrams for Word with Mermaid 13, so their style differs slightly from Preview. A block that can’t be drawn stays as code, and the export message says so.
+
+For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
+
 ## Try the Design Studio demo
 
 Use Node 24, npm 11, Git and Paseo 0.21.6 on macOS with Paseo in Applications and `paseo` on PATH. Run the commands from this checkout. The launcher loads Artifacts in a disposable profile, creates the **Travel** project and its **Review** worktree, and starts a loopback-only daemon with relay disabled.

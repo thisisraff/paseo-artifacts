@@ -13,7 +13,7 @@ for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json"))
   const { name, version, license, author } = JSON.parse(local("package.json"));
   if (version !== entry.version) throw Error("Run npm ci before generating notices.");
   const texts = readdirSync(path)
-    .filter((file) => /^(license|third-party-notices)/i.test(file))
+    .filter((file) => /^(license|third[-_]party[-_]notices)/i.test(file))
     .sort()
     .map(local);
   if (name === "jszip") texts[0] = texts[0].split("\nGPL version 3")[0];

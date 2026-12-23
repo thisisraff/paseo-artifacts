@@ -19,6 +19,7 @@ import {
 import { decodeHTMLStrict } from "entities";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
+import { pictureKind, svgImage } from "../shared/pictures";
 import { DocumentError } from "./files";
 
 // docx assigns random hyperlink IDs and stamps the package at creation. Only
@@ -72,7 +73,24 @@ const headings = [
 const codeStyle = { font: "Consolas", size: 20, shading: { fill: "F2F4F7" } };
 const rule = { style: BorderStyle.SINGLE, size: 10, color: "9EAEBD", space: 6 };
 
-export async function wordFile(markdown: string, picture: (href: string) => Promise<Picture>) {
+function imageRun({ data, type, width, height }: Picture, text: string) {
+  const scale = Math.min(1, 570 / width, 730 / height);
+  return new ImageRun({
+    type,
+    data,
+    transformation: {
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
+    },
+    altText: { title: text, description: text, name: text || "Picture" },
+  });
+}
+
+export async function wordFile(
+  markdown: string,
+  picture: (href: string) => Promise<Picture>,
+  drawn: Map<string, Picture>,
+) {
   const warnings = new Set<string>();
   const children: (Paragraph | Table)[] = [];
   const lists: INumberingOptions["config"][number][] = [];
@@ -89,8 +107,6 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
       (token.type === "text" && !token.tokens && /\[\^[^[\]\r\n]+\]/.test(token.raw))
     )
       warnings.add("Footnotes aren't exported yet.");
-    if (token.type === "code" && /^mermaid(?:\s|$)/i.test(token.lang ?? ""))
-      warnings.add("Mermaid diagrams aren't exported yet.");
     if (token.type === "text" && /\$\$|\$(?!\s)[^$\n]*[^\s$]\$(?!\d)|\\\(|\\\[/.test(token.raw))
       warnings.add("Math notation is unsupported and is shown as text.");
     if (++count > 50000)
@@ -127,23 +143,7 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
         }
         case "image": {
           try {
-            const { data, type, width, height } = await picture(decodeHTMLStrict(token.href));
-            const scale = Math.min(1, 570 / width, 730 / height);
-            result.push(
-              new ImageRun({
-                type,
-                data,
-                transformation: {
-                  width: Math.max(1, Math.round(width * scale)),
-                  height: Math.max(1, Math.round(height * scale)),
-                },
-                altText: {
-                  title: token.text,
-                  description: token.text,
-                  name: token.text || "Picture",
-                },
-              }),
-            );
+            result.push(imageRun(await picture(decodeHTMLStrict(token.href)), token.text));
           } catch {
             warnings.add(
               "An image could not be embedded. Use local PNG, JPEG, GIF or BMP files under the document folder (8 MB each, 20 MB total).",
@@ -254,13 +254,25 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
           await blocks(token.tokens, depth, quote + 1, first);
           first = undefined;
           break;
-        case "code":
+        case "code": {
+          const kind = pictureKind(token);
+          const image = kind && drawn.get(token.text);
+          if (image) {
+            const title = kind === "svg" ? decodeHTMLStrict(svgImage(token.text)?.title ?? "") || "Picture" : "Diagram";
+            para([imageRun(image, title)]);
+            break;
+          }
+          if (kind)
+            warnings.add(
+              "Some diagrams or SVG pictures couldn’t be drawn. Their source is shown as code.",
+            );
           para(
             token.text
               .split("\n")
               .map((text, i) => new TextRun({ ...codeStyle, text, break: i ? 1 : 0 })),
           );
           break;
+        }
         case "table":
           await table(token);
           break;
