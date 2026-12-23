@@ -22,10 +22,9 @@ Artifacts is listed on the [Paseo plugin registry](https://paseo.sh/plugins/this
 
 ```sh
 paseo plugin add thisisraff/paseo-artifacts
-paseo plugin ls
 ```
 
-Paseo prepares the plugin with `npm ci --omit=dev --ignore-scripts` and compiles it. Check that `paseo-artifacts` shows **running**. Choose **Allow** when prompted, or go to **Settings → Plugins → Artifacts → Allow on this device**.
+Paseo prepares the plugin with `npm ci --omit=dev --ignore-scripts` and compiles it. Choose **Allow** when prompted, or go to **Settings → Plugins → Artifacts → Allow on this device**. If Artifacts doesn’t appear, `paseo plugin ls` shows whether `paseo-artifacts` is **running**.
 
 The registry pins each release after review, so a registry install can lag behind the newest tag here. `paseo plugin update paseo-artifacts` moves it to the latest approved release.
 
