@@ -5,6 +5,7 @@ import { z } from "zod";
 
 export const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 export const coordinate = z.number().int().min(-1_000_000).max(1_000_000);
+export const linkLimit = 256;
 export const linkSchema = z
   .object({ element: z.string().min(1).max(120), to: slugSchema })
   .strict();
@@ -33,7 +34,7 @@ export const artboardSchema = z
       .optional(),
     x: coordinate.optional(),
     y: coordinate.optional(),
-    links: z.array(linkSchema).max(256).default([]),
+    links: z.array(linkSchema).max(linkLimit).default([]),
   })
   .refine((b) => (b.x === undefined) === (b.y === undefined), "Supply both position coordinates");
 export const controlsSchema = z.object({

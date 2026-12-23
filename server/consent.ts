@@ -5,7 +5,7 @@ import type { creating } from "../shared/settings";
 // when called again in the turn that the person's next message starts. What that message says is for
 // the agent to judge. Offers live in memory: after a restart the agent has to offer again.
 export function consent(settings: Pick<PluginSettings<typeof creating.schema>, "read">) {
-  const offers = new Map<string, { titles: Set<string>; ended?: number }>();
+  const offers = new Map<string, { titles: Set<string>; asked: number; ended?: number }>();
   // A setting that can't be read must not create anything.
   const automatic = () =>
     settings.read().then((state) => state.status === "ready" && state.values.automatic, () => false);
@@ -23,15 +23,17 @@ export function consent(settings: Pick<PluginSettings<typeof creating.schema>, "
         offer.titles.delete(offer.titles.has(title) ? title : [...offer.titles][0]);
         return;
       }
-      if (!offer || offer.ended) offers.set(agent.id, (offer = { titles: new Set() }));
+      if (!offer || offer.ended) offers.set(agent.id, (offer = { titles: new Set(), asked: 0 }));
       offer.titles.add(title);
+      offer.asked = Date.now();
       return `Nothing was made. The user wants to be asked first. In your reply, ask in one short line whether to make ${JSON.stringify(title)} as an artifact, then end your turn. If they say yes, call ${tool} again in that turn. If not, answer in chat and don’t write a file instead.`;
     },
     // An offer is open for one reply: the turn that asked ends, then the turn that answers does.
-    turnEnded(agentId: string) {
+    // A reply that interrupts the turn that asked arrives before that turn's end.
+    turnEnded(agentId: string, interrupted: boolean) {
       const offer = offers.get(agentId);
       if (offer?.ended) offers.delete(agentId);
-      else if (offer) offer.ended = Date.now();
+      else if (offer) offer.ended = interrupted ? offer.asked : Date.now();
     },
   };
 }

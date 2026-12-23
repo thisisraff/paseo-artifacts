@@ -77,8 +77,8 @@ export const inspectInput = z.object({
   element: elementId.optional().describe("With screen: only the element with this data-art-id"),
   find: z.string().min(1).max(512).optional().describe("Only the places with this exact text, in a screen or a document"),
   sheet: z.string().max(31).optional().describe("Sheet name. Default the first"),
-  start: z.number().int().min(1).optional().describe("First sheet row or document line"),
-  end: z.number().int().min(1).optional().describe("Last sheet row or document line. Sheets return 50 rows by default"),
+  start: z.number().int().min(1).optional().describe("First sheet row, document line or slide. Without artifact: where the list continues"),
+  end: z.number().int().min(1).optional().describe("Last sheet row, document line or slide. Sheets return 50 rows by default"),
 });
 type Inspect = z.infer<typeof inspectInput>;
 
@@ -100,12 +100,13 @@ type Adapter = {
 
 // More than one tool result can carry.
 const readLimit = 100_000;
+const mostWarnings = 40;
 const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
 
 const design: Adapter = {
   content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
   ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
-  parts: ["screen", "element", "find"],
+  parts: ["screen", "element", "find", "start", "end"],
   check({ format, screens = [] }) {
     const problems: Problem[] = [];
     const seen = new Set<string>();
@@ -131,18 +132,25 @@ const design: Adapter = {
   async describe({ root, project }, key) {
     const { kind, title, revision, boards, planned } = await preview(root, key, project);
     const saved = boards.filter((board) => board.html || board.error);
+    const ids = saved.map(({ id }) => id);
     const warnings = saved.flatMap((board) =>
-      board.html ? boardWarnings(board.html, board).map((warning) => ({ screen: board.id, warning })) : [],
+      [
+        ...(board.html ? boardWarnings(board.html, board) : []),
+        ...[...new Set(board.links.map(({ to }) => to))]
+          .filter((to) => !ids.includes(to))
+          .map((to) => `A link points to the screen ${JSON.stringify(to)}, which doesn’t exist. Add it or change data-art-to.`),
+      ].map((warning) => ({ screen: board.id, warning })),
     );
     return {
-      format: kind ? "slides" : "design", title, revision, screens: saved.map(({ id }) => id),
+      format: kind ? "slides" : "design", title, revision, screens: ids,
       ...(planned && {
         unfinished: {
           saved: saved.length, planned,
           note: `Only ${saved.length} of ${planned} slides are saved. Add the rest with ${reviseName}, or set planned to the number the user wants. Don’t call the deck finished before that.`,
         },
       }),
-      ...(warnings.length && { warnings }),
+      ...(warnings.length && { warnings: warnings.slice(0, mostWarnings) }),
+      ...(warnings.length > mostWarnings && { moreWarnings: warnings.length - mostWarnings }),
     };
   },
   async read({ root, project }, key, input) {
@@ -150,16 +158,20 @@ const design: Adapter = {
     const saved = boards.filter((board) => board.html || board.error);
     if (input.screen === undefined) {
       if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
-      return {
-        read: ["order"],
-        result: {
-          title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
-          screens: saved.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
-            id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
-          })),
-        },
+      const shown = saved.slice((input.start ?? 1) - 1, input.end);
+      const result = {
+        title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
+        ...(shown.length < saved.length && { order: saved.map(({ id }) => id) }),
+        screens: shown.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
+          id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
+        })),
       };
+      if (JSON.stringify(result).length > readLimit) throw tooLong(`Read parts of its ${saved.length} screens with start and end.`);
+      return { read: ["order", ...shown.map(({ id }) => "notes " + id)], result };
     }
+    const ignored = (["start", "end", ...(input.element ? (["find"] as const) : [])] as const).filter((part) => input[part] !== undefined);
+    if (ignored.length)
+      throw reject("unexpected-field", `This read can’t also use ${ignored.join(", ")}.`, "Leave it out. Use element or find to read part of a screen.");
     const board = saved.find(({ id }) => id === input.screen);
     if (!board)
       throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
@@ -168,6 +180,7 @@ const design: Adapter = {
     const part = { title, revision, screen: id };
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);
+      if (endOffset - startOffset > readLimit) throw tooLong("Read a smaller element, or use find.");
       return { read: [id], result: { ...part, outerHTML: html.slice(startOffset, endOffset) } };
     }
     if (input.find) return { read: [id], result: { ...part, ...excerpts(html, input.find) } };
@@ -175,7 +188,7 @@ const design: Adapter = {
     return { read: [id], result: { ...part, html } };
   },
   touches: (change) =>
-    change.op === "screen" ? change.id : change.op === "notes" || change.op === "move" ? "order" : (change as { screen: string }).screen,
+    change.op === "screen" ? change.id : change.op === "notes" ? "notes " + change.screen : change.op === "move" ? "order" : (change as { screen: string }).screen,
   revise: ({ root, project }, key, revision, changes, options) => {
     const unnamed = changes.findIndex((change) => change.op === "replace" && !change.screen);
     if (unnamed >= 0) throw reject("missing-field", "This change names no screen.", "Pass the screen to change.", { change: unnamed + 1 });

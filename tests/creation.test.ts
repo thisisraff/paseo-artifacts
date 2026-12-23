@@ -4239,3 +4239,76 @@ test("a waiting brief is finished before a separate artifact, which leaves the b
   assert.equal(((f.agent.metadata as Record<string, unknown>)["paseo-artifacts.latest"] as { key: string }).key, key);
   assert.equal((await f.listed()).length, 2);
 });
+
+test("a design made in the chat never receives screens meant for another one", async (t) => {
+  const f = await setup(t);
+  const { initialize, publish } = await import("../server/store");
+  const planner = await initialize(f.directory, "Travel planner");
+  await publish(f.directory, planner, page("12:30"), undefined, screen);
+  let tools = (await f.open())!;
+  f.agent.reload = async () => {
+    tools = (await f.open({ reason: "refresh" }))!;
+    return { agent: f.agent };
+  };
+  const run = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), f.context);
+  };
+  const html = '<html><body><main data-art-id="root">Ferry</main></body></html>';
+  const ticket = { html, screen: { id: "ticket", title: "Ticket", width: 390, height: 844 } };
+  const make = async (title: string) =>
+    JSON.parse((await run("create", {
+      request: title, format: formatSchema.enum.design, title, screens: [{ ...ticket.screen, id: "one", html }],
+    })).text!);
+  const screens = async () =>
+    Object.fromEntries(await Promise.all((await f.listed()).map(async ({ key, title }: { key: string; title: string }) =>
+      [title, (await f.manifest(key)).boards.map(({ id }: { id: string }) => id)])));
+
+  // The chat makes a design, then the user asks for a change to another one.
+  assert.equal((await make("Ferry logos")).status, "saved");
+  await f.finish("completed");
+  const ask = await f.ask(planner, { board: "trips", element: "trips" });
+  // Before that Ask is read, nothing is attached: the design the chat made isn't a target.
+  const early = await run("render", ticket);
+  assert.equal(early.isError, true);
+  assert.match(early.text!, /paseo_artifacts_create/);
+  assert.equal((await run("read", {})).isError, true);
+  assert.ok(!(await run("read", { id: "trips", request: ask.id })).isError);
+  await f.finish("completed");
+
+  // "Make a separate new design called Ticket pass."
+  for (const _ of [1, 2]) {
+    const wrong = await run("render", { ...ticket, title: "Ticket pass" });
+    assert.equal(wrong.isError, true);
+    assert.match(wrong.text!, /Nothing was saved.*"Travel planner".*paseo_artifacts_create/);
+  }
+  assert.deepEqual(await screens(), { "Ferry logos": ["one"], "Travel planner": ["trips"] });
+  assert.equal((await make("Ticket pass")).status, "saved");
+  await f.finish("completed");
+  // Without a title, or with its own, a screen lands only in the design the Ask attached.
+  assert.ok(!(await run("render", ticket)).isError);
+  assert.ok(!(await run("render", { ...ticket, title: "Travel planner", screen: { ...ticket.screen, id: "extra" } })).isError);
+  assert.deepEqual(await screens(), {
+    "Ferry logos": ["one"], "Travel planner": ["trips", "ticket", "extra"], "Ticket pass": ["one"],
+  });
+});
+
+test("after a brief and an Ask on another design, later screens go to the one asked about", async (t) => {
+  const f = await setup(t);
+  const { initialize, publish } = await import("../server/store");
+  const planner = await initialize(f.directory, "Travel planner");
+  await publish(f.directory, planner, page("12:30"), undefined, screen);
+  const { key } = await f.start();
+  const [render, read] = (await f.open())!;
+  await render.execute({ screen, html: page("Coast"), title: "Coast" }, f.context);
+  // Within the brief's own turn, another name is another design too.
+  const second = { html: page("13:30"), screen: { ...screen, id: "second" } };
+  assert.match((await render.execute({ ...second, title: "Harbor" }, f.context)).text!, /Nothing was saved.*"Coast"/);
+  await f.finish("completed");
+  const ask = await f.ask(planner, { board: "trips", element: "trips" });
+  await read.execute({ id: "trips", request: ask.id }, f.context);
+  await f.finish("completed");
+  assert.ok(!(await render.execute(second, f.context)).isError);
+  assert.deepEqual((await f.manifest(planner)).boards.map(({ id }: { id: string }) => id), ["trips", "second"]);
+  assert.deepEqual((await f.manifest(key)).boards.map(({ id }: { id: string }) => id), ["trips"]);
+});

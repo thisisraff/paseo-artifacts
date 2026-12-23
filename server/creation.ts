@@ -93,6 +93,13 @@ const binding = z.object({
   key: z.string(),
   rootId: z.string(),
 });
+// What this chat's brief or last read Ask attached, the only design its tools fall back to. A chat
+// from before this key has it in `linked`, unless that is just the card of a design the chat made.
+const attached = "paseo-artifacts.attached";
+function attachedTarget(metadata: Record<string, unknown> | null | undefined) {
+  const { [attached]: target, [linked]: latest } = metadata ?? {};
+  return binding.safeParse(target ?? (z.object({ card: z.literal(true) }).safeParse(latest).success ? null : latest)).data;
+}
 const prepared = "paseo-artifacts.request";
 const requestSchema = binding.extend({
   interactiveBoard: slugSchema.optional(),
@@ -126,7 +133,7 @@ const writingInstructions =
   "A new Document brief in any language calls paseo_artifacts_write_document on the first turn with complete plain Markdown in markdown. For an attached document revision instead FIRST call paseo_artifacts_read_document with its request, then paseo_artifacts_write_document with that request, the exact revision as base and the complete revised markdown. Preserve other edits. No front matter, wrapper fence, plugin markers or HTML. Never use shell or file tools. Refer to the title in the Artifacts tab without a file link. If denied or unavailable stop. Answer unrelated questions normally.";
 const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
-const guide = `Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
+const guide = `Adds only to the design this chat’s brief or Ask attached. For a separate new design use paseo_artifacts_create. Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
 Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every screen.
 Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. No dependencies, links, navigation, frames, storage, network or messaging. If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
@@ -501,7 +508,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
   function forRender(agent: PluginHookAgent) {
     const running = active.get(agent.id);
     if (running) return running.format === "document" ? undefined : running;
-    const target = binding.safeParse(agent.metadata[linked]).data;
+    const target = attachedTarget(agent.metadata);
     if (target?.agentId === agent.id && target.format !== "document") return startJob(target, true);
   }
   server.handle(lookup, async () => ({ items: [] }));
@@ -611,7 +618,10 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       if (!done) throw new StaleAsk();
       if (agent.background || ref.archivedAt || (running && running.key !== done.key)) throw new ChangedDesign();
       // An ordinary edit of that design for this turn: no receipt, so no pin changes.
-      return running ?? startJob(binding.parse(done), true);
+      if (running) return running;
+      const again = binding.parse(done);
+      await ref.setMetadata({ [attached]: again });
+      return startJob(again, true);
     }
     if (
       request.agentId !== agent.id ||
@@ -638,6 +648,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     await ref.setMetadata({
       [prepared]: null,
       [delivered]: [...past.filter((r) => r.id !== id), { ...target, id }].slice(-10),
+      [attached]: target,
       ...(request.interactiveBoard ? { [linked]: target } : {}),
     });
     return job;
@@ -743,8 +754,9 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         }
         const target = request
           ? await acknowledge(agent, paseo, request)
-          : (active.get(agent.id) ?? binding.parse(agent.metadata[linked]));
+          : (active.get(agent.id) ?? attachedTarget(agent.metadata));
         if (
+          !target ||
           target.format === "document" ||
           target.agentId !== agent.id ||
           agent.workspaceId !== target.workspaceId ||
@@ -891,7 +903,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     const { title, screen, controls } = "ops" in input ? {} : input;
     const id = "ops" in input ? input.id : screen?.id;
     const job = forRender(agent);
-    if (!job) return { isError: true, text: "Start a design using Artifact in this chat first." };
+    if (!job) return { isError: true, text: "Nothing was saved. No design is attached to this chat. For a new design use paseo_artifacts_create. To change one, use paseo_artifacts_revise." };
     if (job.wrongDesign) return { isError: true, text: job.wrongDesign };
     if (job.workspaceId !== agent.workspaceId || agent.background || !job.working || job.writing) {
       job.error = job.writing
@@ -908,6 +920,13 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       if ("ops" in input) patchRoot = root;
       if (argumentBytes(input) > argumentBudget) throw new BoardValidationError(sizeAdvice);
       requireReference(job);
+      // After the first save the title is a check, never a rename. Another name means another design.
+      const current = title && (job.revising || job.published) ? await designTitle(root, job.key) : undefined;
+      if (current && title!.toLowerCase() !== current.toLowerCase())
+        return {
+          isError: true,
+          text: `Nothing was saved. This tool only adds to ${JSON.stringify(current)}. For a separate new design use paseo_artifacts_create. To add this screen to ${JSON.stringify(current)}, omit title.`,
+        };
       // The model supplies a hint, never a destination. Both HTML and slide
       // metadata writes still check the attached key and base revision.
       const notice = "ops" in input && input.design !== job.key
@@ -1296,7 +1315,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     const required = operations[storedFormat(format)].tools;
     if (required.every((name) => tools.some((tool) => tool.name === name)))
       equipped.set(request.agentId, format);
-    const current = binding.safeParse(request.metadata[linked]).data;
+    const current = attachedTarget(request.metadata);
     const direction = formatGuidance[format];
     const guidance = document
       ? writingInstructions
@@ -1624,6 +1643,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       const { root, project } = place;
       const workspaceId = made.workspaceId ?? input.workspaceId!;
       const previous = existing?.metadata?.[linked];
+      const before = existing?.metadata?.[attached];
       const opened = { [enabled]: existing?.metadata?.[enabled] ?? null, [selectedFormat]: existing?.metadata?.[selectedFormat] ?? null };
       const sent = briefsSchema.parse(agent.metadata?.[briefs]).filter(({ id }) => id !== messageId);
       const key = begun?.key ?? (scope?.start.mode === "copy"
@@ -1641,6 +1661,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           [enabled]: true,
           [selectedFormat]: format,
           [linked]: target,
+          [attached]: target,
           ...(messageId && { [briefs]: [...sent, { id: messageId, key, ...(copy && { copy }) }].slice(-10) }),
         });
         if (existing) {
@@ -1689,10 +1710,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         } else if (target.format === "design")
           await discardInitialized(root, key, project, agent.id).catch(() => false);
         else if (format === "spreadsheet") await discardSpreadsheet(root, key, project).catch(() => false);
-        if (previous || messageId)
+        if (previous || before || messageId)
           await agent
             .setMetadata({
               [linked]: previous ?? null,
+              [attached]: before ?? null,
               ...(existing && job.unsent && opened),
               ...(messageId && { [briefs]: sent }),
             })

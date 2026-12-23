@@ -329,7 +329,7 @@ export function withSpreadsheetTools(server: PluginServerContext): PluginServerC
 }
 
 // The chat's newest artifact, as creation.ts links it at brief time.
-const latest = z.object({ format: z.string().optional(), key: z.string() });
+const latest = z.object({ format: z.string().optional(), key: z.string(), card: z.boolean().optional() });
 async function offer(
   request: PluginSessionOpenRequest,
   result: PluginHookResult<"agent.open.before">,
@@ -351,7 +351,7 @@ async function offer(
   if (!tools.length) return result;
   const linked = latest.safeParse(request.metadata?.["paseo-artifacts.latest"]).data;
   const intro =
-    linked?.format === "spreadsheet"
+    linked?.format === "spreadsheet" && !linked.card
       ? `This chat is linked to the Artifacts spreadsheet ${linked.key}. A new brief attachment selects the new spreadsheet for subsequent work. `
       : "";
   return {

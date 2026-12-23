@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -90,7 +90,7 @@ test("an ordinary chat creates and reads a design without a job, an attachment o
   // The chat shows its card, and stays an ordinary chat.
   const { rootId, ...card } = c.agent.metadata["paseo-artifacts.latest"] as Record<string, string>;
   assert.equal(rootId.length, 64);
-  assert.deepEqual(card, { format, agentId: c.agent.id, workspaceId: "studio", key: key(saved.artifact) });
+  assert.deepEqual(card, { card: true, format, agentId: c.agent.id, workspaceId: "studio", key: key(saved.artifact) });
   assert.equal(c.agent.metadata["paseo-artifacts.enabled"], undefined);
 
   assert.deepEqual((await c.call(inspect, {})).artifacts, [{ artifact: saved.artifact, format, title: "Logo concepts" }]);
@@ -182,7 +182,7 @@ test("with automatic creation off, a valid design waits for the person's yes", a
   assert.equal(asked.status, "needs-approval");
   assert.equal((await c.call(create, input)).status, "needs-approval");
   assert.deepEqual(await c.designs(), []);
-  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { status: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
   c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
   // A mistake after the yes doesn't use it up.
   assert.equal((await c.call(create, bad)).status, "rejected");
@@ -367,4 +367,93 @@ test("a revision that can't apply changes nothing and says where", async (t) => 
   assert.deepEqual(codes(await c.call(create, { request: "x", format, title: "A", markdown: "# A", screens: [screen("one")] })), ["unexpected-field"]);
   assert.deepEqual(codes(await c.call(create, { request: "x", format: "document", markdown: "No heading" })), ["missing-title"]);
   assert.deepEqual(codes(await send({ artifact: "document/none.md", revision: doc.revision }, { op: "markdown", markdown: "# A" })), ["unknown-artifact"]);
+});
+
+test("a long list of problems is cut short and says so", async (t) => {
+  const c = await chat(t);
+  const bad = page("x", '<img src="photo.png">'.repeat(20));
+  const one = await c.call(create, { request: "one", format, title: "Logo", screens: [screen("s1", bad)] });
+  assert.equal(one.problems.length, 13);
+  assert.deepEqual([one.problems[12].code, one.problems[12].screen], ["more-problems", "s1"]);
+  assert.match(one.problems[12].problem, /8 more/);
+  const many = await c.call(create, {
+    request: "many", format, title: "Logo", screens: Array.from({ length: 24 }, (_, i) => screen("s" + i, bad)),
+  });
+  assert.equal(many.problems.length, 41);
+  assert.match(many.problems[40].problem, /stops at 40.*s23/);
+  assert.ok(JSON.stringify(many).length < 20_000);
+});
+
+test("too many screen links name the limit, and a link to a missing screen is a warning", async (t) => {
+  const c = await chat(t);
+  const links = (count: number, to: string) =>
+    page("x", Array.from({ length: count }, (_, i) => `<button data-art-id="b${i}" data-art-to="${to}">Go</button>`).join(""));
+  const input = { request: "links", format, title: "Links" };
+  const over = await c.call(create, { ...input, screens: [screen("one", links(257, "two")), screen("two")] });
+  assert.deepEqual(over.problems.map((p: { code: string; screen: string }) => [p.code, p.screen]), [["too-many-links", "one"]]);
+  assert.match(over.problems[0].problem, /257.*256/);
+  const most = await c.call(create, { ...input, screens: [screen("one", links(256, "two")), screen("two")] });
+  assert.equal(most.status, "saved");
+  assert.doesNotMatch(JSON.stringify(most.warnings), /A link/);
+  const dead = await c.call(create, { ...input, request: "dead", screens: [screen("one", links(2, "nowhere"))] });
+  assert.equal(dead.status, "saved");
+  assert.equal(dead.warnings.length, 1);
+  assert.match(dead.warnings[0].warning, /"nowhere"/);
+  const fixed = await c.call(revise, {
+    artifact: dead.artifact, revision: dead.revision, changes: [{ op: "screen", ...screen("nowhere") }],
+  });
+  assert.equal(fixed.warnings, undefined);
+});
+
+test("a read stays within its limit and never ignores what it was asked for", async (t) => {
+  const c = await chat(t);
+  const saved = await c.call(create, { request: "big", format, title: "Big", screens: [screen("one")] });
+  const dir = join(c.directory, "artifacts/designs");
+  const manifest = await readFile(join(dir, key(saved.artifact), "design.json"), "utf8");
+  await writeFile(join(dir, key(saved.artifact), "one.html"), page("y".repeat(400_000)));
+  for (const input of [{}, { element: "title" }, { find: "y".repeat(500), element: "title" }]) {
+    const read = await c.call(inspect, { artifact: saved.artifact, screen: "one", ...input });
+    assert.equal(read.isError, true);
+    assert.ok(JSON.stringify(read).length < 2000);
+  }
+  for (const input of [{ element: "title" }, { screen: "one" }, { end: 3 }, { artifact: saved.artifact, element: "title" }])
+    assert.equal((await c.call(inspect, input)).problems[0].code, "missing-field");
+
+  await Promise.all(Array.from({ length: 250 }, async (_, i) => {
+    await mkdir(join(dir, "copy-" + i));
+    await writeFile(join(dir, "copy-" + i, "design.json"), manifest);
+  }));
+  const seen = new Set<string>();
+  let shown = await c.call(inspect, {});
+  assert.deepEqual([shown.total, shown.artifacts.length], [251, 100]);
+  for (;;) {
+    assert.ok(JSON.stringify(shown).length < 20_000);
+    for (const { artifact } of shown.artifacts) seen.add(artifact);
+    if (!shown.next) break;
+    shown = await c.call(inspect, { start: shown.next });
+  }
+  assert.equal(seen.size, 251);
+});
+
+test("a yes that interrupts the turn that asked counts, and a message before the question doesn't", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const input = { request: "logos", format, title: "Logo concepts", screens: [screen("mark")] };
+  const end = (kind: string) =>
+    c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind } }, { paseo: { agents: { ref: () => c.agent } } });
+  const pause = () => new Promise((done) => setTimeout(done, 3));
+  const say = async () => { await pause(); c.agent.lastUserMessageAt = new Date().toISOString(); await pause(); };
+  await say();
+  assert.equal((await c.call(create, input)).status, "needs-approval");
+  // Stopped without an answer.
+  await end("canceled");
+  assert.equal((await c.call(create, input)).status, "needs-approval");
+  // The next message arrives first and ends the turn that asked.
+  await say();
+  await end("canceled");
+  assert.equal((await c.call(create, input)).status, "saved");
+  // A message added to a turn that went on to ask and finish isn't an answer.
+  assert.equal((await c.call(create, { ...input, request: "two" })).status, "needs-approval");
+  await say();
+  await end("completed");
+  assert.equal((await c.call(create, { ...input, request: "two" })).status, "needs-approval");
 });

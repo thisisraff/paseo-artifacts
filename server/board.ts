@@ -1,4 +1,4 @@
-import { linkSchema, type Artboard } from "../shared/design";
+import { linkLimit, linkSchema, type Artboard } from "../shared/design";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 
 // Only these fixed diagnostics may cross the tool boundary.
@@ -43,11 +43,13 @@ export function validateBoard(
 // The same rules, listing what to repair in one pass instead of stopping at the first.
 export function boardProblems(html: string, mode?: Artboard["mode"], most = 12) {
   const problems: BoardProblem[] = [];
+  let more = 0;
   const clip = (text: string) => (text.length > 120 ? text.slice(0, 119) + "…" : text);
   check(html, new Set(), mode, (code, fix, node, found) => {
     const at = node?.sourceCodeLocation;
     const tag = at && ("startTag" in at && at.startTag ? at.startTag : at);
-    if (problems.length < most)
+    if (problems.length >= most) more++;
+    else
       problems.push({
         code,
         line: at?.startLine,
@@ -56,6 +58,12 @@ export function boardProblems(html: string, mode?: Artboard["mode"], most = 12) 
         fix,
       });
   });
+  if (more)
+    problems.push({
+      code: "more-problems",
+      problem: `This screen has ${more} more problem${more > 1 ? "s" : ""} that ${more > 1 ? "aren’t" : "isn’t"} listed.`,
+      fix: "Fix the same mistakes everywhere on it.",
+    });
   return problems;
 }
 
@@ -171,6 +179,13 @@ function check(
     if ("childNodes" in node) node.childNodes.forEach(visit);
   }
   visit(document);
+  if (links.length > linkLimit)
+    report(
+      "too-many-links",
+      `Keep a screen to ${linkLimit} links to other screens.`,
+      undefined,
+      `This page has ${links.length} links to other screens. The limit is ${linkLimit}.`,
+    );
   if (!ids.size)
     report(
       "missing-element-ids",

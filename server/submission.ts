@@ -7,6 +7,7 @@ import {
   type PluginHookResult,
   type PluginServerContext,
   type PluginSessionOpenRequest,
+  type PluginTurnOutcome,
 } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import { storageKeys, storedFormat, type StoredFormat } from "../shared/library";
@@ -22,7 +23,7 @@ import { IncompleteFormula, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
 import { InvalidChanges } from "./store";
-import { adapters, createInput, guides, inspectInput, reject, reviseInput, reviseName } from "./submission-formats";
+import { adapters, createInput, guides, inspectInput, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
 export const inspectName = "paseo_artifacts_inspect";
@@ -35,6 +36,7 @@ const reach = `If the user doesn't say what kind of thing they want (“somethin
 // The same with automatic creation off. The tool holds to it whatever the agent does.
 const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${never}`;
 
+const pageSize = 100;
 const reply = (value: object, isError = false) => ({ text: JSON.stringify(value), ...(isError && { isError }) });
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Place = { root: string; project: string };
@@ -45,8 +47,23 @@ async function place({ agent, paseo }: AgentToolContext): Promise<Place> {
   return { root: ref.directory, project: ref.projectId ?? ref.directory };
 }
 
-// Known problems go back to the agent whole. Anything else keeps its details in the host's log.
+// A long list is cut. Repairing what it shows usually repairs the rest.
+const mostProblems = 40;
 function problemsOf(error: unknown) {
+  const problems = knownProblems(error);
+  if (problems.length <= mostProblems) return problems;
+  const screens = [...new Set(problems.slice(mostProblems).flatMap(({ screen }) => screen ?? []))];
+  return [
+    ...problems.slice(0, mostProblems),
+    ...reject(
+      "more-problems",
+      `This list stops at ${mostProblems} problems. There are more${screens.length ? ", in " + screens.join(", ") : ""}.`,
+      "Fix the same mistakes everywhere before you send it again.",
+    ).problems,
+  ];
+}
+// Known problems go back to the agent whole. Anything else keeps its details in the host's log.
+function knownProblems(error: unknown): Problem[] {
   if (error instanceof InvalidChanges) return error.problems;
   if (error instanceof IncompleteFormula)
     return error.all.map(({ where, reason }) => ({
@@ -139,13 +156,14 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
     };
   }
   // Shows the artifact's card in this chat. A chat with a brief or an Ask keeps the one it works on.
+  // `card` says it's only that: the tools of a brief or an Ask never write to it.
   async function show({ agent, paseo }: AgentToolContext, { root }: Place, format: StoredFormat, key: string) {
     if (format === "spreadsheet") touch(agent, key);
     if (agent.metadata["paseo-artifacts.enabled"] === true) return;
     const rootId = createHash("sha256").update(root).digest("hex");
     await paseo.agents
       .ref(agent.id)
-      .setMetadata({ "paseo-artifacts.latest": { format, agentId: agent.id, workspaceId: agent.workspaceId, key, rootId } })
+      .setMetadata({ "paseo-artifacts.latest": { format, agentId: agent.id, workspaceId: agent.workspaceId, key, rootId, card: true } })
       .catch(() => {});
   }
 
@@ -226,7 +244,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           const held = unread.get(holder);
           if (held?.revision === revision) {
             const state = await adapter.describe(at, key);
-            const parts = [state.screens, (state.sheets as { name: string }[] | undefined)?.map(({ name }) => name), ["order", "document"]].flat();
+            const parts = [state.screens, (state.sheets as { name: string }[] | undefined)?.map(({ name }) => name), (state.screens as string[] | undefined)?.map((id) => "notes " + id), ["order", "document"]].flat();
             const skipped = [...new Set(changes.map(adapter.touches))].filter((part) => parts.includes(part) && !held.read.has(part));
             if (skipped.length)
               throw reject(
@@ -278,13 +296,25 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
   const inspect = defineAgentTool({
     name: inspectName,
     description:
-      "Read artifacts in this workspace. Without input it lists them with their artifact IDs. With guide it returns how to make that format. With artifact it returns the title, revision and content: a design's or deck's screens, a document's Markdown or a spreadsheet's rows. Read only the part you need with screen, element, find, sheet, start and end.",
+      "Read artifacts in this workspace. Without input it lists them with their artifact IDs, 100 at a time. With guide it returns how to make that format. With artifact it returns the title, revision and content: a design's or deck's screens, a document's Markdown or a spreadsheet's rows. Read only the part you need with screen, element, find, sheet, start and end.",
     input: inspectInput,
     execute: (input, context) =>
       answer(async () => {
         if (input.guide) return { guide: guides[input.guide] };
         const at = await place(context);
-        if (!input.artifact) return { artifacts: await list(at.root) };
+        if (!input.artifact) {
+          const ignored = (["screen", "element", "find", "sheet", "end"] as const).filter((part) => input[part] !== undefined);
+          if (ignored.length)
+            throw reject("missing-field", "This read names no artifact.", `Pass artifact with ${ignored.join(", ")}.`);
+          const all = await list(at.root);
+          const from = (input.start ?? 1) - 1;
+          const artifacts = all.slice(from, from + pageSize);
+          const next = from + artifacts.length;
+          return {
+            artifacts, total: all.length,
+            ...(artifacts.length && next < all.length && { next: next + 1, note: "The list goes on. Pass next as start." }),
+          };
+        }
         const { artifact, format, type, key, adapter } = await find(at.root, input.artifact);
         const extra = (["screen", "element", "find", "sheet", "start", "end"] as const).filter(
           (part) => input[part] !== undefined && !adapter.parts.includes(part),
@@ -324,9 +354,9 @@ export function withSubmissionTools(server: PluginServerContext, consent: Consen
               try {
                 return await handler(payload, context);
               } finally {
-                const { agent } = payload as unknown as { agent: { id: string } };
+                const { agent, outcome } = payload as unknown as { agent: { id: string }; outcome: PluginTurnOutcome };
                 batches.delete(agent.id);
-                consent.turnEnded(agent.id);
+                consent.turnEnded(agent.id, outcome.kind === "canceled");
               }
             }
           : handler,
