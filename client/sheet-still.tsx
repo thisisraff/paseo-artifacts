@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useState } from "react";
 import { Text, View } from "react-native";
+import { isAmount } from "../shared/amount";
 import { previewColumns } from "./sheet-preview";
 
 // A spreadsheet's first rows and totals as displayed, legible without opening it.
@@ -45,9 +46,7 @@ export function Still({ rows, theme }: { rows: string[][]; theme: PluginTheme })
                 fontSize: width < 235 ? 10 : 12,
                 color: colors.foreground,
                 fontWeight: r === 0 || /^total/i.test(cells[c - 1] ?? "") ? "600" : "400",
-                textAlign: /^[-+(]?[$€£]?\s?\d[\d,.\s]*(\s?[^\d\s]{1,3})?\)?$/.test(value)
-                  ? "right"
-                  : "left",
+                textAlign: isAmount(value) ? "right" : "left",
               }}
             >
               {value}

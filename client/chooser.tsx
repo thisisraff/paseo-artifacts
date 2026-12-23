@@ -116,7 +116,7 @@ export function Chooser({ theme, host, workspaceId, select, create }: Props) {
               const id = item.type + ":" + item.key;
               const title = fileTitle(item.key, item.title);
               const details = [
-                index === 0 && "Last open",
+                index === 0 && item.openedAt && "Last open",
                 formats[displayFormat(item)],
                 duplicates.get(item) ?? ago(item.openedAt ?? item.edited, now),
               ]

@@ -163,7 +163,7 @@ const importTool = defineAgentTool({
   async execute({ path }, { agent, paseo, signal }) {
     try {
       const { root, project } = await workspace(paseo, agent.workspaceId);
-      const result = await importSpreadsheet(root, project, path, signal);
+      const result = await importSpreadsheet(root, project, path, signal, agent.id);
       // A chat opened before a plugin reload may lack read and edit. Reloading now would
       // interrupt this turn, so it reloads after the turn ends.
       if (sheetSessions.get(agent.id) !== true) reloadAfterTurn.add(agent.id);

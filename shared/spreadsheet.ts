@@ -123,6 +123,8 @@ export const readSheet = defineRpc({
     undo: z.boolean(),
     redo: z.boolean(),
     changeSource: z.enum(["agent", "disk", "studio"]),
+    // The chat that made or imported this sheet.
+    agentId: z.string().optional(),
     // Chats whose current turn read or edited this sheet.
     agents: z.array(z.string()),
   }),

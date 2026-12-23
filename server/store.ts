@@ -14,7 +14,7 @@ import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { BoardValidationError, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
-import { patchPage } from "./html-patch";
+import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
 import { read, folder, sourceRevision, serialize, ChangedDesign } from "./files";
@@ -238,6 +238,9 @@ export function publish(
       links,
       sourceRevision: sourceRevision(html),
     };
+    // A render names its screen. A patch only changes the page.
+    if (design.kind === "deck" && previous?.title && !screen)
+      board.title = followHeading(previous.title, files[previous.file]!, html);
     if (previous) design.boards[design.boards.indexOf(previous)] = board;
     else design.boards.push(board);
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
@@ -342,6 +345,8 @@ export async function edit(
         }
       }
       board.sourceRevision = sourceRevision(updated);
+      if (state.design.kind === "deck" && board.title)
+        board.title = followHeading(board.title, html, updated);
       patch[board.file] = updated;
     }
     await save(root, project, state, action.kind, patch);

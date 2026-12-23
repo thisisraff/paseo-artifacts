@@ -84,6 +84,9 @@ async function libraryHost(os: "android" | "web") {
       });
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
+    // A menu entry.
+    if (typeof props.title === "string" && typeof props.onClick === "function")
+      actions.set(props.title, props.onClick as () => void);
     return [element, props.accessibilityLabel, props.children];
   };
   const members: { id: string; projectId?: string | null }[] = [{ id: "live" }];
@@ -116,13 +119,14 @@ async function libraryHost(os: "android" | "web") {
         case "react":
           return {
             useState: (v: unknown) => [
-              v === 0 ? (pages.width ?? 390) : typeof v === "function" ? v() : v,
+              v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
               () => {},
             ],
-            useLayoutEffect: (run: () => void | (() => void)) => os === "web" && leaving.push(run()),
+            useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
             useSyncExternalStore: () => "",
             useRef: () => ({}),
+            useId: () => "id",
             useEffect: () => {},
           };
         case "react-native":
@@ -138,9 +142,12 @@ async function libraryHost(os: "android" | "web") {
         case "@getpaseo/plugin/client":
           return {
             useRpc: () => {},
-            useAgents: () => [],
+            useAgents: ({ where, groupBy }: { where: (a: unknown) => boolean; groupBy?: (a: unknown) => unknown }) => {
+              if (!groupBy) return [];
+              return (pages.chats = ((pages.agents ?? []) as unknown[]).filter(where).map(groupBy));
+            },
             usePaseo: () => {},
-            useAgent: () => null,
+            useAgent: (id: string) => (id && pages.chat) || null,
             useWorkspace: (id: string, pick = (w: unknown) => w) => (id && pages.workspace ? pick(pages.workspace) : null),
             useWorkspaces: ({ where }: { where: (w: unknown) => boolean }) => members.filter(where),
             useSettings: () => ({ status: "ready", values: pages.settings ?? {}, save: async () => {} }),
@@ -186,7 +193,7 @@ async function libraryHost(os: "android" | "web") {
               queries.set(queryKey[2], JSON.stringify(queryKey));
               return {
                 isFetching: !!pages.loading,
-                isError: queryKey[2] === "chooser" || queryKey[2] === pages.failed,
+                isError: (queryKey[2] === "chooser" && !pages.chooser) || queryKey[2] === pages.failed,
                 refetch: () => refetched.push(queryKey[2]),
                 error: new Error("Check artifacts/designs for unreadable files, links or invalid design.json files. requestType=plugin.rpc.invoke.request code=handler_error"),
                 data: pages[queryKey[2] === "studio" ? "document" : queryKey[2]],
@@ -265,6 +272,24 @@ test("a failed model refresh keeps Create usable, and missing models offer a ret
     button("Retry models")!.press();
     assert.equal(refetched.pop(), "models");
   }
+});
+
+test("New artifact lists a chat Paseo hasn't loaded since a restart, and hides ones it can't use", async () => {
+  const { module, props, pages } = await libraryHost("web");
+  const chat = { workspaceId: "live", background: false, status: "idle" };
+  pages.agents = [
+    { ...chat, id: "loaded" },
+    { ...chat, id: "unloaded", status: "closed" },
+    { ...chat, id: "busy", status: "running" },
+    { ...chat, id: "errored", status: "error" },
+    { ...chat, id: "helper", background: true },
+    { ...chat, id: "elsewhere", workspaceId: "other" },
+  ];
+  module.exports.NewArtifact({
+    ...props, host: "host", compact: true, cards: [], members: [], from: "live",
+    draft: "Harbour note", registration: {},
+  });
+  assert.deepEqual(Array.from(pages.chats as { key: string }[], (c) => c.key), ["loaded", "unloaded", "busy"]);
 });
 
 test("Create keeps its focus while it works and ignores another press", async () => {
@@ -444,6 +469,50 @@ test("the Library lists and counts only workspaces that belong to a project", as
   members.push(loose);
   module.exports.Library({ ...props, drafts: { sync: () => {} } });
   assert.match(queries.get("workspaces")!, /\["live"\]/);
+});
+
+test("the chooser says Last open only of an artifact that was opened", async () => {
+  const { module, props, pages } = await libraryHost("web");
+  const row = (title: string, openedAt?: number) =>
+    ({ type: formatSchema.enum.document, key: title + ".md", title, edited: 1, openedAt });
+  const render = (...rows: object[]) => {
+    pages.chooser = rows;
+    return JSON.stringify(module.exports.Chooser(props));
+  };
+  const fresh = render(row("Map"), row("Menu"));
+  assert.match(fresh, /Map/);
+  assert.doesNotMatch(fresh, /Last open/);
+  assert.match(render(row("Map", 5), row("Menu", 4)), /"Map · Last open · (?!.*Last open[^"]*"[^"]*Menu)/);
+  assert.doesNotMatch(render(row("Map", 5), row("Menu", 4)), /Menu · Last open/);
+});
+
+test("Create in a chat never counts its own request as a busy chat", async () => {
+  const { module, props, pages, buttons, actions } = await libraryHost("web");
+  const busy = /Wait for this chat to finish or choose another\./;
+  const registration = {};
+  pages.destinations = [{ id: "p", label: "Travel", workspaces: [{ id: "live", label: "Studio" }] }];
+  pages.agents = [{ id: "chat", title: "Harbour", workspaceId: "live", background: false, status: "idle" }];
+  const render = () => {
+    buttons.length = 0;
+    return JSON.stringify(
+      module.exports.NewArtifact({
+        ...props, host: "host", compact: true, cards: [], members: [], from: "live",
+        draft: "Harbour note", registration,
+      }),
+    );
+  };
+  pages.menu = "chat";
+  render();
+  actions.get("Harbour")!();
+  pages.menu = undefined;
+  pages.chat = { id: "chat", status: "idle", provider: "claude" };
+  assert.doesNotMatch(render(), busy);
+  // Something else started it.
+  pages.chat = { id: "chat", status: "running", provider: "claude" };
+  assert.match(render(), busy);
+  assert.equal(buttons.find((b) => b.text.includes('"Create"'))!.disabled, true);
+  pages.mutation = { status: "pending" };
+  assert.doesNotMatch(render(), busy);
 });
 
 test("a workspace without a project says so once and offers New artifact with nothing chosen", async () => {

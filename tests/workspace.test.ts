@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { formatSchema } from "../shared/library";
 import {
   askChat,
+  canAsk,
+  chatGone,
   documentStatus,
   editsDocument,
   deleteNotice,
@@ -471,11 +473,33 @@ test("Ask uses a workspace's only chat without a choice; two chats keep the choo
   const one = [{ id: "solo" }];
   const two = [{ id: "a" }, { id: "b" }];
   assert.equal(askChat(one, undefined), "solo", "no linked chat, one chat: use it");
-  assert.equal(askChat(one, "closed-owner"), "solo", "the linked chat is gone, one chat: use it");
+  assert.equal(askChat(one, "archived-owner", true), "solo", "the linked chat is really gone, one chat: use it");
+  assert.equal(askChat(one, "unconfirmed-owner"), undefined, "never replace a chat that may still exist");
   assert.equal(askChat(two, "b"), "b", "the linked or chosen chat wins");
   assert.equal(askChat(two, undefined), undefined, "two chats: choose");
-  assert.equal(askChat(two, "gone"), undefined);
+  assert.equal(askChat(two, "gone", true), undefined);
   assert.equal(askChat([], undefined), undefined);
+});
+
+test("Ask keeps a chat Paseo hasn't loaded since a restart, and hides ones it can't use", () => {
+  const chat = { workspaceId: "studio", background: false, status: "idle" };
+  assert.ok(canAsk(chat, "studio"));
+  assert.ok(canAsk({ ...chat, status: "closed" }, "studio"));
+  assert.ok(!canAsk({ ...chat, status: "error" }, "studio"));
+  assert.ok(!canAsk({ ...chat, background: true }, "studio"));
+  assert.ok(!canAsk(chat, "review"));
+});
+
+test("an owner is gone only when Paseo says it is deleted, archived or in another workspace", async () => {
+  const look = (found: unknown, chat: object = {}) =>
+    chatGone({ agents: { ref: () => ({ workspaceId: "studio", archivedAt: null, ...chat, refresh: async () => found }) } } as never, "studio", "maker");
+  assert.equal(await look({}), false);
+  assert.equal(await look({}, { status: "error" }), false);
+  assert.equal(await look(null, { workspaceId: null }), true);
+  assert.equal(await look({}, { archivedAt: "2026-12-18T10:00:00Z" }), true);
+  assert.equal(await look({}, { workspaceId: "review" }), true);
+  const offline = { agents: { ref: () => ({ refresh: async () => Promise.reject(Error("offline")) }) } };
+  await assert.rejects(chatGone(offline as never, "studio", "maker"), /offline/);
 });
 
 // Paseo removes most worktree folders on archive and doesn't tell plugins where they were.

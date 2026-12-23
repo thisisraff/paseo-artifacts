@@ -2,14 +2,13 @@ import { askFailure } from "./ask-failure";
 import { useState, useEffect } from "react";
 import {
   useAgent,
-  useAgents,
   useComposers,
   useRpc,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
 import { source } from "../shared/feedback";
 import { askDocument } from "../shared/document";
-import { askChat, chatPane, placeChat } from "./workspace";
+import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 import type { AskProps } from "./document";
 
 function Choice({ id }: { id: string }) {
@@ -32,14 +31,7 @@ export function Ask({
   text,
   disabled,
 }: AskProps) {
-  const agents = useAgents({
-    where: (a) =>
-      a.workspaceId === workspaceId &&
-      !a.background &&
-      a.status !== "closed" &&
-      a.status !== "error",
-  });
-  const id = askChat(agents, view.replacement || agentId);
+  const { agents, agentId: id, unsure } = useAskChat(workspaceId, view.replacement || agentId);
   const [composer] = useComposers({ agentId: id ?? "" });
   const layout = useWorkspaceLayout(workspaceId);
   const prepare = useRpc(askDocument);
@@ -97,6 +89,7 @@ export function Ask({
       return;
     }
     if (!id || !composer) {
+      if (unsure) setNotice(unsureChat.title + " " + unsureChat.detail);
       choose(true);
       return;
     }

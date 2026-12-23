@@ -3,10 +3,9 @@ import { attachedDesign, createPinSync, pinChange } from "./pin-sync";
 import { elementLabel } from "./element-label";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
-import { askChat, chatPane, placeChat } from "./workspace";
+import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 import {
   useWorkspaceLayout,
-  useAgents,
   useAgent,
   useComposers,
   useRpc,
@@ -148,14 +147,7 @@ export function useFeedback(
     prepare = useRpc(prepareAsk);
   const [busy, setBusy] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
-  const agents = useAgents({
-    where: (a) =>
-      a.workspaceId === workspaceId &&
-      !a.background &&
-      a.status !== "closed" &&
-      a.status !== "error",
-  });
-  const agentId = askChat(agents, replacement || owner);
+  const { agents, agentId, unsure } = useAskChat(workspaceId, replacement || owner);
   const [composer] = useComposers({ agentId: agentId ?? "" });
   const live = useRef<typeof composer | undefined>(composer);
   live.current = composer;
@@ -215,7 +207,7 @@ export function useFeedback(
       return;
     }
     if (!agentId || !composer) {
-      tell({ kind: owner ? "closed" : "choose" });
+      tell(unsure ? { kind: "problem", ...unsureChat } : { kind: owner ? "closed" : "choose" });
       return;
     }
     const request = (update?: string) =>
@@ -779,7 +771,7 @@ export function useFeedback(
   }
 
   function message(m: AskMessage) {
-    const others = agents.length > 1;
+    const others = agents.some((a) => a.id !== agentId);
     const change = (name: string) => (
       <button style={ui.control} onClick={() => tell({ kind: "choose" })}>
         {name}

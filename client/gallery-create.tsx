@@ -31,6 +31,7 @@ import { Working } from "./loader";
 import { Menu, type MenuItem, type MenuProps } from "./menu";
 import { useLibraryModel } from "./models";
 import { steady } from "./steady";
+import { canAsk } from "./workspace";
 
 type Theme = PluginScreenProps["theme"];
 export type Notice = {
@@ -156,8 +157,7 @@ export function NewArtifact({
   const workspaceId = gone ? undefined : state.workspaceId;
   const placed = !!workspaceId || !!newWorkspace;
   const chats = useAgents({
-    where: (a) =>
-      !!open && a.workspaceId === open && !a.background && a.status !== "closed" && a.status !== "error",
+    where: (a) => !!open && canAsk(a, open),
     orderBy: ["lastActivityAt", "desc"],
     // One group per chat: the list then follows its title too.
     groupBy: (a) => ({ key: a.id, title: a.title || "Untitled chat" }),

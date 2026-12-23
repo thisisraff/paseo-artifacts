@@ -67,6 +67,14 @@ test("PowerPoint notes preserve blank lines and escaped text in separate paragra
   );
 });
 
+test("each slide picture is described by its title, or by its slide number", async () => {
+  const image = picture();
+  const files = unzipSync(await powerpoint("Tour", [{ image, title: `Fish & "chips" <b>` }, { image }]));
+  const description = (n: number) => strFromU8(files["ppt/slides/slide" + n + ".xml"]).match(/descr="([^"]*)"/)?.[1];
+  assert.equal(description(1), "Fish &amp; &quot;chips&quot; &lt;b&gt;");
+  assert.equal(description(2), "Slide 2");
+});
+
 test("100 slides keep image, relationship and speaker note order", async () => {
   const pages = Array.from({ length: 100 }, (_, i) => ({
     image: picture(i),
@@ -298,6 +306,29 @@ test("unrepresentable notes are flagged instead of publishing invalid XML", asyn
   assert.equal(result.status, "failed");
   assert.match(result.message, /Slide 1.*notes/);
   assert.deepEqual(await readdir(f.dir), [f.key]);
+});
+
+test("an exported deck describes a slide by its title, without characters XML can't hold", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const description = async () =>
+    strFromU8(unzipSync(await readFile(f.path))["ppt/slides/slide1.xml"]).match(/descr="([^"]*)"/)?.[1];
+  const run = async () => {
+    const { revision } = await preview(f.root, f.key);
+    const started = await f.send({ action: "start", workspaceId: "qa", key: f.key, revision });
+    assert.equal(started.status, "ready", JSON.stringify(started));
+    await f.part(started.ticket, picture().toString("base64"));
+    assert.equal((await f.finish(started.ticket)).status, "exported");
+    return description();
+  };
+  assert.equal(await run(), "Bay");
+  const manifest = join(f.dir, f.key, "design.json");
+  const rename = async (title: string) =>
+    writeFile(manifest, (await readFile(manifest, "utf8")).replace(/("id": ?"bay"[^}]*?"title": ?)"[^"]*"/, (_, start) => start + JSON.stringify(title)));
+  await rename("Bay\u0001 & port");
+  assert.equal(await run(), "Bay &amp; port");
+  await rename("\u0001");
+  assert.equal(await run(), "Slide 1");
 });
 
 test("a missing deck and a redirected designs directory explain why export stopped", async (t) => {

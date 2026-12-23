@@ -1,7 +1,6 @@
 import { storageMessage } from "../shared/storage";
 import {
   useAgent,
-  useAgents,
   useComposers,
   useRpc,
   useWorkspaceLayout,
@@ -15,6 +14,7 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from "react";
+import { isAmount } from "../shared/amount";
 import { source } from "../shared/feedback";
 import {
   askNotice,
@@ -40,7 +40,7 @@ import {
   type CellDraft,
 } from "./sheet-state";
 import type { SheetProps } from "./spreadsheet";
-import { askChat, chatPane, placeChat, type SheetView } from "./workspace";
+import { chatPane, placeChat, unsureChat, useAskChat, type SheetView } from "./workspace";
 import { useCopyPath } from "./copy-path";
 import { useCatchingUp } from "./caught-up";
 import { Floating } from "./loader";
@@ -50,8 +50,6 @@ const HEADER = 26;
 const GUTTER = 52;
 const CHUNK = 100;
 const OVERSCAN = 8;
-// Numbers and currency align right like a spreadsheet; dates and text stay left.
-const numeric = /^[-+(]?[$€£]?\s?\d[\d,.\s]*(\s?[^\d\s]{1,3})?\)?$/;
 
 type Resize = NonNullable<SheetView["resize"]>;
 
@@ -388,7 +386,8 @@ export function SpreadsheetGrid({
         {data && (
           <Ask
             {...{ theme, workspaceId, name, remember }}
-            chat={chat}
+            // As with designs: the chat that made it, before the one it was opened from.
+            chat={view.replacement ?? data.agentId ?? agentId}
             replacement={view.replacement}
             revision={data.revision}
             sheet={data.sheet}
@@ -821,7 +820,7 @@ export function SpreadsheetGrid({
                         overflow: "hidden",
                         whiteSpace: "nowrap",
                         textOverflow: "ellipsis",
-                        textAlign: numeric.test(shown) && !pending ? "right" : "left",
+                        textAlign: isAmount(shown) && !pending ? "right" : "left",
                         borderRight: `1px solid ${colors.border}`,
                         borderBottom: `1px solid ${colors.border}`,
                         background: selected ? colors.surface2 : "transparent",
@@ -918,11 +917,7 @@ function Ask({
   range: string;
   disabled: boolean;
 }) {
-  const agents = useAgents({
-    where: (a) =>
-      a.workspaceId === workspaceId && !a.background && a.status !== "closed" && a.status !== "error",
-  });
-  const id = askChat(agents, chat);
+  const { agents, agentId: id, unsure } = useAskChat(workspaceId, chat);
   const [composer] = useComposers({ agentId: id ?? "" });
   const layout = useWorkspaceLayout(workspaceId);
   const prepare = useRpc(askSheet);
@@ -943,6 +938,7 @@ function Ask({
   async function ask() {
     setNotice("");
     if (!id || !composer) {
+      if (unsure) setNotice(unsureChat.title + " " + unsureChat.detail);
       choose(true);
       return;
     }

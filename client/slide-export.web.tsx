@@ -4,7 +4,8 @@ import { chunkSize, exportDeck } from "../shared/slide-export";
 import { readPoster } from "../shared/poster";
 import type { CanvasProps } from "./canvas-types";
 import { address } from "./interactive.web";
-import { still, usePoster } from "./poster.web";
+import { usePoster } from "./poster.web";
+import { still } from "./still.web";
 import { useCopyPath } from "./copy-path";
 
 async function raster(html: string, width: number, height: number) {

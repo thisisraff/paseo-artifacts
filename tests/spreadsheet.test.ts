@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import ExcelJS from "exceljs";
+import { strFromU8, unzipSync } from "fflate";
 import { spreadsheetOp } from "../shared/spreadsheet";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 // @ts-expect-error Plain JS fixture script shared with QA.
@@ -621,6 +622,121 @@ test("every used column opens in Excel at least as wide as the grid's 12-charact
     for (let n = 1; n <= sheet.actualColumnCount; n++)
       assert.ok((sheet.getColumn(n).width ?? 0) >= 11.9, `${name} column ${n} is ${sheet.getColumn(n).width} wide in Excel`);
   }
+});
+
+// What the grid shows for 1235.5 in a column stored with each format, and what the export stores.
+async function shownAs(root: string, formats: string[]) {
+  const key = await initializeSpreadsheet(root, "Rates " + formats.length);
+  const { revision } = await viewSpreadsheet(root, "trip", key, undefined, 1, 50);
+  await editSpreadsheet(root, "trip", key, revision, [
+    spreadsheetOp.parse({ op: "set", sheet: "Sheet1", cell: "A1", values: formats.map(() => [1235.5]) }),
+  ]);
+  const path = join(root, "artifacts/spreadsheets", key, "spreadsheet.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.sheets[0].cellFormats = Object.fromEntries(formats.map((format, i) => ["A" + (i + 1), format]));
+  const stored = JSON.stringify(manifest);
+  await writeFile(path, stored);
+  const { rows } = await viewSpreadsheet(root, "trip", key, undefined, 1, 200);
+  assert.equal(await readFile(path, "utf8"), stored, "opening a sheet must not rewrite it");
+  return { key, path, stored, values: formats.map((_, i) => rows.find((r) => r.row === i + 1)!.cells.A.value) };
+}
+
+test("the grid shows amounts whose stored format has a bare currency symbol or code", async (t) => {
+  const { root } = await workspace(t);
+  const cases = {
+    "£#,##0": ["£1,236", '"£"#,##0'],
+    "¥#,##0.00": ["¥1,235.50", '"¥"#,##0.00'],
+    "#,##0.00 ₹": ["1,235.50 ₹", '#,##0.00 "₹"'],
+    "#,##0.00 kr": ["1,235.50 kr", '#,##0.00 "kr"'],
+    "kr. #,##0.00": ["kr. 1,235.50", '"kr." #,##0.00'],
+    "#,##0.00 zł": ["1,235.50 zł", '#,##0.00 "zł"'],
+    "CHF #,##0.00": ["CHF 1,235.50", '"CHF" #,##0.00'],
+    "SGD #,##0.00": ["SGD 1,235.50", '"SGD" #,##0.00'],
+    "R$#,##0.00": ["R$1,235.50", '"R"$#,##0.00'],
+    "0.0 °C": ["1235.5 °C", '0.0 "°C"'],
+    "£#,##0;[Red]-£#,##0": ["£1,236", '"£"#,##0;[Red]-"£"#,##0'],
+  };
+  const { key, path, stored, values } = await shownAs(root, Object.keys(cases));
+  assert.deepEqual(values, Object.values(cases).map(([value]) => value));
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await exportSpreadsheet(root, key));
+  assert.deepEqual(
+    Object.keys(cases).map((_, i) => book.worksheets[0]!.getCell("A" + (i + 1)).numFmt),
+    Object.values(cases).map(([, format]) => format),
+  );
+  assert.equal(await readFile(path, "utf8"), stored);
+});
+
+test("amounts with Excel's bracketed currency codes show in the grid, and the export keeps the codes", async (t) => {
+  const { root } = await workspace(t);
+  const cases = {
+    "[$CHF] 0": "CHF 1236",
+    "[$kr-41D] 0": "kr 1236",
+    "#,##0.00 [$zł-415]": "1,235.50 zł",
+    "[$R$-416]#,##0.00": "R$1,235.50",
+    "#,##0.00\\ [$kr.-406]": "1,235.50 kr.",
+    "#,##0.00[$ €-40C]": "1,235.50 €",
+    "[$CHF-807] #,##0.00;[Red][$CHF-807] -#,##0.00": "CHF 1,235.50",
+    '"net"[$CHF]0': "netCHF1236",
+    "[$-409]#,##0": "1,236",
+    "[$-409]d mmm yyyy": "19 May 1903",
+    // These already worked.
+    "[$£-809]#,##0": "£1,236",
+    "[$€-407] 0": "€ 1236",
+    "[Red]0": "1236",
+    "[>100]0;[Red]0": "1236",
+    "[h]:mm": "29652:00",
+  };
+  const formats = Object.keys(cases);
+  const { key, path, stored, values } = await shownAs(root, formats);
+  assert.deepEqual(values, Object.values(cases));
+  const file = await exportSpreadsheet(root, key);
+  const styles = strFromU8(unzipSync(new Uint8Array(await readFile(file)))["xl/styles.xml"]!);
+  const codes = [...styles.matchAll(/formatCode="([^"]*)"/g)].map(([, code]) =>
+    code!.replaceAll("&quot;", '"').replaceAll("&gt;", ">"));
+  for (const format of formats) assert.ok(codes.includes(format), format + " is missing from the export");
+  assert.equal(await readFile(path, "utf8"), stored);
+});
+
+test("a long or hostile format can't slow a sheet down", async (t) => {
+  const { root } = await workspace(t);
+  // The longest format a sheet can store, in shapes that make a careless pattern retry.
+  const formats = ['"', "[", "[$", "[$a-", "kr", "£", "s", '"" ', "_", ";", "[$kr-41D]", "a/p", '"£', "0kr.", " "].map(
+    (part) => part.repeat(255).slice(0, 255),
+  );
+  const start = performance.now();
+  const { key } = await shownAs(root, Array.from({ length: 150 }, (_, i) => formats[i % formats.length]!));
+  await exportSpreadsheet(root, key);
+  const took = performance.now() - start;
+  assert.ok(took < 2000, `150 formats took ${Math.round(took)} ms`);
+});
+
+test("formats that already worked keep showing the same", async (t) => {
+  const { root } = await workspace(t);
+  const cases = {
+    "€#,##0.00": "€1,235.50",
+    '"total h" 0 "d"': "total h 1236 d",
+    "$#,##0.00": "$1,235.50",
+    "0.0%": "123550.0%",
+    "0.00E+00": "1.24E+03",
+    General: "1235.5",
+    "General €": "1235.5",
+    "yyyy-mm-dd": "1903-05-19",
+    "dddd, mmmm d": "Tuesday, May 19",
+    "h:mm AM/PM": "12:00 PM",
+    "h:mmAM/PM": "12:00PM",
+    '€"net "0': "€net 1236",
+    '0"net".0': "1235net.5",
+    "€.00": "€.1236",
+    "0.0_€": "1235.5 ",
+    "[h]:mm:ss": "29652:00:00",
+    'yyyy"年"m"月"': "1903年5月",
+    "[$£-809]#,##0": "£1,236",
+    "0\\x": "1236x",
+    "@": "1236",
+  };
+  const { values } = await shownAs(root, Object.keys(cases));
+  assert.deepEqual(values, Object.values(cases));
 });
 
 test("a width stored in the sheet wins over the fit", async (t) => {

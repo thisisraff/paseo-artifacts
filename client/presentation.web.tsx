@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import type { Snapshot } from "../shared/poster";
 import type { Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
@@ -203,11 +204,17 @@ function navigation() {
   return { script, receive };
 }
 
+const unavailable = (
+  <div role="alert">Slide unavailable. Advance to the next slide or exit.</div>
+);
+const Still = (props: { capture: Snapshot; height: string }) => (
+  <StillImage {...props}>{unavailable}</StillImage>
+);
+
 function display({ id, width, height, html, error, mode }: Page, move: (key: string) => void) {
-  if (!html || error)
-    return <div role="alert">Slide unavailable. Advance to the next slide or exit.</div>;
+  if (!html || error) return unavailable;
   if (mode !== "interactive")
-    return <BoardView key={id} slide={{ width, height, html }} still={StillImage} />;
+    return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
   const onMessage = (message: unknown) => {
     const key = receive(message);

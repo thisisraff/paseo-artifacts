@@ -85,14 +85,14 @@ test("newer or corrupt preferences never hide live or archived work or get reset
 });
 
 test("a newer log without a name identifies the skipped artifact by its archived title", async () => {
-  const { root, log, design } = await fixture();
+  const { root, log, design, id } = await fixture();
   await archive(root, root, "Studio");
   const title = (await json(design)).title;
   const bytes = JSON.stringify({ ...await json(log), version: 2 });
   await writeFile(log, bytes);
   await unlink(design);
   const messages: string[] = [];
-  const [protectedCard] = await archived(root, message => messages.push(message));
+  const protectedCard = (await archived(root, message => messages.push(message))).find((card) => card.artifactId === id)!;
   assert.equal(protectedCard.damage?.blocked, newerMessage);
   assert.equal(protectedCard.title, title);
   assert.deepEqual(messages, [`Skipped artifact ${title} · ${newerMessage}`]);

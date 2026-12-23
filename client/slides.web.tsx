@@ -1,6 +1,5 @@
 import {
   useAgent,
-  useAgents,
   useComposers,
   useRpc,
   useWorkspaceLayout,
@@ -18,12 +17,13 @@ import { askTarget, keepsPart, slideParts, type SlidePart } from "./slide-parts"
 import type { ElementInfo } from "../shared/runtime-protocol";
 import { DeckExport } from "./slide-export.web";
 import { Poster, StillImage } from "./poster.web";
-import { askChat, chatPane, placeChat } from "./workspace";
+import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 
 function Picture({ page, studio }: { page: Page; studio: CanvasProps }) {
   const { html, width, height } = page;
   const capture = useMemo(() => (html ? { html, width, height } : null), [html, width, height]);
-  if (!capture) return <span>Slide unavailable</span>;
+  const missing = <span>Slide unavailable</span>;
+  if (!capture) return missing;
   if (page.mode === "interactive")
     return (
       <Poster
@@ -39,7 +39,7 @@ function Picture({ page, studio }: { page: Page; studio: CanvasProps }) {
         No saved still
       </Poster>
     );
-  return <StillImage capture={capture} height="100%" />;
+  return <StillImage capture={capture} height="100%">{missing}</StillImage>;
 }
 
 const row: CSSProperties = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" };
@@ -87,14 +87,7 @@ function SlideAsk({
   const [busy, setBusy] = useState(false);
   const layout = useWorkspaceLayout(workspaceId);
   const prepare = useRpc(prepareAsk);
-  const agents = useAgents({
-    where: (a) =>
-      a.workspaceId === workspaceId &&
-      !a.background &&
-      a.status !== "closed" &&
-      a.status !== "error",
-  });
-  const agentId = askChat(agents, replacement || owner);
+  const { agents, agentId, unsure } = useAskChat(workspaceId, replacement || owner);
   const [composer] = useComposers({ agentId: agentId ?? "" });
   const attached = composer?.attachments.find((a) => a.item.url.startsWith("paseo-artifacts://"));
   const hint = attachedHint(fileKey, attached?.item.url);
@@ -137,6 +130,7 @@ function SlideAsk({
   }
   return (
     <div style={row}>
+      {unsure && <span role="status">{unsureChat.title}</span>}
       {!agentId &&
         (agents.length ? (
           <select

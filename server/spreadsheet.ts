@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } fro
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { initSync, Model } from "@ironcalc/wasm-xlsx";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 // Paseo bundles plugin servers into one evaluated string with no file location, so the
 // engine travels inside the bundle. Its esbuild (0.25+) inlines bytes imports.
 import wasm from "@ironcalc/wasm-xlsx/wasm_bg.wasm" with { type: "bytes" };
@@ -15,9 +16,9 @@ import {
   type Manifest,
   type SpreadsheetOp,
 } from "../shared/spreadsheet";
-import { artifactRoot, atomic, ChangedDesign, read, safe, serialize } from "./files";
+import { artifactRoot, ChangedDesign, read, safe, serialize, sourceRevision } from "./files";
 import { adoptSheetExport, exportName } from "./exports";
-import { available, commit, version, type Files } from "./revisions";
+import { available, commit, discardCreated, previewHistory, version, type Files } from "./revisions";
 
 export class SpreadsheetError extends Error {}
 const manifestName = "spreadsheet.json";
@@ -145,16 +146,45 @@ function build({ manifest, sheets }: Workbook) {
   styleColumns(model, { manifest, sheets });
   return model;
 }
-function styleColumns(model: Model, { manifest, sheets }: Pick<Workbook, "manifest" | "sheets">) {
+// IronCalc shows #VALUE! for a format with bare text such as £, kr or CHF, and Quick Look ignores
+// one with a bare €. Quote that text for the engine and the export; the stored format stays as is.
+function quoter(codes: string) {
+  const kept = String.raw`(?!${codes})\[[^\]]*\]|[\\_*].|general|am/pm|a/p|e[+-]|s+\.0+`;
+  const letters = String.raw`(?:(?!general|am/pm|a/p)\p{Script=Latin})+`;
+  // Quoted text joins the bare text beside it: "" would be a quotation mark.
+  const symbols = String.raw`"[^"]*"|${codes}|(?!\p{Script=Latin})[\u0080-\u{10ffff}]`;
+  const literals = new RegExp(`${kept}|(?:${letters}|${symbols})+(?:(?<=\\p{Script=Latin})\\.)?`, "giu");
+  const dates = new RegExp(`${kept}|${letters}|(?:${symbols})+`, "giu");
+  const skip = new RegExp(`^(?:${kept}|(?:"[^"]*")+)$`, "iu");
+  return (format: string) =>
+    format.replace(/(?:"[^"]*"|\[[^\]]*\]|[\\_*].|[^;])+/gu, (section) => {
+      // Beside digits every letter is text. Otherwise y, m, d, h, s, e, g and b can be date parts.
+      const number = /[0#?]/.test(section.replace(dates, ""));
+      return section.replace(number ? literals : dates, (part) => {
+        if (skip.test(part) || (!number && /^[ymdhsegb]+$/i.test(part))) return part;
+        const text = part.replace(/\[\$([^\]]*?)(?:-[^\]-]*)?\]/gu, "$1").replaceAll('"', "");
+        return text && `"${text}"`;
+      });
+    });
+}
+// The engine also reads only one character from Excel's [$kr-41D], and refuses a lone [$-409].
+const engineFormat = quoter(String.raw`\[\$(?:-|[^\]-][^\]-])[^\]]*\]`);
+// The export keeps those codes, with their locale, for Excel. Nothing matches (?!).
+const excelFormat = quoter("(?!)");
+function styleColumns(
+  model: Model,
+  { manifest, sheets }: Pick<Workbook, "manifest" | "sheets">,
+  text = engineFormat,
+) {
   manifest.sheets.forEach((info, s) => {
     const height = Math.max(1, lastRow(sheets[s]));
     for (const [col, { format }] of Object.entries(info.columns ?? {})) {
       const column = columnIndex(col);
       if (format)
-        model.updateRangeStyle({ sheet: s, row: 1, column, width: 1, height }, "num_fmt", format);
+        model.updateRangeStyle({ sheet: s, row: 1, column, width: 1, height }, "num_fmt", text(format));
     }
     for (const [ref, format] of Object.entries(info.cellFormats ?? {})) {
-      model.updateRangeStyle({ sheet: s, ...parseCell(ref), width: 1, height: 1 }, "num_fmt", format);
+      model.updateRangeStyle({ sheet: s, ...parseCell(ref), width: 1, height: 1 }, "num_fmt", text(format));
     }
   });
 }
@@ -181,6 +211,19 @@ function fittedWidths(model: Model, s: number, sheet: Sheet, columns: Manifest["
   return widths;
 }
 
+// IronCalc numbers custom formats from 50, but Excel reserves the ids below 164.
+function renumberFormats(xlsx: Uint8Array) {
+  const parts = unzipSync(xlsx);
+  const styles = "xl/styles.xml";
+  parts[styles] = strToU8(
+    strFromU8(parts[styles]).replace(/numFmtId="(\d+)"/g, (tag, id) =>
+      Number(id) < 50 ? tag : `numFmtId="${Number(id) + 114}"`,
+    ),
+  );
+  // ZIP stores local calendar fields rather than a UTC instant.
+  return zipSync(parts, { mtime: new Date(2000, 0, 1) });
+}
+
 // The .xlsx is derived from the source only on an explicit Export and never enters history.
 export function exportBytes(workbook: Workbook) {
   const model = evaluated(build(workbook));
@@ -192,7 +235,8 @@ export function exportBytes(workbook: Workbook) {
       // IronCalc writes pixels / 9 as Excel's character width.
       model.setColumnsWidth(s, columnIndex(col), columnIndex(col), width * 9);
   });
-  return pinned(() => model.toXlsx());
+  styleColumns(model, workbook, excelFormat);
+  return renumberFormats(pinned(() => model.toXlsx()));
 }
 export async function exportSpreadsheet(root: string, key: string) {
   const dir = await spreadsheetFolder(root, key);
@@ -548,10 +592,13 @@ export async function viewSpreadsheet(
   }
   const widths = fittedWidths(model, s, sheets[s], manifest.sheets[s].columns);
   const history = await available(project, root, manifest.artifactId, revision);
+  // A sheet still opens when its history can't be read.
+  const owner = await previewHistory(project, manifest.artifactId, sourceRevision(root)).catch(() => undefined);
   return {
     key,
     title: manifest.title,
     revision,
+    agentId: owner?.agent,
     sheet: manifest.sheets[s].name,
     sheets: manifest.sheets.map((info, i) => ({
       name: info.name,
@@ -699,14 +746,9 @@ export async function listSpreadsheets(root: string) {
   return items;
 }
 
-// A new spreadsheet from a brief: one empty sheet. History starts at the agent's first edit.
-const template = (title: string) =>
-  serializeManifest({
-    artifactId: randomUUID(),
-    title,
-    sheets: [{ name: "Sheet1", file: "sheet1.jsonl" }],
-  });
-export async function initializeSpreadsheet(root: string, title: string) {
+// A new spreadsheet from a brief: one empty sheet. Its history starts here, because that is
+// where the chat that made it is saved: on this computer, never in the workspace.
+export async function initializeSpreadsheet(root: string, title: string, project = root, owner?: string) {
   const prefix =
     title
       .toLowerCase()
@@ -716,12 +758,24 @@ export async function initializeSpreadsheet(root: string, title: string) {
   const key = prefix + "-" + randomUUID().slice(0, 8);
   await mkdir(join(await spreadsheetRoot(root, true), key));
   const dir = await spreadsheetFolder(root, key);
-  await atomic(dir, "sheet1.jsonl", "");
-  await atomic(dir, manifestName, template(title.slice(0, 180)));
+  const artifactId = randomUUID();
+  const manifest = serializeManifest({
+    artifactId,
+    title: title.slice(0, 180),
+    sheets: [{ name: "Sheet1", file: "sheet1.jsonl" }],
+  });
+  try {
+    await commit(dir, project, root, artifactId, "create", {}, { "sheet1.jsonl": "", [manifestName]: manifest }, undefined, {
+      owner,
+    });
+  } catch (error) {
+    await rmdir(dir).catch(() => {});
+    throw error;
+  }
   return key;
 }
 // Undo initializeSpreadsheet when its brief never reached the agent. Anything edited stays.
-export async function discardSpreadsheet(root: string, key: string) {
+export async function discardSpreadsheet(root: string, key: string, project: string) {
   const dir = await spreadsheetFolder(root, key);
   const names = (await readdir(dir)).sort();
   if (names.join() !== "sheet1.jsonl,spreadsheet.json") return false;
@@ -729,6 +783,7 @@ export async function discardSpreadsheet(root: string, key: string) {
   if ((await read(join(dir, "sheet1.jsonl"))) !== "") return false;
   if ((await read(join(dir, manifestName))) !== serializeManifest({ ...manifest, sheets: [{ name: "Sheet1", file: "sheet1.jsonl" }] }))
     return false;
+  if (!(await discardCreated(project, manifest.artifactId))) return false;
   await Promise.all(names.map((name) => unlink(join(dir, name))));
   await rmdir(dir);
   return true;

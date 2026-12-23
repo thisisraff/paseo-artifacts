@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, mkdtemp, open, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,8 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { spreadsheetTools } from "../server/spreadsheet-tools";
 import { columnLetters, spreadsheetOp } from "../shared/spreadsheet";
 import { sourceRevision } from "../server/files";
+import { continueIn } from "../server/library";
+import { quickLook } from "../server/quick-look";
 import {
   editSpreadsheet,
   initializeSpreadsheet,
@@ -299,6 +301,40 @@ test("opening a copy of an S1 export preserves literal text without doubling the
   assert.equal(sheet.getCell("C1").value, "Hello");
 });
 
+test("exported currency symbols are quoted under free format ids, and re-import keeps them", async () => {
+  const root = await workspace();
+  await writeFile(join(root, "Costs.csv"), "Rent,880.5,0.5,12,7\nTotal,,,3,8");
+  const { key } = await importSpreadsheet(root, project, "Costs.csv");
+  const { revision } = await viewSpreadsheet(root, project, key, undefined, 1, 50);
+  await editSpreadsheet(root, project, key, revision, [
+    spreadsheetOp.parse({ op: "set", sheet: "Sheet1", cell: "B2", values: [["=SUM(B1:B1)"]] }),
+  ]);
+  const path = join(root, "artifacts/spreadsheets", key, "spreadsheet.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.sheets[0].columns = { A: { width: 22 }, B: { format: "€#,##0.00" }, C: { format: "0.0%" }, D: { format: "#,##0" } };
+  manifest.sheets[0].cellFormats = { E1: '"€ & "0_€;[Red]-£0\\€', E2: "$#,##0.00" };
+  await writeFile(path, JSON.stringify(manifest));
+  const file = await exportSpreadsheet(root, key);
+  const styles = strFromU8(unzipSync(new Uint8Array(await readFile(file)))["xl/styles.xml"]);
+  const ids = [...styles.matchAll(/<numFmt numFmtId="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(ids, [164, 165, 166, 167]);
+  assert.doesNotMatch(styles, /numFmtId="(?:[5-9]\d|1[0-5]\d|16[0-3])"/, "Excel reserves ids below 164");
+  assert.match(styles, /&quot;£&quot;0\\€"/, "an escaped symbol stays escaped");
+  const check = (sheet: ExcelJS.Worksheet) => {
+    const format = (cell: string) => sheet.getCell(cell).numFmt;
+    assert.deepEqual(["B1", "B2", "C1", "D1", "E1", "E2"].map(format), [
+      '"€"#,##0.00', '"€"#,##0.00', "0.0%", "#,##0", '"€ & "0_€;[Red]-"£"0€', "$#,##0.00", // ExcelJS drops the backslash
+    ]);
+    assert.deepEqual(sheet.getCell("B2").value, { formula: "SUM(B1:B1)", result: 880.5 });
+  };
+  const [sheet] = (await exported(root, key)).worksheets;
+  check(sheet);
+  assert.equal(Math.round(sheet.getColumn(1).width!), 22);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), manifest, "the stored formats stay as written");
+  const copy = await importSpreadsheet(root, project, relative(await realpath(root), file));
+  check((await exported(root, copy.key)).worksheets[0]);
+});
+
 test("year-only date formats preserve the underlying day and time in both Excel date systems", async () => {
   const root = await workspace();
   for (const date1904 of [false, true]) {
@@ -315,6 +351,48 @@ test("year-only date formats preserve the underlying day and time in both Excel 
     assert.deepEqual(out.getCell("A1").value, date);
     assert.equal(out.getCell("B1").text, new Date("1899-12-30T12:00:00Z").toString());
   }
+});
+
+test("a format over Excel's 255 characters is refused before it can slow the import", async () => {
+  const root = await workspace();
+  const write = async (format: string) => {
+    const book = new ExcelJS.Workbook();
+    book.properties.date1904 = true;
+    const sheet = book.addWorksheet("Dates");
+    for (let row = 1; row <= 40; row++) sheet.getCell("A" + row).value = row;
+    for (let row = 1; row <= 40; row++) sheet.getCell("A" + row).numFmt = format;
+    await book.xlsx.writeFile(join(root, "Long.xlsx"));
+  };
+  await write("[".repeat(20_000));
+  const start = performance.now();
+  await assert.rejects(importSpreadsheet(root, project, "Long.xlsx"), /Too big: expected string to have <=255 characters/);
+  const took = performance.now() - start;
+  assert.ok(took < 1000, `refusing took ${Math.round(took)} ms`);
+  assert.ok(!(await readdir(root)).includes("artifacts"));
+  const longest = '"' + "x".repeat(252) + '"0';
+  await write(longest);
+  const { key } = await importSpreadsheet(root, project, "Long.xlsx");
+  assert.equal((await readSpreadsheet(root, key)).sheets[0].columns?.A.format, longest);
+});
+
+test("unclosed tags in a workbook can't slow the import", async () => {
+  const root = await workspace();
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet("Trips").getCell("A1").value = 5;
+  const bytes = new Uint8Array(await book.xlsx.writeBuffer());
+  const start = performance.now();
+  for (const [part, tag] of [
+    ["xl/worksheets/sheet1.xml", "<row "],
+    ["xl/workbook.xml", "<sheet "],
+    ["xl/_rels/workbook.xml.rels", "<Relationship "],
+  ]) {
+    const parts = unzipSync(bytes);
+    parts[part!] = strToU8(strFromU8(parts[part!]!) + tag!.repeat(40_000));
+    await writeFile(join(root, "Unclosed.xlsx"), zipSync(parts));
+    await assert.rejects(importSpreadsheet(root, project, "Unclosed.xlsx"), /Could not read this workbook/);
+  }
+  const took = performance.now() - start;
+  assert.ok(took < 1500, `refusing took ${Math.round(took)} ms`);
 });
 
 test("uniform number formats reuse S1 columns and ordinary labels stay readable in the source", async () => {
@@ -498,4 +576,44 @@ test("stored widths never reach an agent read, so a very wide sheet stays readab
   const bare = await readSpreadsheet(root, key, undefined, 1, 1);
   assert.equal(JSON.stringify(wide).length, JSON.stringify(bare).length);
   assert.deepEqual(wide.sheets[0].columns, { [columnLetters(2500)]: { format: "0%" } });
+});
+
+test("a chat owns the sheet it imports; a file a person imports and an older sheet have no owner, and opening writes nothing", async () => {
+  const root = await workspace();
+  await writeFile(join(root, "fares.csv"), "Route,Fare\nFerry,12\n");
+  const paseo = { workspaces: { ref: () => ({ refresh: async () => ({}), directory: root, projectId: project }) } };
+  const as = (id: string) => ({ agent: { id, workspaceId: "studio" }, paseo }) as never;
+  const owner = async (key: string) => (await viewSpreadsheet(root, project, key, undefined, 1, 10)).agentId;
+  const [, edit, , tool] = spreadsheetTools;
+  const imported = await tool.execute({ path: "fares.csv" } as never, as("maker"));
+  const { key, revision } = JSON.parse(imported.text!);
+  assert.equal(await owner(key), "maker");
+  const change = (key: string, base: string) =>
+    edit.execute(edit.input.parse({ key, base, ops: [{ op: "set", sheet: "Sheet1", cell: "B2", values: [[14]] }] }) as never, as("helper"));
+  const changed = await change(key, revision);
+  assert.equal(changed.isError, undefined, changed.text);
+  assert.equal(await owner(key), "maker");
+  const source = { type: "spreadsheet" as const, key, artifactId: JSON.parse(imported.text!).artifactId, root, project };
+  assert.equal((await quickLook(source as never, false)).compare, true, "the imported content is a version to compare");
+  const copy = await continueIn(source as never, { root, project }, async () => true);
+  assert.equal(await owner(copy.key), undefined, "a copy starts without an owner, like a design's");
+
+  const { key: mine, artifactId, revision: base } = await importSpreadsheet(root, project, "fares.csv");
+  assert.equal(await owner(mine), undefined);
+  // As an earlier version left it: source files, and a history that names no chat.
+  const log = join(home, "plugin-data/paseo-artifacts", sourceRevision(project), artifactId, "log.json");
+  const manifest = join(await spreadsheetFolder(root, mine), "spreadsheet.json");
+  const before = [await readFile(log, "utf8"), await readFile(manifest, "utf8")];
+  await viewSpreadsheet(root, project, mine, undefined, 1, 10);
+  assert.deepEqual([await readFile(log, "utf8"), await readFile(manifest, "utf8")], before);
+  assert.equal((await change(mine, base)).isError, undefined);
+  assert.equal(await owner(mine), undefined, "editing a sheet doesn't claim it");
+
+  // Made by hand: opening it starts no history.
+  const id = randomUUID();
+  const dir = await spreadsheetFolder(root, "by-hand", true);
+  await writeFile(join(dir, "rows.jsonl"), "");
+  await writeFile(join(dir, "spreadsheet.json"), JSON.stringify({ artifactId: id, title: "Mine", sheets: [{ name: "Rows", file: "rows.jsonl" }] }));
+  assert.equal(await owner("by-hand"), undefined);
+  await assert.rejects(readdir(join(home, "plugin-data/paseo-artifacts", sourceRevision(project), id)), { code: "ENOENT" });
 });
