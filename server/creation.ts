@@ -912,11 +912,14 @@ export function registerCreation(server: PluginServerContext) {
       .describe(
         "Required for replacement. Copy sourceRevision from paseo_artifacts_read. Omit for new screens.",
       ),
-    screen: renderScreen.optional(),
+    // Agents sometimes put source in here and then believe the refusal is about something else.
+    screen: renderScreen
+      .extend({ source: z.string().max(argumentBudget, sizeAdvice).optional().describe("Leave out. source goes beside screen.") })
+      .optional(),
     title: z.string().trim().min(1).max(64).describe("Short design name, not the brief").optional(),
   });
   // Exactly one of html and source, matching the screen's mode.
-  function screenContent({ html, source, screen, controls }: z.infer<typeof renderInput>) {
+  function screenContent({ html, screen, source = screen?.source, controls }: z.infer<typeof renderInput>) {
     if (html !== undefined && source === undefined && screen?.mode !== "component") return html;
     if (html !== undefined || source === undefined || screen?.mode !== "component")
       throw new BoardValidationError(

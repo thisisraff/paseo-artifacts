@@ -4222,6 +4222,23 @@ test("an update refused while the chat writes a document leaves the chat's forma
   assert.equal(format(), "document");
 });
 
+test("an App whose source is inside screen is saved", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const [render] = (await f.open())!;
+  const source = "export default function App() { return <p>Hi</p>; }";
+  // Paseo passes on what the schema keeps.
+  const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component", source };
+  const saved = await render.execute(render.input.parse({ screen, title: "Sales" }), f.context);
+  assert.ok(!saved.isError, saved.text);
+  assert.equal(await readFile(f.file(key, "sales.tsx"), "utf8"), source);
+  assert.doesNotMatch(await readFile(f.file(key, "design.json"), "utf8"), /export default/);
+  // Beside screen is the documented place, so it wins over a copy inside.
+  const both = { screen: { ...screen, id: "two", source: "old" }, source };
+  assert.ok(!(await render.execute(render.input.parse(both), f.context)).isError);
+  assert.equal(await readFile(f.file(key, "two.tsx"), "utf8"), source);
+});
+
 test("an agent saves, reads and patches an App, and a refused one leaves the last in place", async (t) => {
   const f = await setup(t);
   const { key } = await f.start();
@@ -4241,6 +4258,7 @@ export default function App() {
     [{ screen }, /Never both/],
     [{ screen: { ...screen, mode: undefined }, source }, /Never both/],
     [{ screen, source, controls: { accent: "#2563eb", spacing: 16 } }, /controls/],
+    [{ screen: { ...screen, source }, html: page("Both") }, /Never both/],
     [{ screen: { ...screen, id: "map" }, source: 'import "leaflet";' + source }, /Line 1 imports "leaflet"/],
   ] as const) {
     const result = await render.execute(input, f.context);
