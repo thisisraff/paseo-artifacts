@@ -32,6 +32,16 @@ test("the notices credit every package inside the runtime", async () => {
     const { name, version } = JSON.parse(await readFile(join(root, path, "package.json"), "utf8"));
     assert.ok(notices.includes(`${name}@${version}\n`), `Run node scripts/notices.mjs to include ${name}`);
   }
+  // Code copied into those packages, under its own license.
+  for (const text of [
+    "Adapted from clsx v2.1.1.",
+    "Copyright (c) Luke Edwards <luke.edwards05@gmail.com>",
+    "derived from Lodash",
+    "Copyright OpenJS Foundation and other contributors",
+    "https://github.com/mourner/quickselect",
+    "Copyright 2018 Vladimir Agafonkin",
+  ])
+    assert.ok(notices.includes(text), `The notices miss "${text}"`);
 });
 
 test("the runtime can sit in a script element and in Paseo's server bundle", async () => {

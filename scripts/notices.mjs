@@ -16,7 +16,7 @@ for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json"))
   const { name, version, license, author } = JSON.parse(local("package.json"));
   if (version !== entry.version) throw Error("Run npm ci before generating notices.");
   const texts = readdirSync(path)
-    .filter((file) => /^(licen[cs]e|third-party-notices)/i.test(file))
+    .filter((file) => /^(licen[cs]e|notice|third-party-notices)/i.test(file))
     .sort()
     .map(local);
   if (name === "jszip") texts[0] = texts[0].split("\nGPL version 3")[0];
@@ -27,6 +27,13 @@ for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json"))
   if (name === "pako") texts.push(local("lib/zlib/inflate.js").split("\n\n")[1]);
   if (name === "docx")
     texts.push(local("dist/index.mjs").match(/\/\*\*\n\* @license MIT[\s\S]*?\*\//)?.[0]);
+  // Code these copied from elsewhere, and its license, are only named in the source.
+  if (name === "recharts") texts.push(local("es6/util/clsx.js").match(/\/\*![\s\S]*?\*\//)?.[0]);
+  if (name === "d3-array")
+    texts.push(
+      local("dist/d3-array.js").match(/\/\/ Based on .*quickselect\n\/\/ ISC license.*/)?.[0],
+      "ISC License\n\n" + texts[0].slice(texts[0].indexOf("Permission to use")),
+    );
   if (!license || !texts.length || texts.some((text) => !text?.trim()))
     throw Error("Missing license for " + path);
   sections.push([name + "@" + version + "\n" + license, ...texts.map((text) => text.trim())].join("\n\n"));
