@@ -142,7 +142,7 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 
 The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.
 
-Previews share a browser process, so one frozen App would block all others, even from a hidden tab. The studio sends a running App `app-ping` every 2 seconds and removes it after about 4 seconds without an answer. The next preview then waits in `client/recovery.web.tsx` until the process is free.
+Previews share a browser process, so one frozen App would block all others, even from a hidden tab. The studio sends a running App `app-ping` every second and removes it once the first unanswered ping is 4 seconds old. An App can work for up to 4 seconds at a time, and a frozen one goes after 4 to 5. The next preview then waits in `client/recovery.web.tsx` until the process is free.
 
 The frame reports a problem as `{type: "app-error"}`. App code can forge that message, so `shared/app-error.ts` checks its shape and size and accepts one report of each kind per run.
 

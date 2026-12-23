@@ -24,9 +24,10 @@ import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 const startLimit = 6000;
-// How often a running App is asked for a sign of life, and how long it may stay silent.
-const beat = 2000;
-const silence = 3500;
+// A running App is asked for a sign of life every second. It is stopped after leaving four
+// questions unanswered, so it may always work for 4 seconds.
+const beat = 1000;
+const unansweredLimit = 4;
 type Theme = CanvasProps["theme"];
 type PreviewProps = {
   page: Page;
@@ -275,24 +276,29 @@ export function Running({
   // oxlint-enable react-hooks/exhaustive-deps
   // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
   const frame = useRef<HtmlFrameHandle>(null);
-  const heard = useRef(0);
+  const unanswered = useRef(0);
   const hung = useRef(app?.hung);
   hung.current = app?.hung;
   const watched = !!app && (phase === "running" || phase === "script");
   useEffect(() => {
     if (!watched) return;
-    const ask = () => frame.current?.postMessage({ type: "app-ping" });
-    let last = (heard.current = performance.now());
-    ask();
-    const timer = setInterval(() => {
+    unanswered.current = 0;
+    let last = performance.now();
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = () => {
       const now = performance.now();
       // This page was held up itself, such as after sleep, so answers may be waiting too.
-      if (now - last > beat + 1000) heard.current = now;
+      // A hidden browser tab runs this every 2 seconds at worst until it is throttled further.
+      if (now - last > 2 * beat + 500) unanswered.current = 0;
       last = now;
-      if (now - heard.current > silence) hung.current?.();
-      else ask();
-    }, beat);
-    return () => clearInterval(timer);
+      if (unanswered.current === unansweredLimit) return hung.current?.();
+      unanswered.current++;
+      frame.current?.postMessage({ type: "app-ping" });
+      // Not an interval, which would shorten the next wait after a late one.
+      timer = setTimeout(ask, beat);
+    };
+    ask();
+    return () => clearTimeout(timer);
   }, [watched]);
   const run = () =>
     set((current) =>
@@ -327,7 +333,7 @@ export function Running({
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (mounted.current && app) {
-            heard.current = performance.now();
+            unanswered.current = 0;
             if (appSignal(message) === "app-started") run();
             app.message(message);
           }

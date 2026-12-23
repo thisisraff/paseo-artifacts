@@ -78,6 +78,26 @@ export default function App() {
   return <main data-art-id="app"><h1 data-art-id="title">Still fine</h1><button data-art-id="go" ${button}>Go</button></main>;
 }
 `;
+// Counts pings in its title, so a click can be timed against them.
+const worker = `import { useEffect, useState } from "react";
+const work = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end); };
+export default function App() {
+  const [runs, setRuns] = useState(0);
+  useEffect(() => {
+    let pings = 0;
+    const count = (event: MessageEvent) => { if (event.data?.type === "app-ping") document.title = String(++pings); };
+    addEventListener("message", count);
+    return () => removeEventListener("message", count);
+  }, []);
+  return (
+    <main data-art-id="app">
+      <h1 data-art-id="title">Worked {runs} times</h1>
+      <button data-art-id="long" onClick={() => { work(3000); setRuns(runs + 1); }}>Work 3 s</button>
+      <button data-art-id="stuck" onClick={() => { work(6000); setRuns(runs + 1); }}>Freeze 6 s</button>
+    </main>
+  );
+}
+`;
 const loop = `export default function App() { let i = 0; while (true) { i++; } return <p>{i}</p>; }
 `;
 
@@ -164,6 +184,7 @@ try {
   await save("Broken app", broken);
   await save("Hostile app", hostile);
   await save("Loop app", budget("Before the loop"));
+  await save("Working app", worker);
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
   await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
@@ -504,6 +525,31 @@ try {
     await frame.getByText("Still fine").waitFor({ timeout: 25000 });
     await alert.waitFor({ state: "detached" });
     return "banner over the last still, and Restart runs it again";
+  });
+  await check("an App may work for 3 seconds, and one frozen for longer goes after about 5", async () => {
+    await open("Working app");
+    await frame.getByText("Worked 0 times").waitFor();
+    const inner = await (await page.locator('iframe[data-testid="interactive-preview"]').elementHandle()).contentFrame();
+    const press = async (name, offset) => {
+      const { x, y } = await frame.getByRole("button", { name }).boundingBox();
+      const pings = await inner.title();
+      await inner.waitForFunction((n) => document.title !== n, pings, { polling: 20 });
+      await page.waitForTimeout(offset);
+      // The App answers no click while it works, so don't wait for it.
+      void page.mouse.click(x + 5, y + 5).catch(() => {});
+    };
+    const offsets = [50, 300, 550, 800, 1200, 1700];
+    for (const [i, offset] of offsets.entries()) {
+      await press("Work 3 s", offset);
+      await frame.getByText(`Worked ${i + 1} times`).waitFor({ timeout: 8000 });
+      assert.equal(await alert.count(), 0);
+    }
+    await press("Freeze 6 s", 300);
+    const started = Date.now();
+    await alert.getByText("The App stopped responding").waitFor({ timeout: 9000 });
+    const seconds = (Date.now() - started) / 1000;
+    assert.ok(seconds > 4 && seconds < 5.6, `stopped after ${seconds} s`);
+    return `${offsets.length} clicks of 3 s kept their count, and the frozen one stopped after ${seconds.toFixed(1)} s`;
   });
   await check("an App that freezes behind a tab stops quietly, and others still open", async () => {
     await open("Later loop app");
