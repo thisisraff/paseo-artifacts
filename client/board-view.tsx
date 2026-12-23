@@ -79,7 +79,7 @@ function BoardPicker({ boards, index, onStep, loading, theme }: BoardViewProps) 
 // Native readers only accept a validated capture from the read-only RPC.
 type Slide = { slide: Snapshot } & (
   | { still: ComponentType<{ capture: Snapshot; height: string }> }
-  | { onMessage: (message: unknown) => void }
+  | { onMessage: (message: unknown) => void; onReady: () => void }
 );
 
 export function BoardView(props: BoardViewProps | Slide) {
@@ -88,6 +88,7 @@ export function BoardView(props: BoardViewProps | Slide) {
   const slide = "slide" in props ? props.slide : undefined;
   const Still = "still" in props ? props.still : undefined;
   const onMessage = "onMessage" in props ? props.onMessage : undefined;
+  const onReady = "onReady" in props ? props.onReady : undefined;
   const c = reader?.theme.colors;
   const scroll = useRef<ScrollView>(null);
   const [width, measure] = useState(0);
@@ -129,7 +130,10 @@ export function BoardView(props: BoardViewProps | Slide) {
           if (mounted.current) onMessage(message);
         })
       }
-      onLoad={() => setStatus("ready")}
+      onLoad={() => {
+        onReady?.();
+        setStatus("ready");
+      }}
       onError={({ type }) => {
         if (!onMessage || type !== "message") setStatus("failed");
       }}

@@ -10,7 +10,7 @@ import {
 import { HtmlFrame, Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { savePoster } from "../shared/poster";
-import { LiveSlot } from "./recovery.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
 import {
   interactiveDocument,
@@ -226,7 +226,11 @@ export function usePlayback(
       }}
     >
       <LiveSlot zoom={zoom} stop={set} key={JSON.stringify([id, revision, attempt, preview])}>
-        <Running page={page} address={ref} phase={phase} set={set} theme={theme} exit={exit} />
+        <HoldLoad>
+          {(ready) => (
+            <Running {...{ page, address: ref, phase, set, theme, exit, ready }} />
+          )}
+        </HoldLoad>
       </LiveSlot>
     </div>
   );
@@ -240,7 +244,12 @@ function Running({
   theme,
   phase,
   set,
-}: PreviewProps & { phase: Phase; set: React.Dispatch<React.SetStateAction<Phase>> }) {
+  ready,
+}: PreviewProps & {
+  phase: Phase;
+  set: React.Dispatch<React.SetStateAction<Phase>>;
+  ready: () => void;
+}) {
   const c = theme.colors;
   const [started] = useState(() => performance.now());
   const [instance] = useState(() => crypto.randomUUID());
@@ -301,15 +310,16 @@ function Running({
         }}
         csp={closed}
         fill
-        onLoad={() =>
+        onLoad={() => {
+          ready();
           set((current) =>
             current !== "starting"
               ? current
               : performance.now() - started >= startLimit
                 ? "timeout"
                 : "running",
-          )
-        }
+          );
+        }}
         onError={({ type }) => {
           if (mounted.current && type !== "message") set(type);
         }}

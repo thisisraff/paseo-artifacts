@@ -13,7 +13,7 @@ import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
 import { interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
-import { LiveSlot } from "./recovery.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
 export function usePresentation(boards: Page[], at: number, style: CSSProperties) {
   // Keep a fixed running order. Neither stepping nor exit changes the editor's selection.
@@ -220,12 +220,14 @@ function display({ id, width, height, html, error, mode }: Page, move: (key: str
     const key = receive(message);
     if (key) move(key);
   };
+  const live = interactiveDocument(script + html);
   return (
     <Session key={id}>
-      <BoardView
-        slide={{ width, height, html: interactiveDocument(script + html) }}
-        onMessage={onMessage}
-      />
+      <HoldLoad key={live}>
+        {(ready) => (
+          <BoardView slide={{ width, height, html: live }} onMessage={onMessage} onReady={ready} />
+        )}
+      </HoldLoad>
     </Session>
   );
 }
