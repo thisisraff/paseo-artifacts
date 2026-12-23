@@ -315,6 +315,13 @@ test("!important on an animated shape is named instead of drawn wrong", async ()
     shape(".a{animation:fade 1s forwards}", 'style="visibility:hidden !important"'),
   ])
     assert.equal(await refusal(source), "!important on an animated shape", source);
+  // Any value the keyframes change: a browser keeps the important red.
+  const paint = "@keyframes paint{to{fill:blue}}.a{animation:paint 1s forwards}";
+  assert.equal(await refusal(shape(paint, 'style="fill:red!important"')), "!important on an animated shape");
+  assert.equal(await image(shape(paint, 'style="fill:red"')), await image(shape("", 'style="fill:blue"')));
+  // Important rules for reduced motion never apply to the picture, so it is drawn as it ends.
+  const calm = "@media (prefers-reduced-motion: reduce){.a{animation:none!important;opacity:1!important}}";
+  assert.equal(await image(shape(calm + ".a{opacity:0;animation:fade 1s forwards}")), await image(shape("")));
   // Without an animation it is drawn as before.
   await image(shape("", 'style="opacity:.5!important"'));
 });

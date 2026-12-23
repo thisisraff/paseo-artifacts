@@ -285,6 +285,9 @@ function supported(svg, handwritten) {
         if (names.some((word) => !still.test(word))) for (const name of ["opacity", "visibility"]) unsure.add(name);
         continue;
       }
+      // An important value of anything the keyframes change wins over them in a browser.
+      if (all.some((item) => frame.changes.includes(property(item)) && /!\s*important\s*$/i.test(item.text)))
+        refuse("!important on an animated shape");
       if (stays) last.push(...frame.last);
       else for (const name of frame.changes) if (maybe.test(name)) unsure.add(name);
     }
