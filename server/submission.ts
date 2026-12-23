@@ -37,10 +37,11 @@ const named = "names what to make (a mockup, logo concepts, diagram, plan, repor
 const instead = "even if it's short, not as loose files or a chat answer";
 const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
 const pictures = `Draw logos, icons and illustrations yourself as inline SVG, unless the user wants a photo, a painting or a generated picture. A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved. Name an artifact by its title in bold, never as a link.`;
+const look = `A design or deck isn’t finished when it’s saved: call ${checkName}, open every picture it names with your image viewing tool and fix what looks wrong, all before you reply.`;
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
-const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${never}`;
+const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${look} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
-const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${pictures} ${never}`;
+const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${pictures} ${look} ${never}`;
 
 const again = "Follow each fix now. Leave out or replace only what isn’t allowed, keep everything else, send it again and tell the user what you changed.";
 const notMade = "Nothing was saved, so the user has nothing yet. " + again;
@@ -144,7 +145,7 @@ async function requireValid(input: z.infer<typeof createInput>) {
   if (problems.length) throw new InvalidChanges(problems);
 }
 const unchecked: Record<StoredFormat, string> = {
-  design: `not checked: the HTML follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Otherwise tell the user that you haven’t seen it`,
+  design: `not checked, so not finished: the HTML follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Only if there’s no preview, tell the user that you haven’t seen it`,
   document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
@@ -156,10 +157,10 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
   async function describe(at: Place, type: StoredFormat, key: string, saved?: string) {
     const state = await adapters[type].describe(at, key);
     return {
+      preview: unchecked[type], // First, or an agent stops at the saved state.
       artifact: type + "/" + key, ...state,
       // Someone may have edited it since this save. Only the saved revision is the agent's own.
       revision: saved ?? state.revision,
-      preview: unchecked[type],
       open: opensHint(state.title),
     };
   }
@@ -403,14 +404,17 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         drawn.set(address, done);
         if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const notChecked = all.filter((screen) => !done.has(screen));
+        const shown = result.checked.flatMap(({ image }) => image ?? []);
         return {
-          ...validated, ...(!notChecked.length && { status: "preview-checked" }), screens: result.checked,
-          ...(notChecked.length && { notChecked }),
-          next: (result.checked.some(({ image }) => image)
-            ? "Open each image at exactly that path with your image viewing tool and look at it. It isn’t part of this reply, and file searches skip its hidden folder. This status only says that it was drawn from this revision, not that it looks right."
+          // First, or an agent takes the status for the end of it.
+          next: (shown.length
+            ? `Not finished: the pictures are drawn, but nobody has looked at them yet. Before you reply, open ${shown.length > 1 ? `all ${shown.length} images` : "the image"} at exactly the path given, with your image viewing tool. It isn’t part of this reply, and file searches skip its hidden folder.`
             : "No screen could be drawn, so nobody has seen it.") +
             (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
             (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
+          ...validated,
+          status: notChecked.length ? validated.status : "preview-checked",
+          screens: result.checked, ...(notChecked.length && { notChecked }),
         };
       }, "Nothing changed."),
   });

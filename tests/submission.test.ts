@@ -557,11 +557,12 @@ test("a check gives full paths to open, and forgets a screen that fails later on
   assert.equal(first.status, "preview-checked", JSON.stringify(first));
   assert.ok(first.screens[0].image.startsWith(join(c.directory, "artifacts/.previews/")), first.screens[0].image);
   await stat(first.screens[0].image);
-  assert.match(first.next, /image viewing tool.*searches skip/);
+  assert.equal(Object.keys(first).indexOf("next"), 1, "the instruction comes before the status");
+  assert.match(first.next, /nobody has looked.*open the image.*image viewing tool.*searches skip/);
   process.env.TZ = "Asia/Tokyo";
   const later = await c.call(check, input);
   assert.deepEqual([later.status, later.notChecked, later.screens[0].status], ["validated", ["one"], "failed"]);
-  assert.doesNotMatch(later.next, /[Oo]pen each image/);
+  assert.doesNotMatch(later.next, /image viewing tool/);
 });
 
 test("an overflow warning names tools that the chat has", async (t) => {
@@ -834,6 +835,7 @@ test("a refusal says to go on, and a picture drawn in the chat doesn't count as 
   assert.match(empty.next, /as it was/);
   const policy = c.session().appendSystemPrompt.join("\n");
   assert.match(policy, /Draw logos.*inline SVG.*never as a link/s);
+  assert.match(policy, /isn’t finished when it’s saved.*paseo_artifacts_check.*open every picture/);
   assert.match(policy, /picture you generate.*isn’t an artifact.*Copy.*paseo_artifacts_import_image/s);
   const { guide } = await c.call(inspect, { guide: format });
   assert.match(guide, /copy its file into the workspace/);
