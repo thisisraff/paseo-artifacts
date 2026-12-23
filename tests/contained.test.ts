@@ -211,6 +211,19 @@ test("a live board that navigates itself is stopped before a request or a call l
   }
 });
 
+test("a blocked link says it failed once it is in the page, as in a browser", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard, requests } = await run(`
+    const make=()=>{const l=document.createElement("link");l.rel="stylesheet";l.href=url+"x";return l};
+    const early=make();early.onerror=()=>say("early");
+    const late=make();
+    setTimeout(()=>{late.addEventListener("error",()=>say("late"));document.head.append(late);
+      setTimeout(()=>say("done"),100)},100)`, "page: done");
+  assert.deepEqual(heard.filter((x) => x.startsWith("page:")), ["page: late", "page: done"]);
+  assert.deepEqual(requests, []);
+});
+
 test("a live board can't claim to be ready before it has loaded", async (t) => {
   const run = await lab(t);
   if (!run) return;
@@ -255,7 +268,7 @@ test("an App runs and answers in the shell, and nothing it draws or does gets ou
     assert.ok(code, problem);
     return appPage(appRuntime().text, code);
   };
-  const [drawn, left] = await Promise.all([
+  const [drawn, left, styled] = await Promise.all([
     run("", "page: Ferries 16px 0 0 undefined refused", { type: "app-ping" }, app(
       `<link rel="prerender" href={url} /><link rel="preconnect" href={url} /><img src={url} />
        <iframe srcDoc={calls} /><object data="about:blank" /><embed src="about:blank" />
@@ -268,8 +281,15 @@ test("an App runs and answers in the shell, and nothing it draws or does gets ou
       }, 500)`,
     )),
     run("", leftMessage, undefined, app("", `setTimeout(() => { location.href = url + "left"; }, 100)`)),
+    // React waits for these before it draws anything.
+    run("", "page: drew", undefined, app(
+      `<link rel="stylesheet" precedence="default" href={url + "a.css"} /><link rel="stylesheet" precedence="high" href={url + "b.css"} />`,
+      `say("drew")`,
+    )),
   ]);
-  for (const { requests, packets } of [drawn, left]) assert.deepEqual([requests, packets], [[], 0]);
+  assert.ok(styled.heard.includes("page: drew") && !styled.heard.includes("app-empty"), styled.heard.join());
+  assert.ok(styled.heard.some((x) => /^app-error External stylesheets aren’t available in an App\. Use Tailwind classes instead of http.*a\.css/.test(x)), styled.heard.join());
+  for (const { requests, packets } of [drawn, left, styled]) assert.deepEqual([requests, packets], [[], 0]);
   for (const line of ["app-ready", "app-started", "app-pong", "page: Ferries 16px 0 0 undefined refused"])
     assert.ok(drawn.heard.includes(line), `${line} in ${drawn.heard.join()}`);
   assert.ok(!drawn.heard.includes(leftMessage));

@@ -162,7 +162,7 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
 - Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
-- An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
+- An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements that report `error` once they’re in the page, because React waits for a stylesheet before it draws. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
 ### Errors
 
@@ -175,6 +175,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 | What failed | What the studio shows |
 | --- | --- |
 | A click handler or promise | The App keeps running under a banner |
+| A stylesheet React waits for | The App draws without it, under a banner that points to Tailwind |
 | Rendering, after something was drawn | The last screen, dimmed, under a banner |
 | The first version | An empty state that points to **Fix with agent** and **Code** |
 | A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |

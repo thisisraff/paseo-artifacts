@@ -193,6 +193,10 @@ try {
   await save("Loop app", budget("Before the loop"));
   await save("Working app", worker);
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
+  await save("Styled app", `export default function App() {
+  return <main data-art-id="app"><link rel="stylesheet" precedence="default" href="http://127.0.0.1:${listener.address().port}/font.css" /><h1 data-art-id="title">Drawn anyway</h1></main>;
+}
+`);
   await save("Leaving app", freezer(`onClick={() => { location.href = "http://127.0.0.1:${listener.address().port}/left"; }}`));
   await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
@@ -379,6 +383,15 @@ try {
       seen.push(value);
     }
     return seen.join(", ") + ": " + (await alert.innerText()).replace(/\s+/g, " ");
+  });
+  await check("an App with an external stylesheet still draws, and says what to use instead", async () => {
+    await open("Styled app");
+    await frame.getByText("Drawn anyway").waitFor({ timeout: 5000 });
+    await alert.getByText("External stylesheets aren’t available in an App. Use Tailwind classes").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    assert.equal(hits, 0);
+    await shot("stylesheet");
+    return (await alert.innerText()).replace(/\s+/g, " ");
   });
   await check("throwing nothing still says something", async () => {
     await open("Speechless app");
