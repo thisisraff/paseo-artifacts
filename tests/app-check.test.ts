@@ -102,3 +102,60 @@ test("nesting that is too deep is refused with that reason", async () => {
     await writeFile(file, app("<p>Hi</p>"));
   }
 });
+
+test("names nobody defined are refused, all at once", async () => {
+  const problem = async (source: string) => (await checkApp(source)).problem;
+  assert.equal(
+    await problem(`import { useState } from "react";
+import { BarChart } from "recharts";
+const rows = [{ cost: 1 }];
+function Row() { const local = 1; return <li>{local}</li>; }
+export default function App() {
+  const [n, setN] = useState(totl);
+  return <main onClick={() => setN(n + 1)}><BarChart data={rows}><Bar dataKey="cost" /></BarChart>
+    <Row />{local}{totl}</main>;
+}`),
+    "Not defined: totl (line 6, line 8), Bar (line 7), local (line 8). Define or import each one, or correct its name.",
+  );
+  assert.match((await problem("export default () => { const [n] = React.useState(0); return n; };"))!, /^Not defined: React \(line 1\)/);
+  assert.match((await problem("const a = 1;\nexport default () => ({ a, b }).a;"))!, /^Not defined: b \(line 2\)/);
+});
+
+test("every way to define a name passes", async () => {
+  const source = `import React, { useState as state, type ReactNode } from "react";
+import * as R from "recharts";
+enum Color { Red, Blue = 4 }
+type Props<T = Missing> = { children?: ReactNode; row: T };
+interface Later { of: Unknown }
+declare const fromElsewhere: number;
+class Box<T> extends Map<string, T> { size2 = 1; static kind = Color.Red; #hidden = 2; get area() { return this.#hidden + Box.kind; } }
+function outer(x: number, [y, { z = x }]: any = [1, {}], ...more: number[]) {
+  for (var early = 0, late = 1; early < 2; early++) late += early;
+  for (var last of more) if (last) break;
+  console.log(early, late, last);
+  loop: for (let i = 0, j = 1; i < x; i++) { if (i > j) break loop; else continue loop; }
+  return typeof nowhere === "undefined" ? arguments.length : y + z + more.length + hoisted;
+  var hoisted = 1;
+}
+const again = function self(n: number): number { return n ? self(n - 1) : 0; };
+const Named = class Inner { static make() { return new Inner(); } };
+const grab = async ({ a: { b = 1 } = {}, "c-d": e, ...rest }: any) => { try { await b; } catch (error) { console.log(error, e, rest); } catch2(); };
+function catch2() { switch (1 as number) { case 1: { let only = 2; return only; } default: return Math.max(1); } }
+function* steps() { yield* [1]; }
+const tag = (parts: TemplateStringsArray, ...rest: unknown[]) => \`\${parts[0]}\${rest.map((r) => \`\${r}\`)}\`;
+export const helper = () => { for (const [k, v] of Object.entries({ a: 1 })) if (v) return k; };
+export const memo = React.memo(function Memo({ children }: Props) { return <>{children}</>; });
+let count = 0;
+export default function App({ row = "x" as string }: Partial<Props<string>>) {
+  const [n, setN] = state<number>(0);
+  const spread = { n, count };
+  const Chart = R.BarChart;
+  React.useEffect(() => { const timer = window.setTimeout(() => setN((old) => old + (count += 1)), 10); return () => clearTimeout(timer); }, []);
+  return <main {...spread} aria-label={tag\`a\${n}\`} style={{ color: "red" }}>
+    <Chart data={[]} /><R.Tooltip content={({ payload, label }) => <b>{label}{payload?.length}</b>} />
+    {[1, 2].map((item, i) => <li key={i} onClick={(event) => { event.preventDefault(); outer(item); grab({}); }}>{item}</li>)}
+    {helper()}{again(1)}{String(Named)}{[...steps()]}{new Box().area}{row}{new Intl.NumberFormat("en").format(NaN)}{localStorage && crypto.randomUUID()}
+  </main>;
+}`;
+  assert.equal((await checkApp(source)).problem, undefined);
+});

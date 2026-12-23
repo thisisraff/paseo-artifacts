@@ -116,10 +116,11 @@ Agents pass `source` instead of `html` to the render tool and change it with exa
 - imports other than `react` and `recharts`
 - names that `react` or `recharts` don’t export, with the list of names they do
 - a missing default export
+- names that are used but never defined, all in one message with their lines
 - source over 100,000 characters, about what one tool call can carry
 - code nested so deep that the parser runs out of stack, or that takes over 2 seconds to check
 
-It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored.
+The check for undefined names uses the scopes Sucrase already records and the browser names in `exports.json`, which come from TypeScript’s library files. It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored.
 
 A board can’t switch between HTML and App, because Undo restores contents but never adds or removes a file. Apps have no slides, controls or element edits.
 

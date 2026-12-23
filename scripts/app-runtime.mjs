@@ -1,7 +1,7 @@
 // Builds the one file every App runs on: React, Recharts and Tailwind's browser build.
 // Also builds the worker that checks an App before it is saved or opened.
 // Run node scripts/app-runtime.mjs after npm ci, then node scripts/notices.mjs.
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -19,7 +19,18 @@ async function exportNames() {
     const module = await import(name);
     names[name] = Object.keys(module.default ?? module).filter((key) => !key.startsWith("__")).sort();
   }
+  names.globals = await globalNames();
   return JSON.stringify(names, null, 2) + "\n";
+}
+// What a browser defines by itself, from TypeScript's own list.
+async function globalNames() {
+  const lib = join(root, "node_modules/typescript/lib");
+  const files = (await readdir(lib)).filter((file) => /^lib\.(dom|es\d+)(\..*)?\.d\.ts$/.test(file));
+  const found = new Set(["Iterator", "arguments", "async", "exports", "globalThis", "module", "require", "undefined"]);
+  for (const file of files)
+    for (const [, name] of (await readFile(join(lib, file), "utf8")).matchAll(/^declare (?:var|let|const|function|class|namespace) (\w+)/gm))
+      found.add(name);
+  return [...found].sort();
 }
 
 export async function buildCheck() {
