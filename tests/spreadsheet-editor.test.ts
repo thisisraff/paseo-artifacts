@@ -66,6 +66,7 @@ async function studio(t: TestContext) {
     agents: { ref: () => agent },
   };
   contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: (name: string, handler: Function) => {
       hooks[name] = handler;
       return () => {};
@@ -373,6 +374,8 @@ test("a chat opened before spreadsheets existed already has their tools, so Ask 
   t.after(() => rm(empty, { recursive: true, force: true }));
   const before = await f.open(empty);
   assert.deepEqual(before.tools.map((tool: { name: string }) => tool.name), [
+    "paseo_artifacts_create",
+    "paseo_artifacts_inspect",
     "paseo_artifacts_read_spreadsheet",
     "paseo_artifacts_edit_spreadsheet",
     "paseo_artifacts_export_spreadsheet",

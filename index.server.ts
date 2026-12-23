@@ -6,7 +6,10 @@ import { listGallery } from "./shared/gallery";
 import { browse, archiveCards } from "./server/gallery-marks";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
-import { registerCreation } from "./server/creation";
+import { registerCreation, type Job } from "./server/creation";
+import { withSubmissionTools } from "./server/submission";
+import { consent } from "./server/consent";
+import { creating } from "./shared/settings";
 import { registerSpreadsheets, withSpreadsheetTools } from "./server/spreadsheet-tools";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { operations } from "./server/formats";
@@ -41,7 +44,9 @@ export default function contribute(server: PluginServerContext) {
       throw Error("Workspace unavailable.");
     return readBoard(workspace.directory, key, index);
   });
-  const dispose = registerCreation(withSpreadsheetTools(server));
+  const active = new Map<string, Job>();
+  const permission = consent(server.registerSettings(creating));
+  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server), permission, active), active);
   registerSpreadsheets(server);
   const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
     // Paseo 0.22 sends null for a workspace without a project, which the 0.21 types don't have.

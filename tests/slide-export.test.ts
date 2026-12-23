@@ -123,6 +123,7 @@ async function fixture() {
   const paseo = { workspaces: { ref: () => workspace } };
   let send!: (input: RpcInput<typeof exportDeck>) => Promise<RpcOutput<typeof exportDeck>>;
   const dispose = contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook() {
       return () => {};
     },

@@ -43,6 +43,7 @@ test("the bundled plugin loads IronCalc and answers a spreadsheet tool call", as
   await writeLisbonBudget(root, 20);
   const hooks: Record<string, Function> = {};
   module.exports.default({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: (name: string, handler: Function) => ((hooks[name] = handler), () => {}),
     handle: () => {},
   });

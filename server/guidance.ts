@@ -2,7 +2,7 @@ export const targetGuide =
   "If the user names a different design than the attached one, do not patch the attached one. Call paseo_artifacts_read with design set to the exact name the user gave for instructions on how to open it. Never infer a design from matching board text. A rename of this same artifact is not a different design: if the user refers to its previous name and read succeeds, continue the requested edit using the returned key.";
 export const slideGuide =
   'For a deck read id with summary:true. For speaker notes or order, patch design and id with deckRevision (not sourceRevision) as baseRevision and a single op {op:"notes",text:"plain text up to 2000 characters"} or {op:"moveSlide",to:1} (one-based position).';
-const revisionGuide =
+export const revisionGuide =
   "These tools only access the attached design. For any named design, first call paseo_artifacts_read with design set to the user's exact name, omitting id. " +
   targetGuide +
   " After saving, tell the user which design and workspace you changed. For EVERY edit to an existing board first use paseo_artifacts_read with id and summary:true, element (a source data-art-id), or find (visible text). For HTML use paseo_artifacts_patch with design (the user’s exact requested name, or the attached key when unnamed), id, sourceRevision as baseRevision, and ops. Do not resend the board. Preserve every pinned data-art-id. Use render only for new boards or complete rewrites that fit. Never send over 101376 UTF-8 bytes of JSON arguments including escapes.";

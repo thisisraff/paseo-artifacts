@@ -135,7 +135,7 @@ export const startLimit = 30_000;
 const hangLimit = 180_000;
 // Paseo drops a plugin request after 30 seconds. By then the form needs its answer.
 const answerLimit = 20_000;
-type Job = z.infer<typeof binding> & {
+export type Job = z.infer<typeof binding> & {
   revising: boolean;
   batch: string;
   receipt?: string;
@@ -407,7 +407,7 @@ async function otherArtifact(
   return (await archived()).some(item => item.title === requested);
 }
 
-export function registerCreation(server: PluginServerContext) {
+export function registerCreation(server: PluginServerContext, active = new Map<string, Job>()) {
   async function checkName(
     paseo: AgentToolContext["paseo"], root: string, key: string, title: string, requested?: string,
   ) {
@@ -443,7 +443,6 @@ export function registerCreation(server: PluginServerContext) {
     return artifactModels(paseo, root, input.format);
   });
   const jobs = new Map<string, Job>();
-  const active = new Map<string, Job>();
   const starting = new Set<string>();
   // Metadata describes the next launch. It can outlive a failed reload or be
   // changed on a plain chat whose current provider session has no tools.

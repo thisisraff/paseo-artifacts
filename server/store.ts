@@ -6,7 +6,7 @@ import { inferControls } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
-import { manifestSchema, type Controls } from "../shared/design";
+import { manifestSchema, type Controls, type screenSchema } from "../shared/design";
 import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
@@ -22,14 +22,16 @@ import { available, commit, discardCreated, version, type Files } from "./revisi
 export { ChangedDesign, read, sourceRevision, designRoot } from "./files";
 
 const placeholder = "<!doctype html><html><body></body></html>";
+const designKey = (title: string, suffix: string) =>
+  (title
+    .toLowerCase()
+    .slice(0, 44)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "design") +
+  "-" +
+  suffix;
 export async function initialize(root: string, title: string, project = root, owner?: string, kind?: "deck") {
-  const prefix =
-    title
-      .toLowerCase()
-      .slice(0, 44)
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "design";
-  const key = prefix + "-" + randomUUID().slice(0, 8);
+  const key = designKey(title, randomUUID().slice(0, 8));
   const dir = await folder(root, key, true);
   const artifactId = randomUUID();
   const raw = JSON.stringify(
@@ -53,6 +55,35 @@ export async function initialize(root: string, title: string, project = root, ow
     {},
     { "first.html": placeholder, "design.json": raw },
   );
+  return key;
+}
+
+export type NewScreen = Omit<z.infer<typeof screenSchema>, "title"> & { title?: string; html: string };
+// A complete design in one save. It appears with all its screens or not at all.
+export async function createDesign(
+  root: string,
+  project: string,
+  suffix: string,
+  { title, owner, controls, screens }: { title: string; owner: string; controls?: Controls; screens: NewScreen[] },
+) {
+  const files: Files = {};
+  const boards = screens.map(({ html, ...screen }) => {
+    const file = screen.id + ".html";
+    files[file] = html;
+    const links = validateBoard(html, undefined, undefined, screen.mode);
+    return { ...screen, file, links, sourceRevision: sourceRevision(html) };
+  });
+  const artifactId = randomUUID();
+  const design = manifestSchema.parse({ artifactId, title, owner, controls, boards });
+  files["design.json"] = designFile.write(design, 2);
+  const key = designKey(title, suffix);
+  const dir = await folder(root, key, true);
+  try {
+    await commit(dir, project, root, artifactId, "agent", {}, files);
+  } catch (error) {
+    await rmdir(dir).catch(() => {});
+    throw error;
+  }
   return key;
 }
 

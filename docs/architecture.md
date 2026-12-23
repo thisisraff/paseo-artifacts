@@ -16,6 +16,17 @@ Register the editor with `addWorkspacePanel`. Use one stable panel identity per 
 
 For **Ask**, resolve the intended agent’s native composer by ID with `useComposers`. Add removable selection context and focus that composer. Preserve its existing draft. Keep the agent tab as the sole conversation UI.
 
+## From an ordinary chat
+
+Paseo attaches tools only when a chat opens, so every interactive workspace chat gets the create and inspect tools from `server/submission.ts` then. No brief, Ask or reload is needed.
+
+- **Create** sends a complete design with a request ID chosen by the agent. All its screens are saved together or not at all. A rejected call lists each problem with a code, screen, line, explanation and fix.
+- The chat ID and request ID decide the end of the folder name. Repeating a request finds that folder again, including after a restart, and never writes over later edits.
+- **Inspect** lists the workspace’s designs, or reads the one whose artifact ID it’s given. Nothing falls back to the latest artifact.
+- `board.ts` holds one set of HTML rules. Editing stops at the first broken rule. Create collects them all.
+- A saved result says that its appearance wasn’t checked. Passing the rules says nothing about how a page looks.
+- With automatic creation off, a valid create call saves nothing until the user has replied to the offer.
+
 ## Workspace files
 
 Use one `artifacts/` root under the selected workspace. For a trip example, the intended layout is
@@ -52,8 +63,8 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 - The manifest `paseo-plugin.json` identifies the plugin as `paseo-artifacts`. Its store is `$PASEO_HOME/plugin-data/paseo-artifacts/`. Preserve artifact IDs, project and workspace hashes, `log.json`, `objects/`, `archived/` markers and `personal.json`.
 - The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
-- The agent tool prefix is `paseo_artifacts_`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
-- Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
+- The agent tool prefix is `paseo_artifacts_`. Every interactive workspace chat has `paseo_artifacts_create` and `paseo_artifacts_inspect`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
+- Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Paseo stores the plugin’s host setting `creating` with its value `automatic`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
 
 ## Revisions and storage
 

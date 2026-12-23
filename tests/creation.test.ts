@@ -23,6 +23,9 @@ import {
   type ModelOption,
 } from "../shared/creation";
 
+// Every interactive workspace chat has these, with or without a brief.
+const anyChat = ["paseo_artifacts_create", "paseo_artifacts_inspect"];
+const toolNames = (tools?: { name: string }[]) => tools?.map((tool) => tool.name);
 async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent") {
   const directory = sharedDirectory ?? await mkdtemp(join(tmpdir(), "brief-test-"));
   if (!sharedDirectory) t.after(() => rm(directory, { recursive: true, force: true }));
@@ -171,6 +174,7 @@ async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent"
   };
   const install = () =>
     contribute({
+      registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
       addHook(name: string, handler: Function) {
         hooks[name] = handler;
         return () => {};
@@ -348,7 +352,7 @@ async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent"
 test("only submitted library briefs create an agent, with scoped tools and a rendered board", async (t) => {
   const f = await setup(t);
   assert.equal(f.created(), 0);
-  assert.equal(await f.open(), undefined);
+  assert.deepEqual(toolNames(await f.open()), anyChat);
   const { key } = await f.start();
   const metadata = f.agent.metadata as Record<string, unknown>;
   assert.equal(metadata["paseo-artifacts.enabled"], true);
@@ -374,6 +378,7 @@ test("only submitted library briefs create an agent, with scoped tools and a ren
       "paseo_artifacts_read",
       "paseo_artifacts_resolve",
       "paseo_artifacts_patch",
+      ...anyChat,
     ],
   );
   assert.equal((await f.view(key)).status, "working");
@@ -1523,7 +1528,7 @@ test("plain document brief uses scoped tool, saves a plain file and a complete c
   const tools = (await f.open())!;
   assert.deepEqual(
     tools.map((t) => t.name),
-    ["paseo_artifacts_write_document", "paseo_artifacts_read_document"],
+    ["paseo_artifacts_write_document", "paseo_artifacts_read_document", ...anyChat],
   );
   const [tool] = tools;
   await f.permission("doc", "agent", true, tool.name);
@@ -1612,11 +1617,11 @@ test("a stopped or denied document offers a fresh brief and never advertises an 
   await f.finish("canceled");
   assert.match((await f.readDocument(first.key)).error, /new Document brief/i);
   const next = await f.document("agent");
-  assert.equal(
-    await f.open({
+  assert.deepEqual(
+    toolNames(await f.open({
       capabilities: { tools: true, disabledTools: ["paseo_artifacts_write_document"] },
-    }),
-    undefined,
+    })),
+    anyChat,
   );
   await f.permission("deny", "agent", true, "paseo_artifacts_write_document");
   await f.resolve("deny", "deny");
@@ -1795,6 +1800,7 @@ test("a spreadsheet brief starts an empty sheet in a chat with only spreadsheet 
   assert.deepEqual(
     open.tools.map((tool: { name: string }) => tool.name),
     [
+      ...anyChat,
       "paseo_artifacts_read_spreadsheet",
       "paseo_artifacts_edit_spreadsheet",
       "paseo_artifacts_export_spreadsheet",
@@ -2655,7 +2661,7 @@ test("Ask retries a failed plain-chat open and gives that same chat read and pat
   await publish(f.directory, key, page("12:30"), undefined, screen);
   const target = { board: "trips", element: "trips" };
   let live = await f.open();
-  assert.equal(live, undefined);
+  assert.deepEqual(toolNames(live), anyChat);
   let launches = 0;
   f.agent.reload = async () => {
     if (++launches === 1) throw Error("Session unavailable");
@@ -2754,7 +2760,7 @@ for (const format of ["document", "spreadsheet"] as const) {
     const { key } = await f.submit(brief, undefined, "agent", format);
     const tools = (await f.open({ cwd: f.directory }))!;
     assert.ok(!tools.some(tool => tool.name === "paseo_artifacts_read"));
-    const [first, second] = tools;
+    const [first, second] = tools.filter((tool) => !anyChat.includes(tool.name));
     const result = await first.execute(
       first.input.parse(format === "document" ? { markdown: "# Harbor plan\n\nFerry times" } : { key }),
       f.context,
@@ -4212,4 +4218,24 @@ test("an update refused while the chat writes a document leaves the chat's forma
   assert.equal(format(), "document");
   await assert.rejects(f.prepare(sent.id), /Wait for this chat to finish/);
   assert.equal(format(), "document");
+});
+
+test("a waiting brief is finished before a separate artifact, which leaves the brief's design alone", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start("agent");
+  const tools = (await f.open())!;
+  const tool = (name: string) => tools.find((item) => item.name === name)!;
+  const html = '<html><body><main data-art-id="trips">Travel</main></body></html>';
+  const extra = {
+    request: "extra", format: formatSchema.enum.design, title: "Extra",
+    screens: [{ id: "one", title: "One", width: 800, height: 600, html }],
+  };
+  const early = JSON.parse((await tool("paseo_artifacts_create").execute(extra, f.context)).text!);
+  assert.equal(early.problems[0].code, "brief-waiting");
+  assert.match(early.problems[0].fix, /paseo_artifacts_render/);
+  assert.equal((await tool("paseo_artifacts_render").execute({ html }, f.context)).isError, undefined);
+  const saved = JSON.parse((await tool("paseo_artifacts_create").execute(extra, f.context)).text!);
+  assert.equal(saved.status, "saved");
+  assert.equal(((f.agent.metadata as Record<string, unknown>)["paseo-artifacts.latest"] as { key: string }).key, key);
+  assert.equal((await f.listed()).length, 2);
 });

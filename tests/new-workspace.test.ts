@@ -150,6 +150,7 @@ async function host(t: TestContext) {
   };
   const install = () =>
     contribute({
+      registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
       addHook(name: string, hook: (event: unknown, context?: unknown) => Promise<unknown>) {
         hooks[name] = hook;
         return () => {};
