@@ -258,7 +258,7 @@ async function checked(root: string, key: string) {
 }
 
 type Page = Awaited<ReturnType<typeof checked>>;
-function save(
+async function save(
   root: string,
   project: string,
   state: Page,
@@ -269,20 +269,9 @@ function save(
   const { design, dir, files } = state;
   const id = (design.artifactId ??= randomUUID());
   if (design.planned && design.boards.length >= design.planned) delete design.planned;
-  return commit(
-    dir,
-    project,
-    root,
-    id,
-    kind,
-    files,
-    {
-      ...files,
-      ...patch,
-      "design.json": designFile.write(manifestSchema.parse(design), 2),
-    },
-    batch,
-  );
+  const next: Files = { ...files, ...patch, "design.json": designFile.write(manifestSchema.parse(design), 2) };
+  await commit(dir, project, root, id, kind, files, next, batch);
+  return version(next);
 }
 
 export function moveBoard(
@@ -426,7 +415,7 @@ export function publish(
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
     if ((initial || rename) && title) design.title = title;
     if (initial && controls) design.controls = controls;
-    await save(
+    const revision = await save(
       root,
       project,
       state,
@@ -436,6 +425,7 @@ export function publish(
     );
     return {
       title: design.title,
+      revision,
       sourceRevision: board.sourceRevision,
       warnings: boardWarnings(html, board),
       missing: [
@@ -463,7 +453,7 @@ export async function edit(
   project = root,
   agent?: { design: string; batch: string },
 ) {
-  const { title, updatedStill } = await serialize(root, key, async () => {
+  const { title, revision, updatedStill } = await serialize(root, key, async () => {
     const action = editSchema.parse(input);
     const state = await checked(root, key);
     const title = state.design.title;
@@ -498,8 +488,7 @@ export async function edit(
         const [slide] = boards.splice(index, 1);
         boards.splice(change.to - 1, 0, slide);
       }
-      await save(root, project, state, agent ? "revision" : "layout", {}, agent?.batch);
-      return { title };
+      return { title, revision: await save(root, project, state, agent ? "revision" : "layout", {}, agent?.batch) };
     }
     const patch: Files = {};
     let still;
@@ -529,8 +518,7 @@ export async function edit(
         board.title = followHeading(board.title, html, updated);
       patch[board.file] = updated;
     }
-    await save(root, project, state, action.kind, patch);
-    return { title, updatedStill: still };
+    return { title, revision: await save(root, project, state, action.kind, patch), updatedStill: still };
   });
   if (updatedStill)
     await storePoster(
@@ -541,7 +529,7 @@ export async function edit(
       updatedStill.data,
       true,
     ).catch(() => {});
-  return title;
+  return { title, revision };
 }
 
 export async function preview(root: string, key: string, project = root) {

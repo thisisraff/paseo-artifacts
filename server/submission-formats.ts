@@ -116,7 +116,7 @@ function occurrences(text: string, find: string) {
   for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + 1)) found.push([at, at + find.length]);
   return found;
 }
-const excerptRanges = (text: string, find: string) =>
+export const excerptRanges = (text: string, find: string) =>
   occurrences(text, find).slice(0, 5).map(([from, to]): [number, number] => [Math.max(0, from - 120), Math.min(text.length, to + 120)]);
 // What replacing one piece of a text writes over. A piece that only an earlier change of the same call
 // brings about can't be placed in the saved text, so that takes the whole text.
@@ -251,7 +251,9 @@ const design: Adapter = {
     wrote: changes.flatMap((change) =>
       change.op === "screen"
         ? ["screen " + change.id, ...(change.notes !== undefined || before["notes " + change.id] === undefined ? ["notes " + change.id] : [])]
-        : change.op === "notes" ? ["notes " + change.screen] : []),
+        : change.op === "notes" ? ["notes " + change.screen] : [])
+      // The first screen of a brief starts the order.
+      .concat(before.order === "[]" ? ["order"] : []),
   }),
   where: (parts) =>
     parts.map((part) => {

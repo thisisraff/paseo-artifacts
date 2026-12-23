@@ -20,6 +20,9 @@ import {
 import { operations } from "./formats";
 import { exportWord } from "./export";
 import { DocumentError, serialize } from "./files";
+import { guarded, noteCreated, noteRead, readFirst } from "./guarded";
+import type { Saw } from "./seen";
+import { excerptRanges, type Change } from "./submission-formats";
 import { spreadsheetBrief, stopWorking, touch } from "./spreadsheet-tools";
 import { discardSpreadsheet } from "./spreadsheet";
 import { confirmDelete, prepareDelete } from "./delete";
@@ -82,6 +85,7 @@ import {
   designTitle,
   ownTitle,
   DesignMismatch,
+  InvalidChanges,
 } from "./store";
 
 const enabled = "paseo-artifacts.enabled";
@@ -730,7 +734,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     name: readName,
     description:
       targetGuide +
-      " Read before patching. Omit id for the attached design title, key and available screens. With id, use summary:true for size and revision, element for one source data-art-id, or find for up to five exact excerpts (including scripts). For a generated block search its visible text. Only id returns the entire board. For HTML pass sourceRevision to paseo_artifacts_patch as baseRevision. " + slideGuide,
+      " Read before patching. Omit id for the attached design title, key and available screens. With id, use summary:true for size and revision only, element for one source data-art-id, or find for up to five exact excerpts (including scripts). For a generated block search its visible text. Only id returns the entire board. For HTML pass sourceRevision to paseo_artifacts_patch as baseRevision. " + slideGuide,
     input: z.object({
       design: designHint.optional().describe(
         "If the user names a design, pass that exact name here before looking for boards.",
@@ -769,7 +773,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         const { root, project } = await resolveWorkspace(paseo, target.workspaceId);
         if (rootId(root) !== target.rootId) throw Error();
         const { boards, controls, title, kind, revision, pins } = await preview(root, target.key, project);
+        const order = boards.filter((b) => b.html || b.error).map((b) => b.id);
         const deck = kind ? { kind, deckRevision: revision } : {};
+        // What each reply below shows, for the record in seen.ts.
+        const saw = (...parts: Saw[]) => noteRead(agent.id, { root, project }, storedFormat("design"), target.key, parts);
+        const sawOrder = { part: "order", content: JSON.stringify(order) };
         const design = { title, key: target.key };
         scope = designScope(title, target.key);
         // During creation the title can still be the truncated brief. An
@@ -807,7 +815,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               next: "New design. Call paseo_artifacts_render without baseRevision for the first screen.",
             }),
           };
-        if (!id)
+        if (!id) {
+          await saw(sawOrder);
           return {
             text: JSON.stringify({
               scope,
@@ -817,6 +826,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               controls,
             }),
           };
+        }
         if (!board?.html) throw new ChangedDesign();
         const { html, sourceRevision } = board;
         const bytes = Buffer.byteLength(html);
@@ -831,7 +841,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           design,
           ...deck,
           ...(kind
-            ? { position: boards.indexOf(board) + 1, notes: board.notes ?? "", width: board.width, height: board.height }
+            ? { position: boards.indexOf(board) + 1, order, notes: board.notes ?? "", width: board.width, height: board.height }
             : {}),
           id,
           mode: board.mode ?? "static",
@@ -842,14 +852,22 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           canRender,
           advice: canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
         };
+        const page = { part: "screen " + id, content: html };
+        if (kind) await saw(sawOrder, { part: "notes " + id, content: board.notes ?? "" });
         if (element) {
           const { startOffset, endOffset } = elementRange(html, element);
+          await saw({ ...page, ranges: [[startOffset, endOffset]] });
           return {
             text: JSON.stringify({ ...info, outerHTML: html.slice(startOffset, endOffset) }),
           };
         }
-        if (find) return { text: JSON.stringify({ ...info, ...excerpts(html, find) }) };
+        if (find) {
+          const found = excerpts(html, find);
+          await saw({ ...page, ranges: excerptRanges(html, find) });
+          return { text: JSON.stringify({ ...info, ...found }) };
+        }
         if (summary) return { text: JSON.stringify(info) };
+        await saw(page);
         // Keep the verified identity and revision authoritative over loose manifest fields.
         return { text: JSON.stringify({ ...board, ...info, controls }) };
       } catch (error) {
@@ -945,26 +963,36 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         opensHint(name) +
         " " +
         (notice ? notice + "\n" : "");
+      // Both writes check the base revision themselves. This refuses one over content the chat hasn't read.
+      const write = <T extends { revision: string }>(changes: Change[], save: () => Promise<T>) =>
+        guarded(agent.id, { root, project }, storedFormat("design"), job.key, undefined, changes, () => withSummary(input.summary, save));
       if ("ops" in input && "op" in input.ops[0]) {
         const change = input.ops[0];
-        const name = await withSummary(input.summary, () =>
-          edit(root, job.key, input.baseRevision, { kind: "slide", board: input.id, change },
+        const { title: name } = await write(
+          [change.op === "notes" ? { op: "notes", screen: input.id, text: change.text } : { op: "move", screen: input.id, to: change.to }],
+          () => edit(root, job.key, input.baseRevision, { kind: "slide", board: input.id, change },
             project, { design: job.key, batch: job.batch }),
         );
         job.failedScreens.delete(input.id);
         job.published = true;
         return { text: saved(name) + "Slide saved. Read again for the current deckRevision." };
       }
+      const ops = "ops" in input ? patchInput.shape.ops.parse(input.ops) : [];
+      // Without a screen a render means the only one there is.
+      const target = id ?? (await preview(root, job.key, project)).boards[0].id;
+      const changes: Change[] = "ops" in input
+        ? ops.map((op) => ("find" in op ? { op: "replace", screen: target, ...op } : { op: "element", screen: target, ...op }))
+        : [{ op: "screen", ...screen, id: target, title: screen?.title ?? target, html: input.html }];
       const {
         title: savedTitle,
         missing,
         warnings,
         sourceRevision: next,
-      } = await withSummary(input.summary, () =>
+      } = await write(changes, () =>
         publish(
           root,
           job.key,
-          "ops" in input ? { ...input, design: job.key, ops: patchInput.shape.ops.parse(input.ops) } : input.html,
+          "ops" in input ? { ...input, design: job.key, ops } : input.html,
           title,
           screen,
           baseRevision,
@@ -995,6 +1023,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       let message =
         error instanceof ChangedDesign
           ? "The design changed. For notes or moveSlide use the updated deckRevision. Otherwise read the screen with paseo_artifacts_read, preserve its changes and retry with its current sourceRevision as baseRevision."
+          : error instanceof InvalidChanges
+          ? readFirst(error, `Read it with ${readName}, by id for a screen and without id for the slide order`)
           : ("ops" in input ? "The patch tool failed for " : "The render tool failed for ") +
             (id ?? "the first artboard") +
             ". " +
@@ -1033,7 +1063,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     name: patchName,
     description:
       targetGuide +
-      " Preferred for EVERY edit to an existing board. Read first. Pass design (the exact requested design name or, if unnamed, the attached key), id, baseRevision and ops in order, saved together or not at all. Each op is {element: source data-art-id, outerHTML: complete replacement preserving that id} OR {find: unique exact source snippet, replace: replacement string}. For generated text use find to change the script or data, not the rendered DOM. Preserve unrelated edits. Re-read before retrying a stale revision. Keep arguments under 101376 JSON bytes. " + slideGuide,
+      " Preferred for EVERY edit to an existing board. First read the element or text you change. A revision alone isn’t enough. Pass design (the exact requested design name or, if unnamed, the attached key), id, baseRevision and ops in order, saved together or not at all. Each op is {element: source data-art-id, outerHTML: complete replacement preserving that id} OR {find: unique exact source snippet, replace: replacement string}. For generated text use find to change the script or data, not the rendered DOM. Preserve unrelated edits. Re-read before retrying a stale revision. Keep arguments under 101376 JSON bytes. " + slideGuide,
     input: patchToolInput,
     execute: saveBoard,
   });
@@ -1115,6 +1145,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         if (scoped && sourceFor(scoped)) return await readSource(scoped, request, id, agent, paseo);
         const { root, project, key } = await documentTarget(paseo, agent, request);
         const { revision, markdown } = await inspectDocument(root, project, key);
+        await noteRead(agent.id, { root, project }, "document", key, [{ part: "document", content: markdown }]);
         return { text: JSON.stringify({ key, revision, markdown }) };
       } catch {
         return {
@@ -1146,7 +1177,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         try {
           const { root, project, key, ref } = await documentTarget(paseo, agent, request);
           if (signal?.aborted) throw Error();
-          await withSummary(summary, () => saveDocument(root, project, key, base, markdown, "revision"));
+          await guarded(agent.id, { root, project }, "document", key, base, [{ op: "markdown", markdown }], async () =>
+            ({ revision: await withSummary(summary, () => saveDocument(root, project, key, base, markdown, "revision")) }));
           await ref.setMetadata({ [documentRequest]: null }).catch(() => {});
           return {
             text: "Revision saved in Artifacts. Refer to the document by title without linking.",
@@ -1157,6 +1189,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
             text:
               e instanceof ChangedDesign
                 ? "File changed. Call paseo_artifacts_read_document again with the same request, preserve newer edits, then retry with the new revision."
+                : e instanceof InvalidChanges
+                ? readFirst(e, `Call ${documentRead} with the same request`)
                 : e instanceof DocumentError || e instanceof NewerArtifacts
                   ? e.message
                   : "Check the attached request, file and permissions. Prepare a fresh Ask in Artifacts.",
@@ -1181,6 +1215,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         )
           throw Error("Workspace or turn changed.");
         const { key, title } = await withSummary(summary, () => writeBriefDocument(job, root, project, markdown, request, base));
+        await noteCreated(agent.id, { root, project }, "document", key, sourceRevision(markdown));
         job.documentKey = key;
         jobs.set(JSON.stringify([job.workspaceId, key]), job);
         job.published = true;

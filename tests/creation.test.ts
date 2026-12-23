@@ -2677,7 +2677,7 @@ test("Ask retries a failed plain-chat open and gives that same chat read and pat
   assert.equal(launches, 2, "reuse an already equipped session");
   const read = live!.find((t) => t.name === "paseo_artifacts_read")!;
   const patch = live!.find((t) => t.name === "paseo_artifacts_patch")!;
-  const data = await read.execute({ id: "trips", request: item.id, summary: true }, f.context);
+  const data = await read.execute({ id: "trips", request: item.id, find: "12:30" }, f.context);
   const result = await patch.execute(
     {
       design: key,
@@ -4340,4 +4340,104 @@ test("a brief whose first screen came without a title takes the first one that f
   }
   assert.equal((await f.manifest(key)).title, "Harbor signage");
   assert.match((await add("four", "Ticket pass")).text!, /Nothing was saved/);
+});
+
+// A revision says which version a chat means, not that it has seen what is in it.
+test("a brief or Ask chat can’t write over a design edit it hasn’t read, whatever revision it copies", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start("agent");
+  const tools = (await f.open())!;
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), f.context);
+  };
+  const html = (city: string, day: string) =>
+    `<html><body><main data-art-id="root"><h1 data-art-id="city">${city}</h1>${"<p>Ferry</p>".repeat(40)}<p data-art-id="day">${day}</p></main></body></html>`;
+  assert.ok(!(await call("render", { html: html("Porto", "Friday"), title: "Trip" })).isError);
+  await f.finish("completed");
+  const view = async () => (await f.view(key)).boards[0];
+  const type = async (element: string, text: string) => {
+    const { revision, boards } = await f.view(key);
+    assert.equal((await f.edit(key, revision, { kind: "text", board: "first", element, text, base: boards[0].sourceRevision })).status, "saved");
+  };
+  const patch = async (element: string, outerHTML: string, baseRevision: string) =>
+    call("patch", { design: key, id: "first", baseRevision, ops: [{ element, outerHTML }] });
+  await type("day", "Sunday");
+  const { id: request } = await f.ask(key, { board: "first", element: "city" });
+
+  // The revision alone, without the page.
+  const { sourceRevision } = JSON.parse((await call("read", { request, id: "first", summary: true })).text!);
+  for (const refused of [
+    await call("render", { html: html("Lisbon", "Friday"), baseRevision: sourceRevision }),
+    await patch("day", '<p data-art-id="day">Friday</p>', sourceRevision),
+  ]) {
+    assert.equal(refused.isError, true, refused.text);
+    assert.match(refused.text!, /read-first.*Nothing was saved.*paseo_artifacts_read/s);
+  }
+  assert.match((await view()).html, /Sunday/);
+
+  // Reading one place is enough to change that place, and no more.
+  await call("read", { id: "first", element: "city" });
+  const changed = await patch("city", '<h1 data-art-id="city">Lisbon</h1>', sourceRevision);
+  assert.ok(!changed.isError, changed.text);
+  const next = (await view()).sourceRevision;
+  assert.match((await call("render", { html: html("Lisbon", "Friday"), baseRevision: next })).text!, /read-first/);
+  assert.match((await patch("day", '<p data-art-id="day">Friday</p>', next)).text!, /read-first/);
+  await call("read", { id: "first", find: "Sunday" });
+  assert.ok(!(await patch("day", '<p data-art-id="day">Sunday morning</p>', next)).isError);
+
+  // After it has read the page it can replace it, and what it wrote itself needs no second read.
+  await call("read", { id: "first" });
+  for (const city of ["Faro", "Lagos"]) {
+    const saved = await call("render", { html: html(city, "Sunday morning"), baseRevision: (await view()).sourceRevision });
+    assert.ok(!saved.isError, saved.text);
+  }
+});
+
+test("an Ask chat can’t write over slide notes, a slide order or a document it hasn’t read", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.submit("Show a coast", undefined, "agent", "slides");
+  const tools = (await f.open())!;
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), f.context);
+  };
+  for (const id of ["intro", "end"])
+    assert.ok(!(await call("render", { screen: { id, title: id, width: 1920, height: 1080 }, html: tripBoard })).isError);
+  const slide = async (change: object) => {
+    const { revision } = await f.view(key);
+    assert.equal((await f.edit(key, revision, { kind: "slide", board: "intro", change })).status, "saved");
+  };
+  const deck = async () => JSON.parse((await call("read", {})).text!).deckRevision;
+  const patch = (baseRevision: string, change: object) => call("patch", { design: key, id: "intro", baseRevision, ops: [change] });
+  // The order is its own, from its two renders.
+  assert.ok(!(await patch((await f.view(key)).revision, { op: "moveSlide", to: 2 })).isError);
+  await slide({ op: "notes", text: "Wave at the harbor master" });
+  assert.match((await patch(await deck(), { op: "notes", text: "Hello" })).text!, /read-first/);
+  assert.equal((await f.view(key)).boards[1].notes, "Wave at the harbor master");
+  await slide({ op: "moveSlide", to: 1 });
+  assert.match((await patch((await f.view(key)).revision, { op: "moveSlide", to: 2 })).text!, /read-first/);
+  const { deckRevision, order } = JSON.parse((await call("read", { id: "intro", summary: true })).text!);
+  assert.deepEqual(order, ["intro", "end"]);
+  assert.ok(!(await patch(deckRevision, { op: "notes", text: "Wave first" })).isError);
+  assert.ok(!(await patch(await deck(), { op: "moveSlide", to: 2 })).isError);
+  await f.finish("completed");
+
+  const doc = await openedDocument(t);
+  const theirs = packing + "- [ ] Passport\n";
+  const { revision } = await doc.saveDocument(doc.key, doc.doc.revision, theirs);
+  const { id: request } = await doc.askDoc(doc.key, revision, 0, 5);
+  const session = (await doc.open())!;
+  const run = (name: string, input: object) => {
+    const tool = session.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), doc.context);
+  };
+  await run("inspect", { artifact: "document/" + doc.key, start: 1, end: 1 });
+  const write = () => run("write_document", { request, base: revision, markdown: packing });
+  const refused = await write();
+  assert.equal(refused.isError, true, refused.text);
+  assert.match(refused.text!, /read-first.*paseo_artifacts_read_document/s);
+  assert.equal((await doc.readDocument(doc.key)).markdown, theirs);
+  await run("read_document", { request });
+  assert.ok(!(await write()).isError);
 });

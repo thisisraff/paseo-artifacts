@@ -24,7 +24,7 @@ import {
   undoSheet,
 } from "../shared/spreadsheet";
 import { opensHint, summaryField, withSummary } from "./change-summary";
-import { guarded, noteRead } from "./guarded";
+import { guarded, noteRead, readFirst } from "./guarded";
 import { importSpreadsheet } from "./spreadsheet-import";
 import { artifactsFolder, ChangedDesign } from "./files";
 import { InvalidChanges } from "./store";
@@ -81,8 +81,7 @@ function failure(e: unknown) {
   if (e instanceof InvalidChanges)
     return {
       isError: true,
-      text: e.problems.map(({ code, problem }) => `${code}: ${problem}`).join("\n") +
-        `\nNothing was saved. Read those rows with ${readName} (sheet, fromRow, toRow), keep what others changed and send your changes again.`,
+      text: readFirst(e, `Read those rows with ${readName} (sheet, fromRow, toRow)`),
     };
   if (e instanceof SpreadsheetError || e instanceof SheetHistoryError || e instanceof z.ZodError)
     return { isError: true, text: e.message };

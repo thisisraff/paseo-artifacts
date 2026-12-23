@@ -22,7 +22,7 @@ Paseo attaches tools only when a chat opens, so every interactive workspace chat
 
 - **Create** sends a complete artifact with a request ID chosen by the agent. The chat ID and request ID decide the end of its name. Repeating a request finds that artifact again, including after a restart, and never writes over later edits.
 - **Revise** needs an artifact ID and the revision its changes are based on. All changes in a call are saved together or not at all. Nothing falls back to the latest artifact.
-- The older spreadsheet tools stay for briefs and Asks that name them. They go through the same record (`server/guarded.ts`). Other chats are pointed to **Inspect** and **Revise**, which find a sheet by its title.
+- The tools that briefs and Asks name (`render`, `patch`, `write_document` and `edit_spreadsheet`, with their readers) stay. They go through the same record of what a chat has read (`server/guarded.ts`), so every tool an agent has follows that rule. Other chats are pointed to **Inspect** and **Revise**, which find an artifact by its title.
 - **Inspect** lists artifacts, 100 at a time, or reads one, whole or in part. A read that’s too long is refused with a way to read less.
 - The chat shows a card for what it made (`card` in `paseo-artifacts.latest`). That card is never an edit target. `paseo_artifacts_render` and `paseo_artifacts_read` fall back only to `paseo-artifacts.attached`, the design of the last brief or read Ask, and `render` refuses another design’s title.
 - A **rejected** call saved nothing. It lists up to 40 problems, each with a code, its place, an explanation and a fix, and says when there are more. `board.ts` holds one set of HTML rules. Editing stops at the first broken rule, while create and revise collect them.

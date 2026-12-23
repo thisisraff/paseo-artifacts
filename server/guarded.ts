@@ -4,8 +4,8 @@ import { afterRead, afterWrite, remember, seen, unseen, type Saw } from "./seen"
 import { adapters, inspectName, type Change, type Place } from "./submission-formats";
 import { InvalidChanges } from "./store";
 
-// Every tool of an ordinary chat reads and changes artifacts through here, so none of them can write
-// over content its chat hasn't seen.
+// Every agent tool reads and changes artifacts through here, so none of them can write over content
+// its chat hasn't seen.
 const address = ({ root }: Place, type: StoredFormat, key: string) => root + "\n" + type + "/" + key;
 // Without this record the agent has to read again, so a failure here never fails the call.
 async function note(agentId: string, at: string, change: Parameters<typeof remember>[2]) {
@@ -19,13 +19,21 @@ export async function noteCreated(agentId: string, place: Place, type: StoredFor
     await note(agentId, address(place, type, key), () => afterWrite({}, {}, now.parts, Object.keys(now.parts)));
 }
 
+// For the tools of a brief or an Ask, which answer in text and read with a tool of their own.
+export const readFirst = ({ problems }: InvalidChanges, how: string) =>
+  problems.map(({ code, problem }) => `${code}: ${problem}`).join("\n") +
+  `\nNothing was saved. ${how}, keep what others changed and send your changes again.`;
+
 export async function guarded<T extends { revision: string }>(
-  agentId: string, place: Place, type: StoredFormat, key: string, revision: string, changes: Change[], save: () => Promise<T>,
+  agentId: string, place: Place, type: StoredFormat, key: string,
+  // Undefined when `save` checks its own, narrower revision.
+  revision: string | undefined,
+  changes: Change[], save: () => Promise<T>,
 ) {
   const adapter = adapters[type];
   const at = address(place, type, key);
   const before = await adapter.contents(place, key);
-  if (before.revision !== revision) throw new ChangedDesign();
+  if (revision !== undefined && before.revision !== revision) throw new ChangedDesign();
   const skipped = unseen(await seen(agentId, at), before.parts, adapter.needs(changes, before.parts));
   if (skipped.size)
     throw new InvalidChanges(
