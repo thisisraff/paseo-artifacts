@@ -129,9 +129,11 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
 - Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
-- The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none runs while its tab is hidden.
+- The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
 ### Errors
+
+The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.
 
 The frame reports a problem as `{type: "app-error"}`. App code can forge that message, so `shared/app-error.ts` checks its shape and size and accepts one report of each kind per run.
 
@@ -140,15 +142,17 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 | A click handler or promise | The App keeps running under a banner |
 | Rendering, after something was drawn | The last screen, dimmed, under a banner |
 | The first version | An empty state that points to **Fix with agent** and **Code** |
+| A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |
+| Nothing: it runs but its screen is empty | A quiet note, until something is drawn |
 | Compiling, after an edit on disk | The newest version in History that compiles, with a note saying so |
 
 `scripts/app-error.mjs` turns the error into a message, line and component. React’s production build reports numbered codes, so `scripts/react-errors.json` holds the text for the 85 it can throw. The table adds about 12 KB.
 
 **Fix with agent** attaches the error to the artifact’s chat through the same request as Ask, quoted as data. The person sends it. Text already in the chat box stays, also when attaching fails.
 
-The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed or doesn’t compile.
+The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed, never started or doesn’t compile. The tag shows without a still too.
 
-Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It takes about a minute and writes screenshots to `.qa/app/`.
+Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors` or `tabs` to run one part. All three can run at once, in about a minute.
 
 ## Format boundary
 

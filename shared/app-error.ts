@@ -14,6 +14,9 @@ export const appError = z.strictObject({
 });
 export type AppError = z.infer<typeof appError>;
 
+// "app-started" follows the first render. "app-empty" means nothing was on screen a second later.
+export const appSignal = (data: unknown) => (data as { type?: unknown } | null)?.type;
+
 // One per run. Takes the first report of each kind and a crash over an error, so a flood of
 // messages costs a comparison each.
 export function appReports() {

@@ -10,7 +10,8 @@ export const snapshot = z.strictObject({
 });
 export type Snapshot = z.infer<typeof snapshot>;
 // A still to show. An App's is from its last good run, and says when the current version is broken.
-export const poster = snapshot.extend({ needsFix: z.literal(true).optional() });
+// One that has never worked has no picture, so its html is empty.
+export const poster = snapshot.extend({ html: z.string().max(posterLimit), needsFix: z.literal(true).optional() });
 export type Poster = z.infer<typeof poster>;
 export const captureMessage = snapshot.extend({
   type: z.literal("artifact-poster"),

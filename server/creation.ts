@@ -7,7 +7,7 @@ import { workingFiles } from "./library";
 import { archived, version } from "./revisions";
 import { rememberBrief } from "./gallery-metadata";
 import { readPoster, savePoster, posterChanged } from "../shared/poster";
-import { crashPoster, loadPoster, storePoster, watchPoster } from "./posters";
+import { crashPoster, loadPoster, readStill, storePoster, watchPoster } from "./posters";
 import { appRuntime } from "./app-runtime";
 import { appCrashed, openApp as openAppRpc } from "../shared/app-runtime";
 import { formatSchema, formats, storedFormat, type Format } from "../shared/library";
@@ -431,7 +431,7 @@ export function registerCreation(server: PluginServerContext) {
   });
   server.handle(readPoster, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
     const { root } = await resolveWorkspace(paseo, workspaceId);
-    return loadPoster(root, key, board, sourceRevision);
+    return sourceRevision ? loadPoster(root, key, board, sourceRevision) : readStill(root, key, board);
   });
   server.handle(
     savePoster,

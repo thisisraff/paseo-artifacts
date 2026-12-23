@@ -1,6 +1,7 @@
 import "./home";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
@@ -8,6 +9,8 @@ import contribute from "../index.server";
 import { checkApp } from "../server/app";
 import { appRuntime } from "../server/app-runtime";
 import { appPage, readAppRuntime } from "../shared/app-runtime";
+// @ts-expect-error Plain JS bundled into the App runtime.
+import { loadApp } from "../scripts/app-load.mjs";
 // @ts-expect-error Plain JS build script.
 import { buildCheck, buildRuntime, checkFile, exportsFile, runtimeFile } from "../scripts/app-runtime.mjs";
 
@@ -88,4 +91,13 @@ test("Sucrase compiles an App to code that can't end its script element", async 
   ]);
   assert.equal(appPage("", code).match(/<\/script/g)!.length, 2);
   assert.match((await checkApp("export default () => <p>")).problem!, /^Syntax error at line 1, column \d+/);
+});
+
+test("only a component runs as an App", async () => {
+  const load = createRequire(import.meta.url);
+  const run = async (source: string) => loadApp((await checkApp(source)).code!, load);
+  for (const value of ['"hello"', '"div"', '""', "42", "true", "null", "undefined", "{}", "[]", "<p>Hi</p>", "<></>", "React.Fragment", "React.createContext(0)"])
+    await assert.rejects(run(`import React from "react";\nexport default ${value};`), { message: "An App needs one component as its default export." }, value);
+  for (const value of ["function App() { return <p />; }", "class App extends React.Component {}", "React.memo(() => <p />)", "React.forwardRef(() => <p />)", "React.lazy(async () => ({ default: () => <p /> }))"])
+    assert.ok(await run(`import React from "react";\nexport default ${value};`), value);
 });

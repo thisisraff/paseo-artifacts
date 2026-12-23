@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useAgent, useComposers, useRpc, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { appReports, type AppError } from "../shared/app-error";
+import { appReports, appSignal, type AppError } from "../shared/app-error";
 import { appCrashed, appPage, openApp, readAppRuntime } from "../shared/app-runtime";
 import { prepareAsk } from "../shared/feedback";
 import { appScreen, attachFailure, type Failure, type Stopped } from "./app-screen";
@@ -83,6 +83,7 @@ function AppView(props: Props & { page: Page }) {
 
   const [phase, set] = useState<Phase>("starting");
   const [failure, fail] = useState<AppError>();
+  const [empty, setEmpty] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [version, setVersion] = useState(opened?.revision);
   const [updated, setUpdated] = useState(false);
@@ -92,6 +93,7 @@ function AppView(props: Props & { page: Page }) {
     setAttempt((n) => n + 1);
     set("starting");
     fail(undefined);
+    setEmpty(false);
   }, []);
   if (opened && opened.revision !== version) {
     setUpdated(!!version);
@@ -104,13 +106,19 @@ function AppView(props: Props & { page: Page }) {
     return () => clearTimeout(timer);
   }, [updated, version]);
 
-  // Paseo can leave a tab mounted behind another. Never run an App nobody sees.
+  // Paseo leaves a tab mounted behind another. An App keeps its state there, but never starts there.
   const root = useRef<HTMLDivElement>(null);
+  const run = version + ":" + attempt;
   const [shown, setShown] = useState(false);
+  const [begun, begin] = useState("");
+  if (shown && begun !== run) begin(run);
+  // Another preview took over while this one was hidden.
+  const paused = useRef(false);
+  paused.current = phase === "stopped";
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => {
       setShown(entry.isIntersecting);
-      if (entry.isIntersecting) restart();
+      if (entry.isIntersecting && paused.current) restart();
     });
     observer.observe(root.current!);
     return () => observer.disconnect();
@@ -118,13 +126,18 @@ function AppView(props: Props & { page: Page }) {
 
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- Each run takes its own reports.
   const reports = useMemo(() => appReports(), [version, attempt]);
+  // Only the current version. A refusal just leaves the still unmarked.
+  function mark() {
+    if (version && version === page.sourceRevision)
+      void report({ workspaceId, key, board, sourceRevision: version }).catch(() => {});
+  }
   function problem(next?: AppError) {
     if (!next) return;
     fail(next);
-    // Only the current version. A refusal just leaves the still unmarked.
-    if (next.kind === "crash" && version === page.sourceRevision)
-      void report({ workspaceId, key, board, sourceRevision: version! }).catch(() => {});
+    if (next.kind === "crash") mark();
   }
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- Once per run that never started.
+  useEffect(() => void (phase === "timeout" && mark()), [phase]);
   const crashed = failure?.kind === "crash";
   const playing = phase === "starting" || phase === "running";
   const screen = appScreen({
@@ -132,13 +145,14 @@ function AppView(props: Props & { page: Page }) {
     opened,
     failure,
     stopped: playing ? undefined : (phase as Stopped),
+    empty,
     now: open.dataUpdatedAt,
   });
   const unloaded = (!opened && open.isError) || runtime.isError;
   const program = opened?.code;
   const file = runtime.data;
   const html = useMemo(() => (file && program ? appPage(file, program) : undefined), [file, program]);
-  const live = shown && html && (screen.stage === "app" || screen.stage === "dim");
+  const live = begun === run && html && (screen.stage === "app" || screen.stage === "dim");
 
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -164,6 +178,7 @@ function AppView(props: Props & { page: Page }) {
     <button
       role="radio"
       aria-checked={on}
+      tabIndex={on ? 0 : -1}
       onClick={() => showCode(label === "Code")}
       style={{
         ...button, minHeight: 24, padding: "0 9px",
@@ -209,7 +224,16 @@ function AppView(props: Props & { page: Page }) {
       `}</style>
       <div className="artifacts-app-bar" style={{ ...bar, display: "flex", alignItems: "center", gap: 4, minHeight: 41, overflowX: "auto" }}>
         {picker}
-        <div role="radiogroup" aria-label="View" style={{ display: "flex", flexShrink: 0, padding: 2, borderRadius: 8, background: c.surface2 }}>
+        <div
+          role="radiogroup"
+          aria-label="View"
+          onKeyDown={(e) => {
+            if (!e.key.startsWith("Arrow")) return;
+            e.preventDefault();
+            showCode(!code);
+            e.currentTarget.querySelector<HTMLElement>('[aria-checked="false"]')?.focus();
+          }}
+          style={{ display: "flex", flexShrink: 0, padding: 2, borderRadius: 8, background: c.surface2 }}>
           {tab("Preview", !code)}
           {tab("Code", code)}
         </div>
@@ -250,7 +274,6 @@ function AppView(props: Props & { page: Page }) {
             {screen.banner ? (
               <>
                 <button style={filled} aria-expanded={details} onClick={() => showDetails(!details)}>Details</button>
-                <button style={filled} onClick={restart}>Restart</button>
                 <button
                   disabled={fix.busy}
                   onClick={() => void fix.start()}
@@ -307,14 +330,21 @@ function AppView(props: Props & { page: Page }) {
               ...(crashed ? { opacity: 0.45, pointerEvents: "none" } : {}),
             }}
           >
-            <LiveSlot stop={set} key={version + ":" + attempt}>
+            <LiveSlot stop={set} key={run}>
               <Running
                 page={{ ...page, html, sourceRevision: version }}
                 address={place}
                 theme={theme}
                 phase={crashed ? "script" : phase}
                 set={set}
-                app={{ message: (data) => problem(reports.receive(data)), script: (text) => problem(reports.script(text)) }}
+                app={{
+                  message: (data) => {
+                    const signal = appSignal(data);
+                    if (signal === "app-empty" || signal === "app-drawn") setEmpty(signal === "app-empty");
+                    problem(reports.receive(data));
+                  },
+                  script: (text) => problem(reports.script(text)),
+                }}
               />
             </LiveSlot>
           </div>

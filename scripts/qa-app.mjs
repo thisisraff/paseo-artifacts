@@ -1,5 +1,5 @@
 // Runs Apps in the studio of a disposable Paseo, in a headless browser.
-// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs
+// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs]
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -72,8 +72,11 @@ export default function App() {
 }
 `;
 
+const loop = `export default function App() { let i = 0; while (true) { i++; } return <p>{i}</p>; }
+`;
+
 // Answers every message. It has no Artifacts tools, so attaching to it fails.
-const echo = join(resolve(shots), "echo-agent.mjs");
+const echo = join(resolve(shots), `echo-agent-${process.argv[2] ?? "all"}.mjs`);
 await writeFile(echo, `import { createInterface } from "node:readline";
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
@@ -90,7 +93,11 @@ const { hosts: [host], page, url, close } = await openHosts([{ name: "A", label:
   extends: "acp", label: "Echo", command: [process.execPath, echo], models: [{ id: "echo", label: "Echo" }],
 } } }]);
 process.on("SIGINT", () => void close().then(() => process.exit(130)));
-const { check, finish } = checks(page);
+const { check: every, finish } = checks(page);
+// Each part has its own Paseo, so all three can run at once.
+const part = process.argv[2];
+let group = "";
+const check = (name, run) => (!part || !group || part === group) && every(name, run);
 const button = (name) => page.getByRole("button", { name, exact: true });
 const frame = page.frameLocator('iframe[data-testid="interactive-preview"]');
 const alert = page.locator(".artifacts-app").getByRole("alert");
@@ -127,6 +134,7 @@ let hits = 0;
 const listener = createServer((_, res) => { hits++; res.end(); });
 await new Promise((done) => listener.listen(0, "127.0.0.1", done));
 const received = [];
+let loads = 0;
 
 try {
   await page.addInitScript(() => {
@@ -145,6 +153,25 @@ try {
   await save("Budget app", budget("Trip budget"));
   await save("Broken app", broken);
   await save("Hostile app", hostile);
+  await save("Loop app", budget("Before the loop"));
+  // Written by hand, since saving some of these is refused.
+  const exported = { Text: '"hello"', Number: "42", Element: "<p>Hi</p>" };
+  const blank = {
+    Null: "export default function App() { return null; }",
+    Unreturned: "export default function App() { <p>Hi</p>; }",
+    Waiting: 'import { use } from "react";\nconst never = new Promise(() => {});\nexport default function App() { use(never); return <p>Hi</p>; }',
+    Late: 'import { useEffect, useState } from "react";\nexport default function App() { const [on, set] = useState(false); useEffect(() => void setTimeout(() => set(true), 3000), []); return on ? <p>Here now</p> : null; }',
+  };
+  const byHand = {
+    ...Object.fromEntries(Object.entries(exported).map(([name, value]) => [name, `export default ${value};`])),
+    ...blank,
+    Speechless: "export default function App() { throw null; }",
+  };
+  if (!part || part === "errors")
+    for (const [name, source] of Object.entries(byHand)) {
+      await save(name + " app", broken);
+      await writeFile(saved[name + " app"].file, source + "\n");
+    }
 
   await check("Paseo installs the plugin with its App runtime", async () => {
     const started = Date.now();
@@ -152,8 +179,10 @@ try {
     return `Paseo ${(await host.cli("--version")).trim()}, ${Date.now() - started} ms`;
   });
   await page.goto(url);
+  loads++;
   await allow(page, 1);
 
+  group = "studio";
   await check("an App opens running and fills the tab", async () => {
     await open("Ferry app");
     await frame.getByRole("button", { name: "Weekend only" }).click();
@@ -209,14 +238,14 @@ try {
     await frame.getByRole("button", { name: /Count/ }).click();
     await frame.getByText("Count 1").waitFor();
     const click = (await alert.innerText()).replace(/\s+/g, " ");
-    await button("Restart").first().click();
+    await button("Restart").click();
     await alert.waitFor({ state: "detached" });
     await frame.getByRole("button", { name: "Reject" }).click();
     await alert.getByText("The save was refused").waitFor();
     return click;
   });
   await check("a crash dims the App and explains itself", async () => {
-    await button("Restart").first().click();
+    await button("Restart").click();
     // The still is taken shortly after the App starts.
     await page.waitForTimeout(1500);
     await frame.getByRole("button", { name: "Crash" }).click();
@@ -227,6 +256,7 @@ try {
     await button("Details").click();
     await page.getByLabel("Error details").waitFor();
     await shot("crash");
+    assert.equal(await button("Restart").count(), 1, "one Restart, in the toolbar");
     return (await alert.innerText()).replace(/\s+/g, " ");
   });
   await check("its Library card and Quick look keep the last good still, marked", async () => {
@@ -234,7 +264,8 @@ try {
     const card = page.getByRole("button", { name: /^Design Budget app/ });
     await card.getByText("Needs a fix").waitFor();
     assert.ok(await card.getByTestId("artifact-snapshot").count());
-    assert.equal(await page.getByTestId("interactive-preview").count(), 0, "nothing runs in the Library");
+    // The studio's own App waits in its hidden tab.
+    assert.equal(await page.locator('iframe[data-testid="interactive-preview"]:visible').count(), 0, "nothing runs in the Library");
     await shot("library");
     await page.getByRole("button", { name: /^Quick look Budget app/ }).click();
     await page.getByText("Needs a fix").last().waitFor();
@@ -244,6 +275,8 @@ try {
   });
   await check("running again without a crash clears the mark", async () => {
     await open("Budget app");
+    await button("Restart").click();
+    await alert.waitFor({ state: "detached" });
     await frame.getByText("Lisbon budget").waitFor();
     await page.waitForTimeout(1500);
     await library();
@@ -287,6 +320,7 @@ try {
     await alert.waitFor({ state: "detached" });
     return text;
   });
+  group = "errors";
   await check("a first version that fails is never blank", async () => {
     await open("Broken app");
     await alert.getByText("The App couldn’t start").waitFor();
@@ -296,20 +330,47 @@ try {
     return (await alert.innerText()).replace(/\s+/g, " ");
   });
   await check("a default export that isn't a component is never blank", async () => {
-    const { file } = saved["Broken app"];
     const seen = [];
-    for (const value of ['"div"', "<p>Hi</p>"]) {
-      await writeFile(file, `export default ${value};\n`);
-      const text = await until(value, async () => {
-        const banner = (await alert.innerText().catch(() => "")).replace(/\s+/g, " ");
-        return /component/.test(banner) && !seen.includes(banner) && banner;
-      });
+    for (const [name, value] of Object.entries(exported)) {
+      await open(name + " app");
+      await alert.getByText(/needs one component/).waitFor();
       await page.getByText("Nothing to show yet").waitFor();
-      seen.push(text);
+      seen.push(value);
     }
-    await writeFile(file, broken);
-    await alert.getByText("Cannot read properties").waitFor();
-    return seen.join(" / ");
+    return seen.join(", ") + ": " + (await alert.innerText()).replace(/\s+/g, " ");
+  });
+  await check("throwing nothing still says something", async () => {
+    await open("Speechless app");
+    await alert.getByText(/without saying why/).waitFor();
+    return (await alert.innerText()).replace(/\s+/g, " ");
+  });
+  await check("an App that never worked says Needs a fix in the Library", async () => {
+    await library();
+    await page.getByRole("button", { name: /^Design Broken app/ }).getByText("Needs a fix").waitFor();
+    await shot("library-never-worked");
+    return "on a card without a still";
+  });
+  await check("an App that draws nothing says so, until it draws", async () => {
+    const note = page.getByText("Nothing was drawn", { exact: false });
+    for (const name of Object.keys(blank)) {
+      await open(name + " app");
+      await note.waitFor();
+      assert.equal(await alert.count(), 0, name);
+      if (name === "Null") await shot("nothing-drawn");
+    }
+    await frame.getByText("Here now").waitFor();
+    await note.waitFor({ state: "detached" });
+    return Object.keys(blank).join(", ");
+  });
+  await check("arrow keys switch Preview and Code", async () => {
+    await open("Broken app");
+    await alert.waitFor();
+    await page.getByRole("radio", { name: "Preview" }).focus();
+    for (const [key, name] of [["ArrowRight", "Code"], ["ArrowLeft", "Preview"], ["ArrowDown", "Code"], ["ArrowDown", "Preview"]]) {
+      await page.keyboard.press(key);
+      assert.deepEqual(await page.evaluate(() => [document.activeElement.innerText, document.activeElement.ariaChecked]), [name, "true"], key);
+    }
+    return "focus follows, and one Tab stop holds both";
   });
   await check("every control is reachable by keyboard", async () => {
     await page.getByRole("radio", { name: "Preview" }).focus();
@@ -321,12 +382,17 @@ try {
       }));
       await page.keyboard.press("Tab");
     }
-    for (const name of ["Preview", "Code", "Restart", "Details", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
+    for (const name of ["Preview", "Restart", "Details", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
     return names.filter(Boolean).join(", ");
   });
+  group = "tabs";
   await check("the error attaches once, and a failed attach keeps what was typed", async () => {
     await host.cli("run", "--provider", "echo/echo", "--workspace", workspace.workspaceId, "--title", "Ferry chat", "hello");
+    // Paseo returns to this workspace after the reload.
+    await open("Broken app");
+    await alert.waitFor();
     await page.goto(url);
+    loads++;
     const input = page.getByRole("textbox", { name: /message/i }).or(page.getByPlaceholder(/message/i)).first();
     // Its status dot animates, so the tab never counts as still.
     const chat = () => until("the chat's input", async () => {
@@ -356,6 +422,21 @@ try {
     await shot("attach-failed");
     return (await reason.innerText()).replace(/\s+/g, " ");
   });
+  await check("switching tabs keeps the App where it was", async () => {
+    await open("Budget app");
+    await frame.getByRole("button", { name: /Count/ }).click();
+    await frame.getByText("Count 1").waitFor();
+    const studioTab = page.getByTestId(/^workspace-tab-/).getByText("Artifacts", { exact: true }).last();
+    const bar = await studioTab.boundingBox();
+    await page.getByRole("button", { name: "New tab" }).last().click();
+    await page.getByRole("menuitem", { name: /^Agent/ }).or(page.getByText("Agent", { exact: true })).last().click();
+    await until("another tab", async () => !(await page.locator(".artifacts-app").isVisible()));
+    await page.waitForTimeout(1000);
+    await page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
+    await page.locator(".artifacts-app").waitFor();
+    await frame.getByText("Count 1").waitFor();
+    return "Count 1 before and after";
+  });
   await check("a flood of forged reports counts once", async () => {
     await open("Hostile app");
     await alert.getByText("Forged 0").waitFor();
@@ -372,13 +453,32 @@ try {
     assert.ok(scroll <= client, `${scroll} in ${client}`);
     assert.ok(await button("Fix with agent").isVisible());
     await shot("compact");
+    await page.setViewportSize({ width: 1280, height: 900 });
     return `${client} px wide, nothing cut off`;
   });
+  await check("an App that hangs while it draws keeps its last still under a banner", async () => {
+    await open("Loop app");
+    await frame.getByText("Before the loop").waitFor();
+    await page.waitForTimeout(1500);
+    await writeFile(saved["Loop app"].file, loop);
+    await alert.getByText("It took too long to start.").waitFor({ timeout: 15000 });
+    await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    await shot("hang");
+    await library();
+    await page.getByRole("button", { name: /^Design Loop app/ }).getByText("Needs a fix").waitFor();
+    await open("Loop app");
+    await writeFile(saved["Loop app"].file, budget("After the loop"));
+    await frame.getByText("After the loop").waitFor({ timeout: 30000 });
+    await alert.waitFor({ state: "detached" });
+    return "banner, still, Needs a fix in the Library, and a fixed version runs";
+  });
+  group = "";
   await check("one RPC carries the runtime for every App", async () => {
     // It arrives as two full 512 KB chunks and a rest.
     const chunks = received.filter((size) => size === 512 * 1024).length;
-    assert.equal(chunks, 4, received.join());
-    return "sent once per page load, for four Apps and every restart";
+    assert.equal(chunks, 2 * loads, received.join());
+    return "sent once per page load, for every App and every restart";
   });
   finish();
 } finally {

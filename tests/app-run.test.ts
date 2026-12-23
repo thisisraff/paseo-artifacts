@@ -4,7 +4,7 @@ import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readArchive } from "../server/library";
-import { crashPoster, loadPoster, storePoster } from "../server/posters";
+import { crashPoster, loadPoster, readStill, storePoster } from "../server/posters";
 import { formatSchema } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
@@ -17,6 +17,8 @@ const app = (title: string) => `export default function App() {
 `;
 const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" as const };
 const shot = (text: string) => ({ html: `<html><body><h1 data-art-id="app">${text}</h1></body></html>`, width: 1000, height: 700 });
+
+const neverWorked = { html: "", width: 1, height: 1, needsFix: true };
 
 async function studio(...versions: string[]) {
   const root = await mkdtemp(join(home, "run-"));
@@ -79,8 +81,10 @@ test("the still stays on the last good run, and says when the App needs a fix", 
   };
   // It never ran.
   assert.equal(await still(), null);
-  assert.equal(await crashPoster(root, key, "sales", two), false);
+  assert.equal(await readStill(root, key, "sales"), null);
+  assert.equal(await crashPoster(root, key, "sales", two), true);
   assert.equal(await still(), null);
+  assert.deepEqual(await readStill(root, key, "sales"), neverWorked, "it never worked");
   await storePoster(root, key, "sales", two, shot("Two"));
   assert.deepEqual(await still(), ["Two", undefined]);
   // Running it again without a crash clears the mark.
@@ -98,6 +102,12 @@ test("the still stays on the last good run, and says when the App needs a fix", 
   assert.deepEqual(await still(), ["Two again", true]);
   const phone = await readBoard(root, key, 0);
   assert.deepEqual([phone.interactive, phone.capture?.width], [true, 1000]);
+});
+
+test("an App whose first version can't compile needs a fix, without a still", async () => {
+  const { root, key, file } = await studio(app("One"));
+  await writeFile(file, "export default () => <p>");
+  assert.deepEqual(await readStill(root, key, "sales"), neverWorked);
 });
 
 test("Quick look and archives show the last good still, never the source", async () => {

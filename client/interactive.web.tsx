@@ -9,6 +9,7 @@ import {
 } from "react";
 import { HtmlFrame, Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
+import { appSignal } from "../shared/app-error";
 import { savePoster } from "../shared/poster";
 import { LiveSlot } from "./recovery.web";
 
@@ -29,7 +30,7 @@ type PreviewProps = {
   address: PosterRef;
   theme: Theme;
   exit?: () => void;
-  // An App reports its own errors, and one in a click handler doesn't end the run.
+  // An App reports its own start and errors, and an error in a click handler doesn't end the run.
   app?: { message: (data: unknown) => void; script: (message: string) => void };
 };
 export type Phase =
@@ -267,6 +268,14 @@ export function Running({
     return () => clearTimeout(timer);
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
+  const run = () =>
+    set((current) =>
+      current !== "starting"
+        ? current
+        : performance.now() - started >= startLimit
+          ? "timeout"
+          : "running",
+    );
   return (
     <>
       {phase === "starting" && (
@@ -290,9 +299,13 @@ export function Running({
         html={interactiveDocument(page.html!, instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
-          if (mounted.current) app?.message(message);
+          if (mounted.current && app) {
+            if (appSignal(message) === "app-started") run();
+            app.message(message);
+          }
           const data = receive(message, mounted.current && phase === "running");
-          if (!data) return;
+          // Keep the last still when an App drew nothing.
+          if (!data || (app && data.html.includes('<div id="root"></div>'))) return;
           const { workspaceId, key, board } = address;
           // Invalid or late captures leave the last valid still in place.
           void save({
@@ -305,15 +318,8 @@ export function Running({
         }}
         csp={closed}
         fill
-        onLoad={() =>
-          set((current) =>
-            current !== "starting"
-              ? current
-              : performance.now() - started >= startLimit
-                ? "timeout"
-                : "running",
-          )
-        }
+        // An App's frame loads before React renders, so a loop there would pass for a start.
+        onLoad={app ? undefined : run}
         onError={({ type, message }) => {
           if (mounted.current && type === "script" && app) return app.script(message);
           if (mounted.current && type !== "message") set(type);

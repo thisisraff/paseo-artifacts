@@ -48,7 +48,8 @@ test("a value that fights being read still reports", () => {
     toString() { throw 4; },
   };
   assert.equal(describeError(hostile).message, "The App threw something that can’t be read.");
-  assert.equal(describeError(null).message, "null");
+  for (const [thrown, name] of [[null, "null"], [undefined, "undefined"], ["Uncaught null", "null"]])
+    assert.equal(describeError(thrown).message, `The App failed without saying why. It threw ${name}.`);
   assert.equal(describeError("plain text").message, "plain text");
   assert.equal(describeError(new Error("x".repeat(9000))).message.length, 2000);
 });

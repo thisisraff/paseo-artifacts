@@ -13,6 +13,13 @@ test("a running App shows no banner", () => {
   assert.deepEqual(appScreen({ page, opened: undefined, now }), { stage: "loading" });
 });
 
+test("an App that draws nothing says so quietly, unless something is wrong", () => {
+  const { stage, banner, note } = appScreen({ page, opened, empty: true, now });
+  assert.deepEqual([stage, banner], ["app", undefined]);
+  assert.match(note!, /^Nothing was drawn/);
+  assert.equal(appScreen({ page, opened, empty: true, failure: crash, now }).note, undefined);
+});
+
 test("a crash keeps the App on screen, dimmed, and names the line", () => {
   const screen = appScreen({ page, opened, failure: crash, now });
   assert.equal(screen.stage, "dim");

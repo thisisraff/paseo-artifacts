@@ -53,7 +53,7 @@ export function StillImage({
 }) {
   const src = useMemo(() => {
     try {
-      return still(capture);
+      return capture.html ? still(capture) : null;
     } catch {
       return null;
     }
@@ -76,7 +76,7 @@ export function StillImage({
     observer.observe(box);
     return () => observer.disconnect();
   }, [sourceWidth, sourceHeight, src]);
-  if (!src) return <>{children}</>;
+  if (!src) return <>{children}{capture.needsFix && <NeedsFix height={height} />}</>;
   return (
     <span
       style={{
@@ -109,17 +109,22 @@ export function StillImage({
           height: capture.height,
         }}
       />
-      {/* Its own colors, readable over any picture in both themes. */}
-      {capture.needsFix && (typeof height === "string" || height >= 100) && (
-        <span
-          style={{
-            position: "absolute", left: 8, bottom: 8, padding: "2px 7px", borderRadius: 5,
-            font: "600 11px -apple-system, sans-serif", color: "#fff", background: "#b42318",
-          }}
-        >
-          Needs a fix
-        </span>
-      )}
+      {capture.needsFix && <NeedsFix height={height} />}
+    </span>
+  );
+}
+
+// Its own colors, readable over any picture in both themes. A small picture has no room for it.
+function NeedsFix({ height }: { height: number | string }) {
+  if (typeof height === "number" && height < 100) return null;
+  return (
+    <span
+      style={{
+        position: "absolute", left: 8, bottom: 8, padding: "2px 7px", borderRadius: 5,
+        font: "600 11px -apple-system, sans-serif", color: "#fff", background: "#b42318",
+      }}
+    >
+      Needs a fix
     </span>
   );
 }

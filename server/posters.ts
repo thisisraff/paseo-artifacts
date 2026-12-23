@@ -54,7 +54,8 @@ export async function loadPoster(root: string, key: string, board: string, expec
 // version that crashed on its last run.
 async function stills(dir: string, name: string) {
   const { edits = [], crashed, ...latest } = JSON.parse(await read(join(dir, name)));
-  return { crashed, entries: [latest, ...edits] as ({ revision: string } & Snapshot)[] };
+  // An App that crashed before its first still leaves a file with only that.
+  return { crashed, entries: [latest, ...edits].filter((entry) => entry.html) as ({ revision: string } & Snapshot)[] };
 }
 
 export async function cachedPoster(workspace: string, key: string, board: string, hash: string) {
@@ -82,18 +83,26 @@ export async function appPoster(workspace: string, key: string, board: string, s
     return null;
   }
 }
+// What the Library shows. An App that has never worked has no still, but says so.
+export async function readStill(root: string, key: string, id: string): Promise<Poster | null> {
+  const still = await loadPoster(root, key, id);
+  const { path, file, app } = await boardSource(root, key, id, true);
+  if (still || !app) return still;
+  const source = await read(join(path, file));
+  const { dir, name } = await location(root, key, id, false).catch(() => ({ dir: "", name: "" }));
+  const crashed = await stills(dir, name).then((saved) => saved.crashed, () => undefined);
+  return crashed === sourceRevision(source) || (await checkApp(source)).problem
+    ? { html: "", width: 1, height: 1, needsFix: true }
+    : null;
+}
 // The studio saw this version crash. Its next good run stores a still, which drops the mark.
 export async function crashPoster(root: string, key: string, id: string, revision: string) {
   return serialize(root, key, async () => {
     const { path, file, app } = await boardSource(root, key, id);
     if (!app || sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
-    try {
-      const { dir, name } = await location(root, key, id, false);
-      await atomic(dir, name, JSON.stringify({ ...JSON.parse(await read(join(dir, name))), crashed: revision }));
-    } catch {
-      // Without a still there is nothing to mark.
-      return false;
-    }
+    const { dir, name } = await location(root, key, id, true);
+    const saved = await read(join(dir, name)).then((raw) => JSON.parse(raw)).catch(() => ({}));
+    await atomic(dir, name, JSON.stringify({ ...saved, crashed: revision }));
     captures.get(JSON.stringify([path, id]))?.forEach((changed) => changed());
     return true;
   });

@@ -5,6 +5,7 @@ import * as jsx from "react/jsx-runtime";
 import { createRoot } from "react-dom/client";
 import * as Recharts from "recharts";
 import { describeError } from "./app-error.mjs";
+import { loadApp } from "./app-load.mjs";
 
 // Everything an App can import. Compiled JSX adds react/jsx-runtime by itself.
 const modules = new Map([
@@ -49,25 +50,43 @@ class Boundary extends React.Component {
   }
 }
 
+// Tells the studio that rendering ended, so a loop that never does counts as a failed start.
+let started = false;
+function start() {
+  if (!started) send({ type: "app-started" }, "*");
+  started = true;
+}
+// Its effect runs after the App's own.
+function Started({ children }) {
+  React.useEffect(start, []);
+  return children;
+}
+// An App can finish without drawing, or wait forever, which React never commits.
+function watchEmpty() {
+  start();
+  if (root().firstChild) return;
+  send({ type: "app-empty" }, "*");
+  new MutationObserver((_, observer) => {
+    if (!root().firstChild) return;
+    observer.disconnect();
+    send({ type: "app-drawn" }, "*");
+  }).observe(root(), { childList: true });
+}
+
 // `code` is a compiled CommonJS module whose default export is the App.
 globalThis.runApp = (code) => {
   let App;
   try {
-    const module = { exports: {} };
-    // On one line with the code's first, so errors keep the source's line numbers.
-    const source = `(function (require, module, exports) {${code}\n})\n//# sourceURL=App.tsx`;
-    // oxlint-disable-next-line no-eval -- The sandboxed frame exists to run this code.
-    (0, eval)(source)(load, module, module.exports);
-    App = module.exports.default;
-    // React would draw text as an unknown element, which looks blank. It explains objects itself.
-    if (typeof App !== "function" && !App?.$$typeof)
-      throw Error("An App needs one component as its default export.");
+    App = loadApp(code, load);
   } catch (error) {
     // Report a failed load through the same boundary as a failed render.
     App = () => {
       throw error;
     };
   }
-  createRoot(root()).render(React.createElement(Boundary, null, React.createElement(App)));
+  createRoot(root()).render(
+    React.createElement(Started, null, React.createElement(Boundary, null, React.createElement(App))),
+  );
+  setTimeout(watchEmpty, 1000);
 };
 send({ type: "app-ready" }, "*");

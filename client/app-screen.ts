@@ -33,12 +33,15 @@ export function appScreen({
   opened,
   failure,
   stopped,
+  empty,
   now,
 }: {
   page: { id: string; file: string; sourceRevision?: string; error: string | null; source?: string };
   opened?: { code: string | null; savedAt?: number };
   failure?: AppError;
   stopped?: Stopped;
+  // It runs, but nothing is on screen.
+  empty?: boolean;
   now: number;
 }): Screen {
   const quote = (line?: number) => {
@@ -95,7 +98,7 @@ export function appScreen({
       banner: { title: "The App stopped", text: reasons[stopped], details: reasons[stopped] },
       ...describe({ message: "The App stopped. " + reasons[stopped] }),
     };
-  return { stage };
+  return empty ? { stage, note: "Nothing was drawn. The App runs, but its screen is empty." } : { stage };
 }
 
 type Composer = Pick<PluginComposer, "prompt" | "setPrompt" | "addAttachment">;

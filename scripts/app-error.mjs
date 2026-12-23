@@ -24,7 +24,9 @@ export function describeError(error, componentStack = "") {
     attempt(() => String(error.message ?? error)) ??
     attempt(() => String(error)) ??
     "The App threw something that can’t be read.";
-  const message = words(text).slice(0, 2000) || "The App threw an error without a message.";
+  // `throw null` or Promise.reject(). Browsers add "Uncaught".
+  const [, nothing] = /^(?:Uncaught )?(null|undefined)$/.exec(text) ?? [];
+  const message = nothing ? `The App failed without saying why. It threw ${nothing}.` : words(text).slice(0, 2000) || "The App threw an error without a message.";
   const name = attempt(() => error.name && String(error.name));
   const stack = attempt(() => String(error.stack ?? "")) ?? "";
   const frames = [...new Set((stack + "\n" + componentStack).split("\n").filter((line) => own.test(line)))];
