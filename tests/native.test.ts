@@ -127,7 +127,8 @@ async function libraryHost(os: "android" | "web") {
             useSyncExternalStore: () => "",
             useRef: () => ({}),
             useId: () => "id",
-            useEffect: () => {},
+            // Only the effect that depends on this value.
+            useEffect: (run: () => void, on?: unknown[]) => void (pages.effect && on?.includes(pages.effect) && run()),
           };
         case "react-native":
           return {
@@ -185,6 +186,7 @@ async function libraryHost(os: "android" | "web") {
                         },
                       ],
                     },
+                    ...((pages.gone ?? []) as object[]),
                   ],
                 ],
               },
@@ -383,6 +385,41 @@ test("a Create still working or failed keeps its own draft from any route, until
   pages.unfinished = [{ state: { status: "success", variables: "studio" } }];
   pages.mutation = undefined;
   assert.equal(finish("other"), "other");
+});
+
+test("this computer reports the workspaces it read, and names the unreadable ones", async () => {
+  const { module, props, pages } = await libraryHost("web");
+  const reports: { cards: string[]; missing: string[] }[] = [];
+  const others = {
+    mine: { id: "host", label: "Laptop", live: true }, cards: [], titles: true, quiet: false, refresh() {}, open() {},
+    report: (cards: { title: string }[], _seen: number, missing: string[]) =>
+      reports.push({ cards: Array.from(cards, (c) => c.title), missing: Array.from(missing) }),
+  };
+  pages.effect = others.report;
+  pages.gone = [{ id: "gone", label: "Gone", items: [], unavailable: true }];
+  module.exports.Library({ ...props, others, drafts: { sync() {} } });
+  assert.deepEqual(reports, [{ cards: ["Island"], missing: ["gone"] }]);
+  reports.length = 0;
+  pages.loading = true;
+  module.exports.Library({ ...props, others, drafts: { sync() {} } });
+  assert.deepEqual(reports, [], "a read that hasn't finished isn't one to remember");
+});
+
+test("an empty Starred list says so on every computer, and offers a star only where one can be set", async () => {
+  const { module, props, pages, buttons } = await libraryHost("web");
+  Object.assign(pages, { empty: true, archive: [] });
+  const drafts = { sync() {} };
+  const other = { cards: [], titles: true, quiet: false, report() {}, refresh() {}, open() {} };
+  const mine = { ...other, mine: { id: "host", label: "Laptop", live: true } };
+  const render = (others: object) => {
+    buttons.length = 0;
+    return JSON.stringify(module.exports.Library({ ...props, others, drafts }));
+  };
+  assert.match(render(other), /No artifacts here yet/);
+  buttons.find((b) => b.text.includes('"Starred"'))!.press();
+  assert.match(render(other), /No starred artifacts yet\./);
+  assert.doesNotMatch(render(other), /No artifacts here yet|Select a star/);
+  assert.match(render(mine), /Select a star in Recent/);
 });
 
 test("Quick look survives Library remounts until dismissed or absent from loaded results", async () => {

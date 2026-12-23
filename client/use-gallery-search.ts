@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Platform, type ScrollView, type TextInput } from "react-native";
 import type { Card } from "../shared/gallery";
 import { searchGallery, type Hit } from "../shared/gallery-search";
+import { titleHit } from "../shared/one-library";
 
 const web: { shortcuts(focus: () => void, clear: () => boolean): () => void } | null =
   Platform.OS === "web" ? require("./gallery-search.web") : null;
@@ -51,13 +52,15 @@ function remember(registration: object, host: string, patch: Partial<Position>) 
   Object.assign(position(registration, host), patch);
 }
 
-export function useGallerySearch(
+export function useGallerySearch<T extends Card>(
   registration: object,
   host: string,
-  cards: Card[],
+  cards: T[],
   loading: boolean,
   version: number,
   covered: boolean,
+  // Match titles already here instead of asking this computer to search its files.
+  titles = false,
 ) {
   const saved = position(registration, host);
   const [preview, setPreview] = useState(saved.preview);
@@ -105,7 +108,10 @@ export function useGallerySearch(
       );
   }, [change, saved, hidden]);
 
-  const { active, hit, busy, failed } = useMatches(host, cards, query, term, version, loading);
+  const found = useMatches(host, cards, titles ? "" : query, term, version, loading);
+  const active = !!query.trim();
+  const hit = (card: Card) => (titles ? (active ? titleHit(card, query) : undefined) : found.hit(card));
+  const { busy, failed } = found;
   const filtered = (active ? cards.filter(hit) : cards).filter((card) => !stars || card.starred);
   const count = filtered.filter((card) => card.updated).length;
   const items = updated ? filtered.filter((card) => card.updated) : filtered;

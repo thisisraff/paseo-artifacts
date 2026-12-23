@@ -153,6 +153,8 @@ npm run qa
 
 Run `npm test -- tests/native.test.ts` to check that the bundled client can register and unload without browser globals. This uses a Node VM with iOS and Android platform stubs. It does not render native views on a device.
 
+To check the Library over two disposable computers, see [One Library across computers](one-library.md#checks).
+
 ### Try the library
 
 1. Open the printed loopback URL in a fresh private browser window. When prompted, allow **Artifacts (paseo-artifacts)** in this disposable client. Choose **Artifacts** in the sidebar.

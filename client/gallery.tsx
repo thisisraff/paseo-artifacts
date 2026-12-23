@@ -2,6 +2,7 @@ import { newerMessage } from "../shared/storage";
 import type { Hit } from "../shared/gallery-search";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import type { ComponentType, ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { ArchivePreview, historySize } from "./library-actions";
 import type { Card } from "../shared/gallery";
@@ -9,6 +10,10 @@ import { displayFormat, fileTitle, formats } from "../shared/library";
 import { LibraryPoster } from "./editor";
 import { Still } from "./sheet-still";
 import { ago } from "./artifact-labels";
+import type { Shown } from "../shared/one-library";
+
+const RemotePoster: ComponentType<{ item: Shown; height: number; children?: ReactNode }> | undefined =
+  Platform.OS === "web" ? require("./remote-poster.web").RemotePoster : undefined;
 
 export function GalleryCard({
   item,
@@ -26,7 +31,7 @@ export function GalleryCard({
   starError,
   pending,
 }: {
-  item: Card;
+  item: Card & Partial<Shown>;
   hit?: Hit;
   hostId: string;
   width: number;
@@ -43,8 +48,16 @@ export function GalleryCard({
 }) {
   const { colors: c, fontSize } = theme;
   const title = fileTitle(item.key, item.title);
+  const { computer } = item;
+  const remote = !!computer && computer.id !== hostId;
+  // Last known cards of a computer that can't be reached now.
+  const away = !!computer && !computer.live;
+  const place = computer &&
+    "on " + computer.label + (computer.seen ? " · last seen " + ago(computer.seen, now) : "");
   const label = title + " " + item.label + (detail ? " " + detail : "");
   const web = Platform.OS === "web";
+  // Star, Quick look and Manage work on this computer's files only, while it is on.
+  const tools = web && !remote && !away;
   const design = item.type === "design";
   const icon = design ? "Layers" : item.type === "spreadsheet" ? "Table" : "FileText";
   const multiple = (item.boards ?? 0) > 1;
@@ -104,13 +117,14 @@ export function GalleryCard({
           item.label +
           " " +
           meta +
+          (place ? " " + place : "") +
           (item.updated ? " Updated since last open" : "") +
           (hit ? " " + hit.field + " " + hit.snippet : "")
         }
-        testID={"gallery-preview-" + item.artifactId}
-        disabled={item.broken}
+        testID={remote ? "computer-card" : "gallery-preview-" + item.artifactId}
+        disabled={item.broken || away}
         onPress={onOpen}
-        style={({ pressed }) => ({ gap: 5, opacity: pressed ? 0.7 : 1 })}
+        style={({ pressed }) => ({ gap: 5, opacity: away ? 0.45 : pressed ? 0.7 : 1 })}
       >
         <View
           style={{
@@ -127,6 +141,10 @@ export function GalleryCard({
         >
           {web && item.archive && design ? (
             <ArchivePreview item={item.archive} host={hostId} theme={theme} cover />
+          ) : remote && item.poster && RemotePoster ? (
+            <RemotePoster item={item as Shown} height={Math.max(height - 2, 1)}>
+              {placeholder}
+            </RemotePoster>
           ) : web && item.poster && LibraryPoster ? (
             <LibraryPoster
               height={Math.max(height - 2, 1)}
@@ -176,7 +194,7 @@ export function GalleryCard({
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
-            paddingRight: web ? (small || item.broken ? 64 : 96) : 0,
+            paddingRight: tools ? (small || item.broken ? 64 : 96) : 0,
           }}
         >
           <Icon name={icon} size={small ? 14 : 16} color={c.foregroundMuted} />
@@ -201,7 +219,7 @@ export function GalleryCard({
         <View
           style={{
             flexDirection: separateRows ? "column" : "row",
-            paddingRight: small && web && !item.broken ? 32 : 0,
+            paddingRight: small && tools && !item.broken ? 32 : 0,
             alignItems: separateRows ? "flex-start" : "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
@@ -218,6 +236,7 @@ export function GalleryCard({
           </Text>
           <Text style={muted}>{meta}</Text>
         </View>
+        {place && <Text numberOfLines={1} style={muted}>{place}</Text>}
         {hit && (
           <Text numberOfLines={3} style={muted}>
             <Text style={{ color: c.accent, fontWeight: "600" }}>{hit.field} · </Text>
@@ -225,7 +244,7 @@ export function GalleryCard({
           </Text>
         )}
       </Pressable>
-      {web && !item.broken && (
+      {tools && !item.broken && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={"Quick look " + label}
@@ -240,7 +259,7 @@ export function GalleryCard({
           <Icon name="Eye" size={16} color={c.foregroundMuted} />
         </Pressable>
       )}
-      {web && item.artifactId && (
+      {tools && item.artifactId && (
         <Pressable
           accessibilityRole="button"
           disabled={pending}
@@ -264,7 +283,7 @@ export function GalleryCard({
           )}
         </Pressable>
       )}
-      {web && !item.newer && (
+      {tools && !item.newer && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={"Manage " + label}

@@ -7,6 +7,8 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { DraftModel } from "./client/models";
 import { libraryDrafts } from "./client/briefs";
 import { Library } from "./client/library";
+import { OneLibrary } from "./client/one-library";
+import { share } from "./client/copies";
 
 import { ArtifactPill, studios } from "./client/studios";
 
@@ -43,10 +45,13 @@ export default function contribute(client: PluginClientContext) {
       ),
     });
   const drafts = libraryDrafts();
+  // The phone keeps one computer's Library for now.
+  const leave = web && share(client, panels.open);
+  const Page = web ? OneLibrary : Library;
   const removeScreen = client.addScreen({
     ...screen,
     Component: (props) => (
-      <Library
+      <Page
         {...props}
         drafts={drafts}
         open={panels.open}
@@ -61,6 +66,7 @@ export default function contribute(client: PluginClientContext) {
   });
   const removeItem = client.addSidebarHeaderItem({ ...screen, Component: LibraryItem });
   return () => {
+    if (leave) leave();
     removeSearch();
     if (removeDraft) removeDraft();
     if (removeSource) removeSource();
