@@ -70,8 +70,8 @@ export function validateBoard(
       }
       if (node.tagName === "script") onScript?.(node);
       if (node.tagName === "style") {
-        for (const child of node.childNodes)
-          if (child.nodeName === "#text" && "value" in child) inlineOnly(child.value);
+        // The browser joins text split by comments (e.g. inside SVG), so check it joined.
+        inlineOnly(node.childNodes.map((child) => ("value" in child ? child.value : "")).join(""));
       }
       const target = node.attrs.find((a) => a.name === "data-art-to");
       if (target) {

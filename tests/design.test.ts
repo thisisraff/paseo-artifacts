@@ -273,6 +273,17 @@ test("CSS cannot load resources through escapes or image sets on static or inter
         css,
       );
     }
+    for (const css of [String.raw`p{background:\7<!-- -->5 rl(other)}`, "p{background:u<!-- -->rl(other)}"])
+      assert.throws(
+        () =>
+          validateBoard(
+            page.replace("Upcoming trips", "<svg><style>" + css + "</style></svg>"),
+            undefined,
+            undefined,
+            mode,
+          ),
+        css,
+      );
     assert.throws(() =>
       validateBoard(
         page.replace("Upcoming trips", String.raw`<p style="background:u\72l(other)">X</p>`),

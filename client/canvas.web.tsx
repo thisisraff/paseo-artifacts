@@ -349,6 +349,7 @@ function InspectBoard({
           position: "absolute",
           inset: 0,
           display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
           placeItems: "center",
           overflow: "hidden",
           background: c.surface0,
