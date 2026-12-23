@@ -1,5 +1,6 @@
 // Regenerate from the installed, locked production tree after npm ci.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { buildRuntime } from "./app-runtime.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 const sections = [
@@ -7,13 +8,15 @@ const sections = [
     "See LICENSE for the adapted Design Canvas 0.5.0 code and its upstream notices.\n" +
     "Run node scripts/notices.mjs after npm ci to regenerate this file.",
 ];
+// Build-time packages whose code ships inside the committed App runtime.
+const { packages: bundled } = await buildRuntime();
 for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json")).packages)) {
-  if (!path || entry.dev) continue;
+  if (!path || (entry.dev && !bundled.includes(path))) continue;
   const local = (file) => read(path + "/" + file);
   const { name, version, license, author } = JSON.parse(local("package.json"));
   if (version !== entry.version) throw Error("Run npm ci before generating notices.");
   const texts = readdirSync(path)
-    .filter((file) => /^(license|third-party-notices)/i.test(file))
+    .filter((file) => /^(licen[cs]e|third-party-notices)/i.test(file))
     .sort()
     .map(local);
   if (name === "jszip") texts[0] = texts[0].split("\nGPL version 3")[0];

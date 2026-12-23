@@ -102,6 +102,20 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 
 Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can target a whole slide or an element. The manifest stores speaker notes alongside each slide. **Present** displays one slide at a time. **Export** writes a `.pptx` with one image per slide and its speaker notes. Edit the source deck in Artifacts.
 
+## App runtime
+
+An App is one React component that runs in an interactive board’s frame. Creating and saving Apps isn’t available yet. The runtime they need is in place.
+
+`server/app-runtime/runtime.js` holds React, Recharts and Tailwind’s browser build in one file of about 1.2 MB. `scripts/app-runtime.mjs` builds it from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if the file is out of date.
+
+- The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. The client asks for it by hash through `artifacts.app.runtime` and can keep the answer, so the client bundle doesn’t grow.
+- Sucrase compiles the component on the server. It checks syntax, not types.
+- A component can import `react` and `recharts`. Any other import fails when the App starts. If a component throws while loading or rendering, the frame shows the message and posts `{type: "app-error", message, componentStack}` to the client. Treat that message as untrusted. Errors in event handlers reach the client through `HtmlFrame`’s `onError`.
+- The frame keeps the same sandbox and network policy as other interactive boards.
+- A still needs two changes first. The capture runs 220 ms after load, before Recharts’ entry animations end (0.4 s for bars, 1.5 s for lines, 1.9 s for pies). Board validation also refuses the backslashes in Tailwind class rules such as `.py-2\.5`.
+
+Run `node --import tsx scripts/qa-app-runtime.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app-runtime/`.
+
 ## Format boundary
 
 The internal registry pairs server operations and client editors by format key. Shared code contains runtime-neutral keys and metadata. The server never imports client components. The Markdown editor does not depend on artboard geometry.

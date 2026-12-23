@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { registerSlideExport } from "./server/slide-export";
 import { registerSheetImport } from "./server/spreadsheet-upload";
 import { registerLibrary } from "./server/library-rpc";
+import { registerAppRuntime } from "./server/app-runtime";
 import { listGallery } from "./shared/gallery";
 import { browse, archiveCards } from "./server/gallery-marks";
 import { readBoard } from "./server/read-board";
@@ -57,6 +58,7 @@ export default function contribute(server: PluginServerContext) {
     return includeWarnings ? { items, warnings: [...warnings] } : items;
   });
   registerLibrary(server);
+  registerAppRuntime(server);
   const disposeExports = registerSlideExport(server);
   const disposeImports = registerSheetImport(server);
   return () => {

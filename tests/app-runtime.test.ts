@@ -1,0 +1,72 @@
+import "./home";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import contribute from "../index.server";
+import { compileApp, runtimeHash } from "../server/app-runtime";
+import { appPage, readAppRuntime } from "../shared/app-runtime";
+// @ts-expect-error Plain JS build script.
+import { buildRuntime, runtimeFile } from "../scripts/app-runtime.mjs";
+
+const root = join(import.meta.dirname, "..");
+const built = buildRuntime() as Promise<{ code: string; packages: string[] }>;
+
+test("the committed App runtime matches its script and lockfile", async () => {
+  const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")).packages;
+  const { code, packages } = await built;
+  for (const path of packages) {
+    const installed = JSON.parse(await readFile(join(root, path, "package.json"), "utf8"));
+    assert.equal(installed.version, lock[path].version, `${path} is not the locked version. Run npm ci`);
+  }
+  assert.ok(
+    (await readFile(runtimeFile, "utf8")) === code,
+    "The App runtime is stale. Run node scripts/app-runtime.mjs",
+  );
+});
+
+test("the notices credit every package inside the runtime", async () => {
+  const notices = await readFile(join(root, "THIRD-PARTY-NOTICES.txt"), "utf8");
+  for (const path of (await built).packages) {
+    const { name, version } = JSON.parse(await readFile(join(root, path, "package.json"), "utf8"));
+    assert.ok(notices.includes(`${name}@${version}\n`), `Run node scripts/notices.mjs to include ${name}`);
+  }
+});
+
+test("the runtime can sit in a script element and in Paseo's server bundle", async () => {
+  const { code } = await built;
+  // The first two change how HTML reads a script. Paseo's compiler follows the others as imports.
+  assert.doesNotMatch(code, /<\/script|<!--|\brequire\s*\(|\bimport\s*\(/i);
+});
+
+test("the plugin serves the runtime by hash", async () => {
+  const handlers = new Map<string, Function>();
+  const dispose = contribute({
+    addHook: () => () => {},
+    handle: (contract: { name: string }, handler: Function) => handlers.set(contract.name, handler),
+  } as never);
+  dispose();
+  const read = handlers.get(readAppRuntime.name)!;
+  assert.ok(read({ hash: runtimeHash }) === (await built).code);
+  assert.throws(() => read({ hash: "0".repeat(64) }), /Reopen this App/);
+});
+
+test("Sucrase compiles an App to code that can't end its script element", () => {
+  const code = compileApp(`import { useState } from "react";
+    type Props = { title?: string };
+    export default function App({ title = "</script>" }: Props) {
+      const [n] = useState<number>(1);
+      return <p className="p-4">{title}{n}</p>;
+    }`);
+  const exports = {} as { default(props: object): unknown };
+  new Function("require", "exports", code)(
+    (name: string) =>
+      name === "react" ? { useState: (n: number) => [n] } : { jsx: Array.of, jsxs: Array.of },
+    exports,
+  );
+  assert.deepEqual(exports.default({}), [
+    "p", { className: "p-4", children: ["</script>", 1] },
+  ]);
+  assert.equal(appPage("", code).match(/<\/script/g)!.length, 2);
+  assert.throws(() => compileApp("export default () => <p>"), /\(1:\d+\)/);
+});
