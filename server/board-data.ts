@@ -21,6 +21,7 @@ const orNull = (error: NodeJS.ErrnoException) => {
   return null;
 };
 export const readState = (dir: string) => read(join(dir, stateName)).catch(orNull);
+export const dataRevision = (raw: string | null) => sourceRevision(raw ?? "");
 
 function entries(raw: string | null) {
   if (raw === null) return new Map<string, unknown>();
@@ -74,16 +75,18 @@ export function boardState(root: string, project: string, key: string, board: st
     // Archiving gives no chance to read the folder first, so keep the copy current here. Reads
     // refresh it too, which picks up an agent's own edit or an earlier failure.
     await keepState(project, root, design.artifactId, next ?? raw).catch(() => {});
-    return { value };
+    return { value, before: dataRevision(raw), after: dataRevision(next ?? raw) };
   });
 }
 
 // The latest data of one workspace's copy, for after that workspace is gone.
 const copyName = (id: string, workspace: string) => sourceRevision(JSON.stringify([id, workspace])) + ".json";
 export async function keepState(project: string, root: string, id: string | undefined, raw: string | null) {
-  if (!id || raw === null) return;
-  const dir = await stateDirectory(project, true);
+  if (!id) return;
   const name = copyName(id, sourceRevision(root));
+  // No file means no data. An old copy must not bring it back.
+  if (raw === null) return forgetCopy(project, name);
+  const dir = await stateDirectory(project, true);
   if ((await read(join(dir, name)).catch(() => null)) !== raw) await atomic(dir, name, raw);
 }
 export async function keptState({ project, artifactId, workspace }: ArchiveItem) {
@@ -96,8 +99,11 @@ export async function forgetState(source: Source) {
     "archive" in source
       ? [source.archive.project, source.archive.artifactId, source.archive.workspace]
       : [source.project, source.artifactId, sourceRevision(source.root)];
+  await forgetCopy(project, copyName(id, workspace));
+}
+async function forgetCopy(project: string, name: string) {
   const dir = await stateDirectory(project, false).catch(orNull);
-  if (dir) await removeFile(join(dir, copyName(id, workspace)));
+  if (dir) await removeFile(join(dir, name));
 }
 
 async function archivedState(item: ArchiveItem, board: string, request: DataRequest) {
@@ -105,7 +111,9 @@ async function archivedState(item: ArchiveItem, board: string, request: DataRequ
   requireBoard(manifest!, board);
   if (request.op === "set" || request.op === "delete")
     throw new BoardDataError("This copy is read-only. Choose Continue in… to save changes.");
-  return { value: apply(await keptState(item), request).value };
+  const raw = await keptState(item);
+  const revision = dataRevision(raw);
+  return { value: apply(raw, request).value, before: revision, after: revision };
 }
 
 export function registerBoardData(server: PluginServerContext) {

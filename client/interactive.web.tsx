@@ -8,10 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
-import { savePoster } from "../shared/poster";
-import { boardData } from "../shared/board-data";
-import { dataBridge, relayData } from "./board-data";
+import { dataBridge, useLiveBoard } from "./live-board.web";
 import { LiveSlot } from "./recovery.web";
 
 import {
@@ -19,7 +16,6 @@ import {
   playbackPhase,
   phaseAfterCheck,
   startupMessage,
-  takeSnapshot,
 } from "./frame";
 import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
@@ -36,6 +32,7 @@ type Phase =
   | "checking"
   | "starting"
   | "running"
+  | "stopping"
   | "stopped"
   | "timeout"
   | "script"
@@ -106,8 +103,9 @@ export function usePlayback(
     set("starting");
     restart((n) => (stopped || next ? 0 : n + 1));
   };
-  const playing = phase === "starting" || phase === "running";
-  const stop = useCallback(() => set("stopped"), []);
+  const playing = phase === "starting" || phase === "running" || phase === "stopping";
+  // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
+  const stop = useCallback(() => set((old) => (old === "running" ? "stopping" : "stopped")), []);
   const button: CSSProperties = {
     background: c.surface2,
     color: c.foreground,
@@ -246,13 +244,10 @@ function Running({
 }: PreviewProps & { phase: Phase; set: React.Dispatch<React.SetStateAction<Phase>> }) {
   const c = theme.colors;
   const [started] = useState(() => performance.now());
-  const [instance] = useState(() => crypto.randomUUID());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
-  const [receive] = useState(() => takeSnapshot(instance));
-  const save = useRpc(savePoster);
-  const call = useRpc(boardData);
+  const open = useLiveBoard(address);
+  const [live] = useState(() => open(page));
   const frame = useRef<HtmlFrameHandle>(null);
-  const pending = useRef(0);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -268,6 +263,10 @@ function Running({
       startLimit,
     );
     return () => clearTimeout(timer);
+  }, [phase]);
+  useLayoutEffect(() => {
+    if (phase !== "stopping") return;
+    void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
   return (
@@ -287,35 +286,18 @@ function Running({
           Starting preview…
         </div>
       )}
+      {phase === "stopping" && <div style={{ position: "absolute", inset: 0, zIndex: 1 }} />}
 
       <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={interactiveDocument(dataBridge + page.html!, instance, exitKey)}
+        html={interactiveDocument(dataBridge + page.html!, live.instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
-          const reply = mounted.current && relayData(message, address, call);
-          if (reply) {
-            pending.current++;
-            void reply.then((value) => {
-              pending.current--;
-              receive.again();
-              frame.current?.postMessage(value);
-            });
-            return;
-          }
-          // A board still waiting for its data would leave an empty still. Its reply takes another.
-          const data = receive(message, mounted.current && phase === "running" && !pending.current);
-          if (!data) return;
-          const { workspaceId, key, board } = address;
-          // Invalid or late captures leave the last valid still in place.
-          void save({
-            workspaceId,
-            key,
-            board,
-            sourceRevision: page.sourceRevision!,
-            ...data,
-          }).catch(() => {});
+          if (!mounted.current) return;
+          live.receive(message, phase === "running" || phase === "stopping", (reply) =>
+            frame.current?.postMessage(reply),
+          );
         }}
         csp={closed}
         fill

@@ -27,6 +27,7 @@ test("only the active, loaded run accepts one bounded snapshot, never a command 
   const shot = {
     type: "artifact-poster",
     instance: "current",
+    seen: 0,
     html: "<html><body>Lisbon</body></html>",
     width: 360,
     height: 700,
@@ -38,6 +39,7 @@ test("only the active, loaded run accepts one bounded snapshot, never a command 
     { ...shot, instance: "old" },
     { ...shot, key: "other" },
     { ...shot, width: -1 },
+    { ...shot, seen: 1 },
     { ...shot, html: "x".repeat(256001) },
   ])
     assert.equal(receive(bad, true), undefined);
@@ -107,7 +109,8 @@ test("focus stays on a broken interactive board instead of starting a sibling", 
 test("a focused board starts once on a confirmed miss, never while checking or after Stop or failure", async () => {
   const { phaseAfterCheck } = await import("../client/frame");
   assert.equal(phaseAfterCheck("checking", undefined), "checking");
-  assert.equal(phaseAfterCheck("checking", true), "stopped");
+  // Stays open to a later miss, when its saved data changes.
+  assert.equal(phaseAfterCheck("checking", true), "checking");
   assert.equal(phaseAfterCheck("checking", false), "starting");
   for (const phase of ["running", "stopped", "timeout", "script"] as const)
     assert.equal(phaseAfterCheck(phase, false), phase);

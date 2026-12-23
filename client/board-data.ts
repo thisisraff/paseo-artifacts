@@ -1,6 +1,9 @@
 import { z } from "zod";
-import { dataRequest, type DataReply, type DataRequest } from "../shared/board-data";
-import type { PosterAddress } from "../shared/poster";
+import { dataLimit, dataRequest, usesData, type DataReply, type DataRequest } from "../shared/board-data";
+import type { PosterAddress, Snapshot } from "../shared/poster";
+import { takeSnapshot } from "./frame";
+
+const refused = "Use a key of 1 to 128 characters and a JSON value under 256 KB.";
 
 // Defines `boardData` before the page's own scripts run. HtmlFrame already limits messages to this
 // frame. The page names a key, never a design, a board or a path.
@@ -18,6 +21,9 @@ export const dataBridge = `<script>(() => {
   });
   const ask=(op,more)=>new Promise((resolve,reject)=>{
     const message={type:"artifact-data",id:++last,op,...more()};
+    // Paseo drops a message over 4 MB without a word, so refuse a large one here.
+    const {key="",value=""}=message;
+    if(typeof key!=="string"||key.length>256||value.length>${dataLimit})throw new Error(${JSON.stringify(refused)});
     send(message,"*");
     waiting.set(message.id,{resolve,reject});
   });
@@ -31,36 +37,97 @@ export const dataBridge = `<script>(() => {
 })()</script>`;
 
 const envelope = z.looseObject({ type: z.literal("artifact-data"), id: z.number() });
-const refused = "Use a key of 1 to 128 characters and a JSON value under 256 KB.";
 const unavailable = "Saved data isn’t available right now. Check the connection, then try again.";
 
 // One design's requests go one at a time, so the last write wins and a restarted board reads what
 // the previous run just wrote.
 const queues = new Map<string, Promise<unknown>>();
-type Call = (input: {
-  source: { workspaceId: string; key: string };
-  board: string;
-  request: DataRequest;
-}) => Promise<DataReply>;
-export function relayData(
-  message: unknown,
+type Host = {
+  call: (input: {
+    source: { workspaceId: string; key: string };
+    board: string;
+    request: DataRequest;
+  }) => Promise<DataReply>;
+  save: (still: PosterAddress & Snapshot & { sourceRevision: string; state?: string }) => Promise<unknown>;
+  // Other boards of this design may show the data too.
+  changed: () => void;
+};
+
+// One run of one board: answers its data requests and saves its stills. A still names the exact
+// data the run has shown, so the server can tell when it's out of date.
+export function liveBoard(
+  page: { html: string; sourceRevision: string },
   { hostId, workspaceId, key, board }: PosterAddress & { hostId: string },
-  call: Call,
+  { call, save, changed }: Host,
 ) {
-  const parsed = envelope.safeParse(message);
-  if (!parsed.success) return;
-  const { type, id, ...body } = parsed.data;
-  const request = dataRequest.safeParse(body).data;
   const design = JSON.stringify([hostId, workspaceId, key]);
-  async function answer(): Promise<DataReply> {
-    if (!request) return { error: refused };
-    // A connection error can name the computer or a path. Keep it out of the page.
-    return call({ source: { workspaceId, key }, board, request }).catch(() => ({ error: unavailable }));
+  const instance = crypto.randomUUID();
+  const snapshot = takeSnapshot(instance);
+  const remembers = usesData(page.html);
+  // Null once the page can differ from the saved data: something else changed it, or a write failed.
+  let shown: string | null | undefined;
+  let seen = 0;
+  let pending = 0;
+  let saving = 0;
+
+  async function ask(request: DataRequest | undefined, writes = false) {
+    const turn = (queues.get(design) ?? Promise.resolve()).then(async (): Promise<DataReply> => {
+      if (!request) return { error: refused };
+      // A connection error can name the computer or a path. Keep it out of the page.
+      return call({ source: { workspaceId, key }, board, request }).catch(() => ({ error: unavailable }));
+    });
+    queues.set(design, turn);
+    const reply = await turn;
+    if (queues.get(design) === turn) queues.delete(design);
+    if ("error" in reply) {
+      if (writes) shown = null;
+      return { error: reply.error };
+    }
+    shown = shown === undefined || shown === reply.before ? reply.after : null;
+    if (reply.before !== reply.after) changed();
+    return { value: reply.value };
   }
-  const current = (queues.get(design) ?? Promise.resolve()).then(answer);
-  queues.set(design, current);
-  return current.then((reply) => {
-    if (queues.get(design) === current) queues.delete(design);
-    return { type, id, ...reply };
-  });
+  async function keep(capture: Snapshot) {
+    const at = seen;
+    if (remembers && shown === undefined) await ask({ op: "list" });
+    // The page has had newer data since. Its next still shows that.
+    if (shown === null || seen !== at) return;
+    const state = remembers ? shown : undefined;
+    await save({ workspaceId, key, board, sourceRevision: page.sourceRevision, state, ...capture });
+  }
+  // A change or its still is on the way.
+  const busy = () => pending > 0 || saving > 0 || (remembers && !!shown && snapshot.due(seen));
+  return {
+    instance,
+    remembers,
+    busy,
+    // Wait for that before closing the page. The first look comes after any message it just sent.
+    async settled(limit = 2000) {
+      const end = Date.now() + limit;
+      do await new Promise((resolve) => setTimeout(resolve, 30));
+      while (busy() && Date.now() < end);
+    },
+    receive(message: unknown, active: boolean, answer: (reply: unknown) => void) {
+      const parsed = envelope.safeParse(message);
+      if (parsed.success) {
+        const { type, id, ...body } = parsed.data;
+        pending++;
+        void ask(dataRequest.safeParse(body).data, body.op === "set" || body.op === "delete").then((reply) => {
+          pending--;
+          seen = id;
+          answer({ type, id, ...reply });
+        });
+        return;
+      }
+      // A board still waiting for its data would leave an empty still. Its reply takes another.
+      const capture = snapshot(message, active && !pending, seen);
+      if (!capture) return;
+      saving++;
+      // Invalid or late captures leave the last valid still in place.
+      void keep(capture)
+        .catch(() => {})
+        .finally(() => saving--);
+    },
+  };
 }
+export type LiveBoard = ReturnType<typeof liveBoard>;

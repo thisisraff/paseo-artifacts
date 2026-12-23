@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { designFile } from "./storage-format";
-import { ChangedDesign, sourceRevision } from "./files";
+import { ChangedDesign, folder, sourceRevision } from "./files";
+import { keptState, readState } from "./board-data";
 import { workingFiles, type Source } from "./library";
 import { recover, previewHistory, version, type Files } from "./revisions";
 import { cachedPoster, staticRevisionPoster } from "./posters";
@@ -71,10 +72,14 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   const root =
     "archive" in source ? history?.posterRoot : sourceRevision(await realpath(source.root));
   const html = selected && files[selected.file];
+  const data = async () =>
+    "archive" in source
+      ? keptState(source.archive)
+      : readState(await folder(source.root, source.key));
   if (root && key && html) {
     result.capture =
       selected.mode === "interactive"
-        ? await cachedPoster(root, key, selected.id, sourceRevision(html))
+        ? await cachedPoster(root, key, selected.id, html, previous ? undefined : data)
         : await staticRevisionPoster(root, key, selected.id, {
             html,
             width: selected.width,

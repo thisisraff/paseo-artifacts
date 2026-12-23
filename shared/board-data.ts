@@ -15,8 +15,15 @@ export const dataRequest = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("list") }),
 ]);
 export type DataRequest = z.infer<typeof dataRequest>;
-// The page shows `error` as it is, so it never holds a path.
-const reply = z.union([z.strictObject({ value: z.string() }), z.strictObject({ error: z.string() })]);
+// What a still of this page shows can depend on the saved data.
+export const usesData = (html: string) => html.includes("boardData");
+export const dataHash = z.string().regex(/^[0-9a-f]{64}$/);
+// `before` and `after` identify the data around the request. The page only gets `value` or `error`,
+// and shows `error` as it is, so that never holds a path.
+const reply = z.union([
+  z.strictObject({ value: z.string(), before: dataHash, after: dataHash }),
+  z.strictObject({ error: z.string() }),
+]);
 export type DataReply = z.infer<typeof reply>;
 export const boardData = defineRpc({
   name: "artifacts.board.data",

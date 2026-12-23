@@ -5,7 +5,7 @@ import { designFile } from "./storage-format";
 import type { Format, ArchiveItem } from "../shared/library";
 import { validateBoard } from "./board";
 import { documentContent } from "./documents";
-import { ChangedDesign, atomic, folder, read, serialize, sourceRevision } from "./files";
+import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
 import { cachedPoster } from "./posters";
 import { keepState, keptState, readState, stateName } from "./board-data";
@@ -65,7 +65,8 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
           snapshot.posterRoot,
           snapshot.key,
           board.id,
-          sourceRevision(html),
+          html,
+          () => keptState(item),
         );
     } else {
       try {

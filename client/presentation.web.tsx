@@ -9,9 +9,8 @@ import {
   type CSSProperties,
 } from "react";
 import type { Snapshot } from "../shared/poster";
-import { useRpc } from "@getpaseo/plugin/client";
-import { boardData } from "../shared/board-data";
-import { dataBridge, relayData } from "./board-data";
+import type { LiveBoard } from "./board-data";
+import { dataBridge, useLiveBoard } from "./live-board.web";
 import type { CanvasProps, Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
@@ -19,17 +18,13 @@ import { interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
 import { LiveSlot } from "./recovery.web";
 
-type Relay = (board: string, message: unknown) => ReturnType<typeof relayData>;
+type Open = (page: Page) => LiveBoard;
 export function usePresentation(
   { hostId, workspaceId, fileKey, boards }: CanvasProps,
   at: number,
   style: CSSProperties,
 ) {
-  const call = useRpc(boardData);
-  const relay = useCallback<Relay>(
-    (board, message) => relayData(message, { hostId, workspaceId, key: fileKey, board }, call),
-    [hostId, workspaceId, fileKey, call],
-  );
+  const open = useLiveBoard({ hostId, workspaceId, key: fileKey });
   // Keep a fixed running order. Neither stepping nor exit changes the editor's selection.
   const [show, setShow] = useState<{ pages: Page[]; start: number }>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -44,7 +39,7 @@ export function usePresentation(
         Present
       </button>
     ),
-    presentation: show && <Presentation {...show} relay={relay} exit={() => setShow(undefined)} />,
+    presentation: show && <Presentation {...show} open={open} exit={() => setShow(undefined)} />,
   };
 }
 
@@ -63,20 +58,33 @@ const control: CSSProperties = {
 function Presentation({
   pages,
   start,
-  relay,
+  open,
   exit,
 }: {
   pages: Page[];
   start: number;
-  relay: Relay;
+  open: Open;
   exit: () => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
-  const [{ index, active }, move] = useReducer(step, begin(pages.length, start));
+  const [{ index, active }, go] = useReducer(step, begin(pages.length, start));
   const [visible, setVisible] = useState(true);
   const label = "Slide " + (index + 1) + " of " + pages.length;
   const page = pages[index];
-  const slide = useMemo(() => display(page, move, relay), [page, move, relay]);
+  const live = useMemo(
+    () => (page.mode === "interactive" && page.html && !page.error ? open(page) : undefined),
+    [page, open],
+  );
+  // Leaving a slide closes its page. Let a change that was just made reach its still.
+  const move = useCallback(
+    (key: string) => (live?.busy() ? void live.settled().then(() => go(key)) : go(key)),
+    [live],
+  );
+  const leave = useRef(move);
+  useLayoutEffect(() => {
+    leave.current = move;
+  }, [move]);
+  const slide = useMemo(() => display(page, move, live), [page, move, live]);
   const previous = index > 0;
   const next = index + 1 < pages.length;
 
@@ -85,7 +93,7 @@ function Presentation({
     let entered = false;
     const check = () => {
       if (document.fullscreenElement === element) entered = true;
-      else if (entered) move("Escape");
+      else if (entered) leave.current("Escape");
     };
     document.addEventListener("fullscreenchange", check);
     try {
@@ -236,23 +244,24 @@ const Still = (props: { capture: Snapshot; height: string }) => (
 );
 
 function display(
-  { id, width, height, html, error, mode }: Page,
+  { id, width, height, html, error }: Page,
   move: (key: string) => void,
-  relay: Relay,
+  live: LiveBoard | undefined,
 ) {
   if (!html || error) return unavailable;
-  if (mode !== "interactive")
+  if (!live)
     return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
+  const source = script + dataBridge + html;
   const onMessage = (message: unknown, reply: (value: unknown) => void) => {
-    void relay(id, message)?.then(reply);
+    live.receive(message, true, reply);
     const key = receive(message);
     if (key) move(key);
   };
   return (
     <Session key={id}>
       <BoardView
-        slide={{ width, height, html: interactiveDocument(script + dataBridge + html) }}
+        slide={{ width, height, html: interactiveDocument(source, live.remembers ? live.instance : undefined) }}
         onMessage={onMessage}
       />
     </Session>

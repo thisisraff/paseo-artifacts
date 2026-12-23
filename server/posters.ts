@@ -1,9 +1,11 @@
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
+import { usesData } from "../shared/board-data";
 import { snapshot, type Snapshot } from "../shared/poster";
 import { validateBoard } from "./board";
 import { atomic, folder, read, sourceRevision, serialize, ChangedDesign } from "./files";
+import { dataRevision, readState, stateName } from "./board-data";
 import { posterDirectory } from "./revisions";
 import { designFile } from "./storage-format";
 
@@ -42,19 +44,28 @@ export async function loadPoster(root: string, key: string, board: string, expec
       return null;
     }
   }
-  const hash = sourceRevision(await read(join(path, file)));
-  if (expected && hash !== expected) throw new ChangedDesign();
-  return cachedPoster(sourceRevision(await realpath(root)), key, board, hash);
+  const html = await read(join(path, file));
+  if (expected && sourceRevision(html) !== expected) throw new ChangedDesign();
+  return cachedPoster(sourceRevision(await realpath(root)), key, board, html, () => readState(path));
 }
 
-export async function cachedPoster(workspace: string, key: string, board: string, hash: string) {
+// With `state`, a still taken with other saved data doesn't count as current.
+export async function cachedPoster(
+  workspace: string,
+  key: string,
+  board: string,
+  html: string,
+  state?: () => Promise<string | null>,
+) {
   try {
     const dir = await posterDirectory(workspace, false);
     const name = sourceRevision(JSON.stringify([key, board])) + ".json";
     const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
+    const hash = sourceRevision(html);
     const match = [latest, ...edits].find((entry) => entry.revision === hash);
     if (!match) return null;
-    const { revision: _revision, ...data } = match;
+    const { revision: _revision, state: taken, ...data } = match;
+    if (state && usesData(html) && taken !== dataRevision(await state())) return null;
     return validate(data);
   } catch {
     // Old unversioned caches, removed boards and invalid captures have no still.
@@ -70,6 +81,7 @@ export async function watchPoster(root: string, key: string, id: string, changed
   const identity = JSON.stringify([path, id]);
   const callbacks = captures.get(identity) ?? new Set<() => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let dataTimer: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
   let closed = false;
   let fallback = false;
@@ -79,6 +91,13 @@ export async function watchPoster(root: string, key: string, id: string, changed
     clearTimeout(timer);
     timer = setTimeout(changed, 100);
   }
+  // A running board saves its new still right after its data. Give it time, so the old
+  // still is replaced instead of disappearing first.
+  function dataChanged() {
+    if (closed) return;
+    clearTimeout(dataTimer);
+    dataTimer = setTimeout(changed, 1000);
+  }
   function unavailable() {
     if (closed || fallback) return;
     fallback = true;
@@ -86,11 +105,13 @@ export async function watchPoster(root: string, key: string, id: string, changed
     // Some sandboxes deny directory event streams. Only in that case
     // check timestamps locally. Do not read or transfer unchanged posters.
     for (const name of paths) watchFile(name, { persistent: false, interval: 1000 }, schedule);
+    watchFile(join(path, stateName), { persistent: false, interval: 1000 }, dataChanged);
     schedule();
   }
   try {
     watcher = watch(path, { persistent: false }, (_, name) => {
       if (!name || name === "design.json" || name === file) schedule();
+      if (!name || name === stateName) dataChanged();
     });
     watcher.on("error", unavailable);
   } catch {
@@ -101,8 +122,12 @@ export async function watchPoster(root: string, key: string, id: string, changed
   return () => {
     closed = true;
     watcher?.close();
-    if (fallback) for (const name of paths) unwatchFile(name, schedule);
+    if (fallback) {
+      for (const name of paths) unwatchFile(name, schedule);
+      unwatchFile(join(path, stateName), dataChanged);
+    }
     clearTimeout(timer);
+    clearTimeout(dataTimer);
     callbacks.delete(changed);
     if (!callbacks.size) captures.delete(identity);
   };
@@ -114,6 +139,7 @@ export async function storePoster(
   id: string,
   revision: string,
   data: Snapshot,
+  state?: string,
   handEdit = false,
 ) {
   const checked = validate(data);
@@ -121,7 +147,7 @@ export async function storePoster(
     const { path, file } = await boardSource(root, key, id);
     if (sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
     const { dir, name } = await location(root, key, id, true);
-    const current = { ...checked, revision };
+    const current = { ...checked, revision, state };
     let value = JSON.stringify(current);
     try {
       const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));

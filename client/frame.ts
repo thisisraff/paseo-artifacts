@@ -16,19 +16,19 @@ export function frameState(state: Frame, event: FrameEvent): Frame {
 }
 
 // The SDK checks event.source. Never accept a path or a command from page code.
-// Take one capture at startup and one more per answered data request, so a still
-// shows what the board saved. A matching instance is still untrusted HTML.
+// Take one capture at startup and one per answered data request. It must have been
+// taken after the page got that reply, `seen`. A matching instance is still untrusted HTML.
 export function takeSnapshot(instance: string) {
-  let left = 1;
-  function receive(message: unknown, active: boolean) {
-    if (!active || !left) return;
+  let taken: number | undefined;
+  function receive(message: unknown, active: boolean, seen = 0) {
+    if (!active || taken === seen) return;
     const result = captureMessage.safeParse(message);
-    if (!result.success || result.data.instance !== instance) return;
-    left--;
+    if (!result.success || result.data.instance !== instance || result.data.seen !== seen) return;
+    taken = seen;
     const { width, height, html } = result.data;
-    return { width, height, html };
+    if (html) return { width, height, html };
   }
-  return Object.assign(receive, { again: () => void left++ });
+  return Object.assign(receive, { due: (seen: number) => taken !== seen });
 }
 
 // HtmlFrame installs its sandbox, CSP and host bootstrap before this string.
@@ -79,10 +79,10 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     : "";
   const capture = `<script>(() => {
     const send=parent.postMessage.bind(parent);
-    let timer;
+    let timer, seen=0;
     const later=()=>{clearTimeout(timer);timer=setTimeout(capture,220)};
     addEventListener("load",later,{once:true});
-    addEventListener("message",e=>{if(e.source===parent&&e.data?.type==="artifact-data")later()});
+    addEventListener("message",e=>{if(e.source===parent&&e.data?.type==="artifact-data"){seen=e.data.id;later()}});
     function capture(){
       const root=document.documentElement.cloneNode(true);
       for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
@@ -94,7 +94,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       for(const input of root.querySelectorAll("input")){input.removeAttribute("value");input.toggleAttribute("checked",input.checked)}
       for(const input of root.querySelectorAll("textarea"))input.textContent="";
       const html=root.outerHTML;
-      if(html.length<=${posterLimit})send({type:"artifact-poster",instance:${JSON.stringify(instance)},width:innerWidth,height:innerHeight,html},"*");
+      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:innerWidth,height:innerHeight,html:html.length<=${posterLimit}?html:""},"*");
     }
   })();</script>`;
   return guard + escape + capture + html;
@@ -113,11 +113,11 @@ export function focusedBoard<
   return interactive.find((b) => b.id === last) ?? interactive.find((b) => b.html && !b.error);
 }
 
-// Only a confirmed cache miss on a newly focused version may start it.
-// Stop, failed startup and invalid captures never schedule another run.
+// Only a confirmed cache miss on the focused version may start it, now or when its
+// saved data changes later. Stop, failed startup and invalid captures never schedule another run.
 export function phaseAfterCheck<T extends string>(phase: T, hasStill: boolean | undefined) {
   if (phase !== "checking" || hasStill === undefined) return phase;
-  return hasStill ? ("stopped" as const) : ("starting" as const);
+  return hasStill ? phase : ("starting" as const);
 }
 
 export function probeReply(nonce: string, message: unknown, active: boolean) {
