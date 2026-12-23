@@ -331,3 +331,48 @@ test("saved data gets one still per change, once the page has settled", async (t
   assert.deepEqual(never.map((s) => s.seen), [0, 1]);
   assert.ok(never[1].ms < 1900, `never settles ${never[1].ms} ms`);
 });
+
+test("a board that never settles still gets regular stills while its data keeps changing", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // A focus timer: its ring glides for the whole second until the next save.
+  const timer = `<style>circle{transition:stroke-dashoffset 1s linear}</style>
+    <svg><circle r="40" stroke-dasharray="400"/></svg><script>
+    addEventListener("message",({data})=>{
+      document.querySelector("circle").style.strokeDashoffset=data.id*20})</script>`;
+  const endless = "<script>(function f(){document.body.dataset.at=performance.now();requestAnimationFrame(f)})()</script>";
+  async function stills(body: string, every: number) {
+    const page = await browser!.newPage();
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    return page.evaluate<number[]>(`new Promise((done) => {
+      const frame = document.createElement("iframe"), seen = [];
+      frame.sandbox.add("allow-scripts");
+      addEventListener("message", ({ data }) => {
+        if (data.type !== "artifact-poster") return;
+        seen.push(data.seen);
+        if (seen.length > 1) return;
+        let id = 0;
+        const send = () => frame.contentWindow.postMessage({ type: "artifact-data", id: ++id }, "*");
+        send();
+        setInterval(send, ${every});
+        setTimeout(() => done(seen.slice(1)), 6000);
+      });
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+  }
+  for (const [name, seen] of Object.entries(Object.fromEntries(await Promise.all([
+    stills(timer, 1000).then((s) => ["timer", s] as const),
+    stills(endless, 1000).then((s) => ["endless", s] as const),
+    stills(endless, 100).then((s) => ["faster than a still settles", s] as const),
+  ])))) assert.ok(seen.length >= 2, `${name}: ${seen.length} stills`);
+});

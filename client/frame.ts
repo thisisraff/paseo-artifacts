@@ -83,7 +83,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
   const capture = `<script>(() => {
     const send=parent.postMessage.bind(parent);
     const frame=requestAnimationFrame.bind(window);
-    let changed=0, until=0, seen=0, loaded=false, timer;
+    let changed=0, until=0, seen=0, loaded=false, timer=0;
     // A chart waiting to start changes nothing yet, but keeps asking for frames.
     window.requestAnimationFrame=run=>{changed=performance.now();return frame(run);};
     const observer=new MutationObserver(()=>{changed=performance.now();});
@@ -96,10 +96,11 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     };
     const wait=limit=>{
       changed=performance.now();
-      until=Math.max(until,changed+limit);
+      // Count from the first change not yet pictured, or a board that keeps saving never gets a still.
+      if(!timer)until=changed+limit;
       observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
       clearTimeout(timer);
-      timer=setTimeout(settle,220);
+      timer=setTimeout(settle,Math.min(220,until-changed));
     };
     const press=event=>{if(event.isTrusted)take();};
     addEventListener("load",()=>{
@@ -114,6 +115,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     });
     function take(){
       clearTimeout(timer);
+      timer=0;
       observer.disconnect();
       for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
       const root=document.documentElement.cloneNode(true);
