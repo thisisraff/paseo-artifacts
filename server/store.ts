@@ -6,7 +6,7 @@ import { inferControls } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
-import { manifestSchema, type Controls } from "../shared/design";
+import { manifestSchema, type Artboard, type Controls } from "../shared/design";
 import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
@@ -315,6 +315,13 @@ export function unknownBoard(
 
 export class DesignMismatch extends BoardValidationError {}
 
+// A brief starts with one empty screen. Until that is filled, its title is only the start of the brief.
+const empty = ({ boards }: { boards: Artboard[] }, files: Files) =>
+  boards.length === 1 && !boards[0].sourceRevision && boards[0].file === "first.html" && files["first.html"] === placeholder;
+export async function ownTitle(root: string, key: string) {
+  const { design, files } = await checked(root, key);
+  return empty(design, files) ? undefined : design.title;
+}
 export async function designTitle(root: string, key: string) {
   const raw = await read(join(await folder(root, key), "design.json"));
   return designFile.read(raw).title;
@@ -340,16 +347,13 @@ export function publish(
   controls?: Controls,
   batch?: string,
   interactiveOwner?: string,
+  rename = false,
 ) {
   return serialize(root, key, async () => {
     const state = await checked(root, key);
     const { design, files } = state;
     const first = design.boards[0];
-    const initial =
-      design.boards.length === 1 &&
-      !first.sourceRevision &&
-      first.file === "first.html" &&
-      files[first.file] === placeholder;
+    const initial = empty(design, files);
     if (typeof input === "string" && !screen && design.boards.length > 1)
       throw Error("Specify the screen ID.");
     let details;
@@ -410,7 +414,7 @@ export function publish(
     if (previous) design.boards[design.boards.indexOf(previous)] = board;
     else design.boards.push(board);
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
-    if (initial && title) design.title = title;
+    if ((initial || rename) && title) design.title = title;
     if (initial && controls) design.controls = controls;
     await save(
       root,

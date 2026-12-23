@@ -4312,3 +4312,32 @@ test("after a brief and an Ask on another design, later screens go to the one as
   assert.deepEqual((await f.manifest(planner)).boards.map(({ id }: { id: string }) => id), ["trips", "second"]);
   assert.deepEqual((await f.manifest(key)).boards.map(({ id }: { id: string }) => id), ["trips"]);
 });
+
+for (const format of [formatSchema.enum.design, formatSchema.enum.slides])
+  test(`a ${format} brief that saved nothing in its first turn still takes its title later`, async (t) => {
+    const f = await setup(t);
+    const { key } = await f.submit("Make harbor signage. Ask me one question first.", undefined, "agent", format);
+    const render = (await f.open())!.find((tool) => tool.name === "paseo_artifacts_render")!;
+    await f.turn("Who is it for?");
+    await f.finish("completed");
+    const one = { html: page("Gate 2"), screen: { id: "one", title: "One", width: 1920, height: 1080 } };
+    const saved = await render.execute({ ...one, title: "Harbor signage" }, f.context);
+    assert.ok(!saved.isError, saved.text);
+    assert.equal((await f.manifest(key)).title, "Harbor signage");
+    // From then on another name is another design again.
+    const other = await render.execute({ ...one, screen: { ...one.screen, id: "two" }, title: "Ticket pass" }, f.context);
+    assert.match(other.text!, /Nothing was saved.*"Harbor signage"/);
+  });
+
+test("a brief whose first screen came without a title takes the first one that follows, once", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const [render] = (await f.open())!;
+  const add = (id: string, title?: string) => render.execute({ html: page(id), screen: { ...screen, id, title: id }, title }, f.context);
+  for (const [id, title] of [["one"], ["two", "Harbor signage"], ["three", "Harbor signage"]]) {
+    const saved = await add(id, title);
+    assert.ok(!saved.isError, saved.text);
+  }
+  assert.equal((await f.manifest(key)).title, "Harbor signage");
+  assert.match((await add("four", "Ticket pass")).text!, /Nothing was saved/);
+});

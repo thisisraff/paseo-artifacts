@@ -80,6 +80,7 @@ import {
   publish,
   unknownBoard,
   designTitle,
+  ownTitle,
   DesignMismatch,
 } from "./store";
 
@@ -144,6 +145,8 @@ const hangLimit = 180_000;
 const answerLimit = 20_000;
 export type Job = z.infer<typeof binding> & {
   revising: boolean;
+  // The start of the brief, while the design still has it for a title.
+  untitled?: string;
   batch: string;
   receipt?: string;
   updated?: boolean;
@@ -921,8 +924,9 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       if (argumentBytes(input) > argumentBudget) throw new BoardValidationError(sizeAdvice);
       requireReference(job);
       // After the first save the title is a check, never a rename. Another name means another design.
-      const current = title && (job.revising || job.published) ? await designTitle(root, job.key) : undefined;
-      if (current && title!.toLowerCase() !== current.toLowerCase())
+      const current = await ownTitle(root, job.key);
+      const rename = !!title && current !== undefined && job.untitled === current;
+      if (current !== undefined && title && !rename && title.toLowerCase() !== current.toLowerCase())
         return {
           isError: true,
           text: `Nothing was saved. This tool only adds to ${JSON.stringify(current)}. For a separate new design use paseo_artifacts_create. To add this screen to ${JSON.stringify(current)}, omit title.`,
@@ -968,10 +972,13 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           controls,
           job.revising ? job.batch : undefined,
           job.interactiveBoard && job.interactiveBoard === id ? job.agentId : undefined,
+          rename,
         ),
       );
       job.failedScreens.delete(id ?? "first");
       job.published = true;
+      if (!title && current === undefined) job.untitled = savedTitle;
+      else if (title) job.untitled = undefined;
       return {
         text:
           saved(savedTitle) +
