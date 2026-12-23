@@ -67,9 +67,13 @@ async function open(signal?: AbortSignal) {
   const waiting = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
   const listeners = new Set<(event: Event) => void>();
   let failure: Error | undefined;
+  let report: (error: Error) => void = () => {};
+  const broken = new Promise<never>((_, reject) => (report = reject));
+  broken.catch(() => {});
   let gone = false;
   const fail = (error: Error) => {
     failure ??= error;
+    report(failure);
     for (const { reject } of waiting.values()) reject(failure);
     waiting.clear();
   };
@@ -115,6 +119,7 @@ async function open(signal?: AbortSignal) {
   }, 500);
   let last = 0;
   return {
+    broken,
     send(method: string, params: object = {}, sessionId?: string) {
       return new Promise<any>((resolve, reject) => {
         if (failure) return reject(failure);
@@ -210,7 +215,7 @@ async function drawOne(chrome: Awaited<ReturnType<typeof open>>, { html, width, 
   const drawing = draw();
   drawing.catch(() => {});
   try {
-    return await Promise.race([drawing, late]);
+    return await Promise.race([drawing, late, chrome.broken]);
   } finally {
     clearTimeout(timer);
     off();

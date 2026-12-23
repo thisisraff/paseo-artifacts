@@ -8,6 +8,7 @@ import { imageSize } from "image-size";
 import { chromium } from "playwright-core";
 import { interactiveDocument } from "../client/frame";
 import { validateBoard } from "../server/board";
+import { draw } from "../server/browser";
 import { withImages } from "../shared/images";
 import { drawScreens } from "../server/previews";
 import { createDesign, preview, publish } from "../server/store";
@@ -63,6 +64,17 @@ test("screens are drawn from their saved revision, offline, and kept out of Git"
     return now();
   });
   assert.deepEqual(late, { stale: true });
+});
+
+test("a browser that stops ends the job at once instead of blaming the page", async () => {
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 1500);
+  const began = Date.now();
+  await assert.rejects(
+    draw([{ html: page("<script>for (;;);</script>"), width: 300, height: 200, scripts: true }], stop.signal),
+    /cancelled/,
+  );
+  assert.ok(Date.now() - began < 8000);
 });
 
 test("a still of a running page names its imported pictures instead of copying them", async (t) => {
