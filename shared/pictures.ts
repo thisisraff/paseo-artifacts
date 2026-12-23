@@ -5,15 +5,13 @@ import { z } from "zod";
 // A document shows this many different pictures, in Preview and in Word.
 export const pictureLimit = 100;
 export type Picture = { kind: "mermaid" | "svg"; source: string };
-// The narrowest Preview shows one. A diagram's smallest labels are 11 px, and stay about 9. A picture's
-// can be any size, so it is always shown whole.
-export const smallest = (kind: Picture["kind"], width: number) => (kind === "mermaid" ? Math.round(width * 0.8) : 0);
 // Draws or refuses one picture. The ID ties together the pictures of one document.
 export const drawPicture = defineRpc({
   name: "artifacts.document.picture",
   input: z.strictObject({ document: z.string(), kind: z.enum(["mermaid", "svg"]), source: z.string() }),
   output: z.union([
-    z.object({ png: z.string(), width: z.number(), height: z.number(), title: z.string() }),
+    // minWidth: the narrowest Preview shows it. Below that it scrolls.
+    z.object({ png: z.string(), width: z.number(), height: z.number(), minWidth: z.number(), title: z.string() }),
     // again: the document ran out of time, so asking again may draw it.
     z.object({ reason: z.string(), again: z.boolean().optional() }),
   ]),

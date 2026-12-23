@@ -76,7 +76,7 @@ A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that
 
 Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached in time, Paseo’s own renderer shows the block, with “Couldn’t reach the drawing service.” and **Try again**.
 
-A diagram never shrinks below 80% of its size, so its labels stay readable. Narrow the pane and a wide one, such as a Gantt chart, scrolls sideways. An SVG is always shown whole.
+A diagram shrinks to fit a narrow pane, down to 60% of its size, or 80% for a Gantt chart, whose labels are small. Below that it scrolls sideways, with a scrollbar under it. An SVG is always shown whole.
 
 Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
 
@@ -90,7 +90,7 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji. Flags, skin tones and other joined emoji are drawn only in a label of their own, and keycaps such as 1️⃣ not at all.
-- An animation from `opacity: 0` whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, or is an `<animate>` element.
+- An animation of a shape that starts at `opacity: 0`, whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, or is an `<animate>` element.
 
 These look different without a notice:
 

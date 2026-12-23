@@ -195,6 +195,10 @@ test("a symbol in a label leaves the rest of the label in its own font", async (
     for (const end of ["\u2713", "\u2713 24", "\u2705", "\u{1f6e0}\ufe0f"])
       assert.equal(await image(label("Checks passed 24 " + end, bold)), await image(label("Checks passed 24", bold)), end + bold);
   assert.equal(await image(label("Cafe\u0301 checks \u2713")), await image(label("Caf\u00e9 checks \u2713")));
+  // The accent, or what makes the symbol an emoji, can be written as a code.
+  for (const words of ["Cafe&#x301; \u2713", "Cafe&#769; &#10003;&#xFE0F;"])
+    assert.equal(await image(label(words)), await image(label("Caf\u00e9 \u2713")), words);
+  assert.equal(await image(label("a &#60; b &#38; c \u2713")), await image(label("a &lt; b &amp; c \u2713")));
   assert.equal(await image(label("Checks\u200b passed 24 \u2713")), await image(label("Checks passed 24")));
   // Digits, which the emoji font also has.
   const start = (words: string) => `<svg viewBox="0 0 24 40"><text x="5" y="30">${words}</text></svg>`;
@@ -250,6 +254,9 @@ test("a picture that fades in is drawn as it ends, or named", async () => {
     shape(fade + ".a{animation:fade 1s forwards}rect{opacity:0}", 'opacity="0"'),
     shape(".a{opacity:0;animation:rise 1s both}@keyframes rise{0%{opacity:0;transform:translateY(9px)}100%{opacity:1;transform:translateY(0)}}"),
     shape(".a{opacity:0;animation:fade 1s both, move 1s both}@keyframes move{to{transform:none}}" + fade),
+    // These beat the class, but not the animation.
+    shape(fade + ".a{animation:fade 1s forwards}#i{opacity:0}"),
+    shape(fade + ".a{animation:fade 1s forwards}", 'style="opacity:0"'),
     // Never hidden, so it is drawn without its animation.
     shape(fade + ".a{animation:fade 1s infinite alternate}"),
   ])
@@ -262,15 +269,38 @@ test("a picture that fades in is drawn as it ends, or named", async () => {
     shape(fade + ".a{opacity:0;animation:fade 1s infinite}"),
     shape(fade + ".a{opacity:0;animation:fade 1s 2 alternate both}"),
     shape(fade + ".a{opacity:0;animation:fade 1s}"),
-    // These beat the class, but not the animation.
-    shape(fade + ".a{animation:fade 1s forwards}#i{opacity:0}"),
-    shape(fade + ".a{animation:fade 1s forwards}", 'style="opacity:0"'),
+    shape("", 'opacity="0"').replace("</svg>", '<animate href="#i" attributeName="opacity" to="1" dur="1s" fill="freeze"/></svg>'),
     shape("", 'opacity="0"', '<animate attributeName="opacity" from="0" to="1" dur="1s" fill="freeze"/>'),
     shape("", 'style="opacity:0"', '<set attributeName="opacity" to="1" begin="1s"/>'),
   ])
     assert.equal(await refusal(source), "an animation from opacity: 0", source);
   // Hidden on purpose, with nothing to show it.
   await image(shape(".a{opacity:0}"));
+});
+
+test("an animation is drawn on the shapes it ends on, and doubted only on a hidden one", async () => {
+  const two = (css: string, one = "", other = "", inside = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes pulse{50%{opacity:.4}}${css}</style><g class="g"><rect class="a" width="20" height="30" ${one}>${inside}</rect><rect class="a b" x="40" width="20" height="30" ${other}/></g></svg>`;
+  const first = await image(two(".b{opacity:0}"));
+  const fade = ".a{opacity:0;animation:fade 1s forwards}";
+  for (const source of [
+    // As in a browser, the second shape has no animation left, so it stays hidden.
+    two(fade + ".b{animation:none}"),
+    two(".b.a{animation:none}" + fade),
+    two(fade + ".b{animation-name:none}"),
+    two(fade, "", 'style="animation:none"'),
+    two(fade + ".g > .a + .a{animation:none}"),
+    two(fade + '[x="40"]{animation:none}'),
+    // A pulse changes nothing about another shape.
+    two(".b{opacity:0}.a:first-child{animation:pulse 1s infinite}"),
+    two(".b{opacity:0}", "", "", '<animate attributeName="opacity" values="1;.4;1" dur="1s" repeatCount="indefinite"/>'),
+  ])
+    assert.equal(await image(source), first, source);
+  assert.equal(await image(two(fade + ".a:first-child{animation:none}")), await image(two("", 'opacity="0"')));
+  // What a group hides, its shapes can show.
+  assert.equal(await image(two(".g{visibility:hidden}.a{animation:v 1s both}@keyframes v{to{visibility:visible}}")), await image(two("")));
+  assert.equal(await refusal(two(".g{visibility:hidden}.a{animation:v 1s infinite}@keyframes v{to{visibility:visible}}")), "an animation from visibility: hidden");
+  assert.equal(await refusal(two(".b{opacity:0}.a{animation:pulse 1s infinite}")), "an animation from opacity: 0");
 });
 
 test("checking hostile CSS takes time in proportion to its size", async () => {
@@ -322,6 +352,14 @@ test("a diagram is drawn without a browser, and a broken one says where", async 
   assert.doesNotMatch(broken.reason, /\n/);
   for (const source of ["", "nonsense", "flowchart LR\n" + "A-->B\n".repeat(20000)])
     assert.ok("reason" in (await mermaid(source)), source.slice(0, 20));
+});
+
+test("only a Gantt chart keeps 80% of its width, and a picture is always shown whole", async () => {
+  const share = (drawn: Awaited<ReturnType<typeof drawPicture>>) => ("png" in drawn ? drawn.minWidth / drawn.width : drawn.reason);
+  const near = (found: number | string, wanted: number) => assert.ok(Math.abs(+found - wanted) < 0.01, String(found));
+  near(share(await mermaid("---\ntitle: Plan\n---\n%% first\ngantt\n  dateFormat YYYY-MM-DD\n  Build :a, 2027-01-04, 10d")), 0.8);
+  near(share(await mermaid("flowchart LR\n  gantt --> B")), 0.6);
+  near(share(await drawPicture("share", svg('<svg viewBox="0 0 900 40" aria-roledescription="gantt"/>'))), 0);
 });
 
 test("a wide diagram has enough pixels to be read at the size Preview keeps", async () => {

@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { decodeHTMLStrict } from "entities";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { documentId, pictureBlocks, smallest, svgImage, type drawPicture as rpc, type Picture } from "../shared/pictures";
+import { documentId, pictureBlocks, svgImage, type drawPicture as rpc, type Picture } from "../shared/pictures";
 import { DocumentError, sourceRevision } from "./files";
 // Paseo compiles the server to one file, where even import() is parsed at every start. As bytes,
 // these cost a start little until the first picture.
@@ -99,8 +99,12 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const invalid = refused(kind, "Check that the SVG is complete and valid.");
   if (!image) return invalid;
   const { width, height } = image;
+  // A Gantt chart's 11 px labels stay about 9. Other diagrams have larger ones. A picture's can be any
+  // size, so it is always shown whole.
+  const least = kind === "svg" ? 0 : /^<svg[^>]*\saria-roledescription="gantt"/.test(image.svg) ? 0.8 : 0.6;
+  const minWidth = Math.round(width * least);
   // Twice the size it has in Preview, and 4 million pixels.
-  const shown = Math.max(760, smallest(kind, width));
+  const shown = Math.max(760, minWidth);
   const scale = Math.min(2, (2 * shown) / width, 8000 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
   const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg" });
   if (!result) return refused(kind, slow);
@@ -109,7 +113,7 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   // The renderer refuses the largest ones itself, before drawing.
   if (!result.png) return result.broken || result.error?.includes("limit") ? refused(kind, slow) : invalid;
   const title = decodeHTMLStrict(image.title) || (kind === "svg" ? "Picture" : "Diagram");
-  return { png: Buffer.from(result.png).toString("base64"), width, height, title };
+  return { png: Buffer.from(result.png).toString("base64"), width, height, minWidth, title };
 }
 
 // By the document's text. Preview and Export share one, so Word gets what Preview shows.

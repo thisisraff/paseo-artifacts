@@ -504,13 +504,12 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
   const diagram = "```mermaid\nflowchart LR\n A --> [\n```";
   pages.picture = { reason: "Artifacts can’t draw this diagram. Error at line 2" };
   assert.match(show("# Flow\n\n" + diagram), /A --> \[.*can’t draw this diagram. Error at line 2/);
-  pages.picture = { png: "UE5H", width: 90, height: 40, title: "Flow" };
+  pages.picture = { png: "UE5H", width: 90, height: 40, minWidth: 54, title: "Flow" };
   assert.match(show("Before\n\n" + diagram + "\n\nAfter"), /Before.*Flow.*HtmlFrame.*data:image\/png;base64,UE5H.*After/);
   assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
-  // A diagram's labels stay readable, so a wide one scrolls. A picture is shown whole.
-  pages.picture = { png: "UE5H", width: 1200, height: 220, title: "Plan" };
+  // A diagram's labels stay readable, so a wide one scrolls.
+  pages.picture = { png: "UE5H", width: 1200, height: 220, minWidth: 960, title: "Plan" };
   assert.match(show(diagram), /min-width:960px/);
-  assert.match(show("```svg\n<svg/>\n```"), /min-width:0px/);
   pages.picture = { reason: "Word will show this as code. The pictures before it took too long.", again: true };
   assert.match(show(diagram), /took too long.*Try again/);
   pages.picture = undefined;

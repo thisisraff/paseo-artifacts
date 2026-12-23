@@ -4,7 +4,7 @@ import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { documentId, documentParts, drawPicture, pictureLimit, smallest, type Picture } from "../shared/pictures";
+import { documentId, documentParts, drawPicture, pictureLimit, type Picture } from "../shared/pictures";
 
 // Paseo's Markdown, with Mermaid and SVG blocks as the same pictures Export puts in Word.
 export function DocumentMarkdown({ children, theme }: { children: string; theme: PluginTheme }) {
@@ -49,8 +49,7 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
       </Text>
     );
   if ("reason" in data) return <Undrawn {...props} reason={data.reason} retry={data.again ? () => void refetch() : undefined} />;
-  const { png, width, height, title } = data;
-  const minWidth = smallest(picture.kind, width);
+  const { png, width, height, minWidth, title } = data;
   const uri = "data:image/png;base64," + png;
   // White in both themes, because most pictures are drawn for a light page.
   return (
@@ -61,7 +60,10 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
       }}
     >
       {Platform.OS === "web" ? (
-        <div style={{ overflowX: "auto" }}>
+        <div className="artifacts-diagram" style={{ overflowX: "auto", scrollbarWidth: "auto", scrollbarColor: "auto" }}>
+          {/* macOS hides a scrollbar until something scrolls, unless it has a look of its own. */}
+          <style>{`.artifacts-diagram::-webkit-scrollbar{height:10px}
+.artifacts-diagram::-webkit-scrollbar-thumb{background:#767676;border:2px solid #fff;border-radius:5px}`}</style>
           <img src={uri} alt={title} style={{ display: "block", width: "100%", minWidth, height: "auto" }} />
         </div>
       ) : (

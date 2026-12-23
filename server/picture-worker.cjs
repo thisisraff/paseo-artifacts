@@ -185,7 +185,64 @@ const decode = (text) =>
     name ? { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name] : String.fromCodePoint(x ? parseInt(x, 16) : +d));
 const sheet = (css) => parse(css.split(/<!\[CDATA\[([^]*?)\]\]>/).map((part, i) => (i % 2 ? part : decode(part))).join(""));
 const property = ({ text = "" }) => text.slice(0, Math.max(0, text.indexOf(":"))).trim().toLowerCase();
+const read = (tag) => Object.fromEntries([...tag.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, key, given]) => [key, decode(given.slice(1, -1))]));
 const encode = (text) => text.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+// Whether a rule is for an element, for the selectors the renderer applies. Any others are refused.
+// A selector is read into its parts, with what stands between them: [" ", "g", ">", ".a"].
+const steps = (selector) => (selector.match(/\s*[>+]\s*|\s+|(?:\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[^\s>+[])+/g) ?? []).map((part) => part.trim() || " ");
+const tests = /\[([\w:-]+)(?:([~|]?)=["']?([^\]"']*)["']?)?\]|([.#:]?)([^.#:[\s]+)/g;
+function matches(element, path, at = path.length - 1) {
+  if (!element) return false;
+  for (const [, key, how, wanted, sign, name] of path[at].matchAll(tests)) {
+    const { attributes } = element;
+    const given = attributes[sign === "." ? "class" : sign === "#" ? "id" : key];
+    if (key ? !(wanted === undefined ? given !== undefined
+        : how === "~" ? given?.split(/\s+/).includes(wanted)
+        : given === wanted || (how === "|" && given?.startsWith(wanted + "-")))
+      : sign === "." ? !given?.split(/\s+/).includes(name)
+      : sign === "#" ? given !== name
+      : sign === ":" ? element.previous
+      : name !== "*" && name !== element.name) return false;
+  }
+  if (at < 2) return true;
+  const step = path[at - 1];
+  if (step !== " ") return matches(step === ">" ? element.parent : element.previous, path, at - 2);
+  for (let up = element.parent; up; up = up.parent) if (matches(up, path, at - 2)) return true;
+  return false;
+}
+
+// What an element's animation properties come to, in the order they apply: one entry for each animation.
+function animations(items) {
+  const kinds = {
+    "fill-mode": /^(?:forwards|both|backwards)$/i, "iteration-count": /^(?:infinite|[\d.]+)$/i,
+    direction: /^(?:reverse|alternate|alternate-reverse)$/i, "play-state": /^paused$/i,
+  };
+  let set = {};
+  for (const { text } of items) {
+    const [, name, given] = /^\s*(?:-webkit-)?animation(?:-([\w-]+))?\s*:([^]*)$/i.exec(text) ?? [];
+    if (given === undefined) continue;
+    const list = given.replace(/\([^()]*\)/g, "").split(",").map((one) => one.trim().split(/[\s"']+/).filter(Boolean));
+    if (name) set[name.toLowerCase()] = list.map(([word]) => word);
+    else {
+      set = { words: list };
+      for (const [kind, pattern] of Object.entries(kinds)) set[kind] = list.map((one) => one.find((word) => pattern.test(word)));
+    }
+  }
+  const pick = (kind, i) => set[kind]?.[i % set[kind].length] ?? "";
+  return (set.name?.map((word) => [word]) ?? set.words ?? []).map((names, i) => ({
+    names,
+    // Whether it ends, and stays as its last frame has it.
+    stays: /^(?:forwards|both)$/i.test(pick("fill-mode", i)) && /^(?:[1-9]\d*)?$/.test(pick("iteration-count", i)) &&
+      /^(?:normal)?$/i.test(pick("direction", i)) && !/^paused$/i.test(pick("play-state", i)),
+  }));
+}
+
+const maybe = /opacity$|^visibility$/;
+const moves = /opacity$|^visibility$|^stroke-dashoffset$|^(?:-webkit-)?animation/;
+// A value that keeps a shape from being seen.
+const hides = (name, text = "") =>
+  name === "visibility" ? /^hidden/i.test(text) : name === "stroke-dashoffset" ? !!parseFloat(text) : parseFloat(text) === 0;
 
 // Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
 function supported(svg, handwritten) {
@@ -197,41 +254,34 @@ function supported(svg, handwritten) {
   // A picture is drawn as its CSS animations leave it. By name: the properties each one changes, and
   // the declarations of its last frame.
   const frames = new Map();
-  if (handwritten)
-    for (const [, css] of svg.matchAll(/<style\b[^>]*(?<!\/)>([^]*?)<\/style\s*>/g))
-      for (const { start = "", items = [] } of sheet(css)) {
-        const name = /^@(?:-\w+-)?keyframes\s+["']?([\w-]+)/i.exec(start)?.[1];
-        if (!name) continue;
-        const last = items.filter((frame) => frame.items && /(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(frame.start));
-        frames.set(name, {
-          last: last.flatMap((frame) => frame.items),
-          changes: items.flatMap((frame) => frame.items ?? []).map(property),
-        });
-      }
-  // What starts hidden, by property, and the properties that may not end as drawn.
-  const [hidden, unsure] = [new Map(), new Set()];
-  // Last frames to add at the end, the heaviest selector for each property, and those set inline.
-  const [ends, heaviest, inline] = [[], new Map(), new Set()];
-  function conceal(name, text) {
-    if (name.endsWith("opacity") ? parseFloat(text) === 0 : name === "visibility" ? /^hidden/i.test(text) : name === "stroke-dashoffset" && parseFloat(text))
-      hidden.set(name, name + ": " + text.slice(0, 20));
+  // The rules that may move, hide or show a shape, in the order they apply.
+  const watched = [];
+  // One more declaration for a shape beats every rule, as an animation does.
+  function settle(element, items) {
+    const all = [...watched.filter(({ path }) => matches(element, path)).flatMap((rule) => rule.items), ...items];
+    const shown = (element.shown = {});
+    const show = (name, text) => {
+      if (maybe.test(name) || name === "stroke-dashoffset") shown[name] = text;
+    };
+    const apply = (item) => show(property(item), item.text.slice(item.text.indexOf(":") + 1).trim());
+    // The rest hide only their own element.
+    for (const [name, text] of Object.entries(element.parent?.shown ?? {})) if (/^(?:visibility|(?:fill|stroke)-opacity|stroke-)/.test(name)) show(name, text);
+    for (const [name, text] of Object.entries(element.attributes)) show(name, text);
+    all.forEach(apply);
+    const last = [];
+    const unsure = new Set();
+    for (const { names, stays } of animations(all)) {
+      const frame = frames.get(names.find((name) => frames.has(name)));
+      if (!frame) continue;
+      if (stays) last.push(...frame.last);
+      else for (const name of frame.changes) if (maybe.test(name)) unsure.add(name);
+    }
+    last.forEach(apply);
+    for (const name of unsure) doubt(element, name);
+    return last;
   }
-
-  // The last frame of an element's animations. One that doesn't stay there leaves the element as it was.
-  function ending(items) {
-    const text = items
-      .filter((item) => /^(?:-webkit-)?animation(?:-(?:name|fill-mode|iteration-count|direction|play-state))?$/.test(property(item)))
-      .map((item) => item.text.slice(item.text.indexOf(":") + 1)).join(" ");
-    return text.replace(/\([^()]*\)/g, "").split(",").flatMap((one) => {
-      const words = one.split(/[\s"']+/);
-      const frame = frames.get(words.find((word) => frames.has(word)));
-      if (!frame) return [];
-      const stays = words.some((word) => /^(?:forwards|both)$/i.test(word)) &&
-        !words.some((word) => /^(?:infinite|reverse|alternate|alternate-reverse|paused|\d*\.\d+)$/i.test(word));
-      if (stays) return frame.last;
-      for (const name of frame.changes) if (/opacity$|^visibility$/.test(name)) unsure.add(name);
-      return [];
-    });
+  function doubt({ shown }, name) {
+    if (hides(name, shown[name])) refuse("an animation from " + name + ": " + shown[name].slice(0, 20));
   }
 
   function value(name, given) {
@@ -286,8 +336,8 @@ function supported(svg, handwritten) {
     ].map(([name, v]) => name + ":" + value(name, v) + (important && " !important")).join(";");
   }
 
-  // root: whether these declarations are for the picture as a whole. ended: what the last frame sets.
-  function declarations(items, root, ended = []) {
+  // root: whether these declarations are for the picture as a whole.
+  function declarations(items, root) {
     const kept = [];
     for (const { text } of items) {
       if (text === undefined) {
@@ -306,10 +356,7 @@ function supported(svg, handwritten) {
       if (/^font-variant(?:-numeric)?$/.test(name) && /^(?:(?:tabular|lining)-nums\s*)+$/i.test(given)) continue;
       if (!presentation.has(name) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
       if (name === "font") kept.push(font(given));
-      else if (presentation.has(name)) {
-        if (!ended.includes(name)) conceal(name, given);
-        kept.push(name + ":" + value(name, given));
-      }
+      else if (presentation.has(name)) kept.push(name + ":" + value(name, given));
       else if (!handwritten || idle.test(name)) continue;
       else if (root && /^background(?:-color)?$/.test(name)) {
         const fill = value(name, given).replace(/\s*!important$/, "");
@@ -320,7 +367,8 @@ function supported(svg, handwritten) {
     return kept.filter(Boolean).join(";");
   }
 
-  let top;
+  // The picture starts with its root.
+  const top = read(/^<(?:"[^"]*"|'[^']*'|[^>"'])*/.exec(svg)[0]);
   // Whether a selector is for the picture as a whole.
   const whole = (selector) =>
     selector === ":root" ||
@@ -345,13 +393,13 @@ function supported(svg, handwritten) {
         const one = selector.trim();
         // Nothing is ever hovered, focused or selected in a picture, and shapes have no ::before.
         if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(one)) continue;
-        const end = ending(inner);
-        const ended = end.map(property);
-        const kept = declarations(inner, whole(one), ended);
-        if (!kept && !end.length) continue;
-        const weight = [/#/g, /[.[:]/g, /(?:^|[\s>+])[\w]/g].reduce((sum, part) => sum * 1000 + (one.match(part)?.length ?? 0), 0);
-        for (const name of inner.map(property)) heaviest.set(name, Math.max(weight, heaviest.get(name) ?? 0));
-        if (end.length) ends.push({ weight, ended, css: one + "{" + declarations(end, false, ended) + "}" });
+        if (handwritten && inner.some((item) => moves.test(property(item)))) {
+          const plain = one.replace(/\[[^\]]*\]/g, "[");
+          const weight = [/#/g, /[.[:]/g, /(?:^|[\s>+])[\w]/g].reduce((sum, part) => sum * 1000 + (plain.match(part)?.length ?? 0), 0);
+          watched.push({ weight, path: steps(one), items: inner.filter((item) => moves.test(property(item))) });
+        }
+        const kept = declarations(inner, whole(one));
+        if (!kept) continue;
         if (handwritten) {
           const odd = one.replace(/\[[\w-]+(?:[~|]?=(?:"[^"]*"|'[^']*'|[\w-]+))?\]/g, "").match(/~|\[|:(?!first-child\b)[\w-]+|&/);
           if (odd) refuse("the selector " + one.slice(0, 40));
@@ -363,62 +411,85 @@ function supported(svg, handwritten) {
     return css;
   }
 
-  let result = svg.replace(
-    /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
-    (tag, type, css, name, attributes) => {
-      if (css !== undefined) {
-        // The renderer reads only the type. A browser also leaves out CSS for another medium.
-        if (/\stype\s*=\s*["'](?!text\/css["']|["'])/i.test(type)) return "";
-        const medium = /\smedia\s*=\s*["']([^"']*)/i.exec(type)?.[1].trim();
-        if (medium && !/^(?:all|screen)$/i.test(medium)) return refuse("media=" + medium.slice(0, 40)), "";
-        return "<style>" + encode(rules(sheet(css))) + "</style>";
+  // Every style sheet comes first, because one can follow the shapes it is for.
+  const styled = svg.replace(/<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>/g, (tag, type, css) => {
+    if (css === undefined) return tag.startsWith("<!--") ? "" : tag;
+    // The renderer reads only the type. A browser also leaves out CSS for another medium.
+    if (/\stype\s*=\s*["'](?!text\/css["']|["'])/i.test(type)) return "";
+    const medium = /\smedia\s*=\s*["']([^"']*)/i.exec(type)?.[1].trim();
+    if (medium && !/^(?:all|screen)$/i.test(medium)) return refuse("media=" + medium.slice(0, 40)), "";
+    const items = sheet(css);
+    if (handwritten)
+      for (const { start = "", items: inner = [] } of items) {
+        const name = /^@(?:-\w+-)?keyframes\s+["']?([\w-]+)/i.exec(start)?.[1];
+        if (!name) continue;
+        // A browser reads past !important here.
+        const parts = inner.map(({ start: at = "", items: set = [] }) => ({ at, set: set.filter(({ text = "" }) => !/!\s*important$/i.test(text)) }));
+        frames.set(name, {
+          last: parts.filter(({ at }) => /(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(at)).flatMap(({ set }) => set),
+          changes: parts.flatMap(({ set }) => set).map(property),
+        });
       }
-      if (!name) return tag.startsWith("<!--") ? "" : tag;
+    return "<style>" + encode(rules(items)) + "</style>";
+  });
+  watched.sort((a, b) => a.weight - b.weight);
+  const moving = frames.size || /<(?:animate|set)\b/.test(styled);
+
+  // Shapes are read in order, so what holds a shape is known before it.
+  const [named, smil] = [new Map(), []];
+  let parent;
+  const result = styled.replace(
+    /<style\b[^>]*(?<!\/)>[^]*?<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<(\/?)([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
+    (tag, close, name, attributes) => {
+      if (close) return (parent = parent?.parent), tag;
+      if (!name) {
+        if (parent && tag.startsWith("<style")) parent.last = { name: "style", attributes: {}, parent, previous: parent.last };
+        return tag;
+      }
       if (/^(?:\w+:)?foreignObject$/.test(name)) refuse("foreignObject");
-      const read = [...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)];
-      if (/^(?:animate|set)$/.test(name)) {
-        const { attributeName, fill } = Object.fromEntries(read.map(([, key, given]) => [key, given.slice(1, -1)]));
-        if (fill === "freeze" || /opacity$|^visibility$/.test(attributeName)) unsure.add(attributeName);
-      }
-      const first = !top;
-      top ??= Object.fromEntries(read.map(([, key, given]) => [key, decode(given.slice(1, -1))]));
-      return "<" + name + attributes.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals, quoted) => {
+      const first = !parent;
+      const element = { name: name.replace(/^.*:/, ""), attributes: read(attributes), parent, previous: parent?.last };
+      if (parent) parent.last = element;
+      const { id, attributeName, fill, style } = element.attributes;
+      if (id !== undefined && !named.has(id)) named.set(id, element);
+      if (/^(?:animate|set)$/.test(name) && (fill === "freeze" || maybe.test(attributeName))) smil.push(element);
+      const last = moving ? settle(element, parse(style ?? "").filter(({ text }) => text)) : [];
+      const end = last.length ? declarations(last, false) : "";
+      const inside = attributes.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals, quoted) => {
         const given = decode(quoted.slice(1, -1));
         let next = given;
-        if (key === "style") {
-          const items = parse(given);
-          const end = ending(items);
-          const ended = end.map(property);
-          for (const item of items) inline.add(property(item));
-          next = declarations(items, first, ended) + (end.length ? ";" + declarations(end, false, ended) : "");
-        }
+        if (key === "style") next = [declarations(parse(given), first), end].filter(Boolean).join(";");
         else if (/^(?:xlink:)?href$/.test(key)) {
           if (/^\s*data:image\/(?:webp|avif|bmp|x-icon)/i.test(given)) refuse(given.trim().slice(5, 20).split(/[;,]/)[0] + " images");
         } else if (key === "transform-origin") refuse(key);
         else if (key === "transform") turned ||= turns.test(given);
-        else if (presentation.has(key) || lengths.has(key)) {
-          conceal(key, given);
-          next = value(key, given);
-        }
+        else if (presentation.has(key) || lengths.has(key)) next = value(key, given);
         return next === given ? whole : key + equals + '"' + encode(next) + '"';
-      }) + ">";
+      });
+      if (!attributes.endsWith("/")) parent = element;
+      return "<" + name + (end && style === undefined ? ' style="' + encode(end) + '"' : "") + inside + ">";
     },
   );
-  // An animation beats every selector and style attribute. Its last frame, as one more rule, may not.
-  for (const { weight, ended } of ends)
-    for (const name of ended) if (inline.has(name) || heaviest.get(name) > weight) unsure.add(name);
-  for (const name of unsure) if (hidden.has(name)) refuse("an animation from " + hidden.get(name));
+  for (const { attributes, parent: holder } of smil) {
+    const link = attributes.href ?? attributes["xlink:href"];
+    const element = link ? named.get(link.trim().slice(1)) : holder;
+    if (element) doubt(element, attributes.attributeName);
+  }
   if (box && turned) refuse("transform-box: " + box);
-  const close = result.lastIndexOf("</svg");
-  if (ends.length) result = result.slice(0, close) + "<style>" + encode(ends.map((end) => end.css).join("")) + "</style>" + result.slice(close);
   return { svg: result, background, missing: [...missing].slice(0, 5).join(", ") };
 }
 
 const largest = 3_000_000;
 function picture({ Resvg }, { svg: given, width, handwritten }) {
   // resvg takes a label's symbols from another font only if both make as many glyphs of it. A letter
-  // with its accent apart, or a note that an emoji is one, would change that.
-  const source = given.replace(/\ufe0f|&#(?:xfe0f|65039);/gi, "").normalize();
+  // with its accent apart, or a note that an emoji is one, would change that. Either can be written as
+  // a code, except in CDATA. The codes of XML's own characters stay.
+  const source = given
+    .replace(/<!\[CDATA\[[^]*?(?:\]\]>|$)|&#(?:x([\da-f]{2,6})|(\d{3,7}));/gi, (part, x, d) => {
+      const code = x ? parseInt(x, 16) : +d;
+      return code > 127 && code <= 0x10ffff ? String.fromCodePoint(code) : part;
+    })
+    .replaceAll("\ufe0f", "").normalize();
   const font = {
     fontBuffers: buffers, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
     monospaceFamily: "Arimo", cursiveFamily: "Arimo", fantasyFamily: "Arimo",
