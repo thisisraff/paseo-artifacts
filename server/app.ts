@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { gunzipSync } from "node:zlib";
-import type { CheckedApp } from "./app-check";
+import type { AppRequest, CheckedApp, FoundBlocks } from "./app-check";
 import { BoardValidationError, sourceRevision } from "./files";
 // server/app-check.ts, built by scripts/app-runtime.mjs. A worker needs a file of its own.
 import bytes from "./app-runtime/check.js.gz" with { type: "bytes" };
@@ -30,15 +30,16 @@ function start() {
   return worker;
 }
 
-function run(source: string) {
+type Answer = CheckedApp | FoundBlocks;
+function run(request: AppRequest) {
   const worker = idle.pop() ?? start();
-  return new Promise<CheckedApp & { unsure?: true }>((resolve) => {
+  return new Promise<Answer & { unsure?: true }>((resolve) => {
     let finished = false;
     // A busy plugin can reach the limit before it reads an answer that is already here.
     const timer = setTimeout(() => setImmediate(() => finished || stop(tooComplex)), timeLimit);
     const failed = (error: Error & { code?: string }) =>
       stop(error.code === "ERR_WORKER_OUT_OF_MEMORY" ? tooComplex : "Artifacts couldn't check this App: " + error.message);
-    function done(result: CheckedApp) {
+    function done(result: Answer) {
       finished = true;
       clearTimeout(timer);
       worker.off("error", failed);
@@ -55,17 +56,17 @@ function run(source: string) {
     }
     worker.once("message", done);
     worker.once("error", failed);
-    worker.postMessage(source);
+    worker.postMessage(request);
   });
 }
 
 let running = 0;
 const waiting: (() => void)[] = [];
-async function turn(source: string) {
+async function turn(request: AppRequest) {
   if (running < 4) running++;
   else await new Promise<void>((next) => waiting.push(next));
   try {
-    return await run(source);
+    return await run(request);
   } finally {
     // Newest first, so a design full of slow Apps can't hold up the one just opened elsewhere.
     const next = waiting.pop();
@@ -84,16 +85,29 @@ export function checkApp(source: string): Promise<CheckedApp> {
   const hash = sourceRevision(source);
   const known = checked.get(hash);
   if (known) return known;
-  const result = turn(source).then(({ unsure, ...answer }) => {
+  return remember(checked, hash, turn(source)) as Promise<CheckedApp>;
+}
+function remember<T extends Answer>(known: Map<string, Promise<T>>, key: string, asked: Promise<Answer & { unsure?: true }>) {
+  const result = asked.then(({ unsure, ...answer }) => {
     // A busy computer can cause this too, so ask again after a while.
-    if (unsure) void delay(60_000, undefined, unwatched).then(() => checked.delete(hash));
-    return answer;
+    if (unsure) void delay(60_000, undefined, unwatched).then(() => known.delete(key));
+    return answer as T;
   });
-  checked.set(hash, result);
+  known.set(key, result);
   // A worker that couldn't start says nothing about the App.
-  result.catch(() => checked.delete(hash));
-  if (checked.size > 100) checked.delete(checked.keys().next().value!);
+  result.catch(() => known.delete(key));
+  if (known.size > 100) known.delete(known.keys().next().value!);
   return result;
+}
+
+const found = new Map<string, Promise<FoundBlocks>>();
+// Where the blocks with these data-art-id values are in an App's source. null means that it has
+// no such block. Without an answer the source couldn't be read, so nothing is known about any.
+export async function appBlocks(source: string, ids: string[]) {
+  if (!ids.length || source.length > appLimit) return undefined;
+  const wanted = [...new Set(ids)].sort();
+  const key = sourceRevision(JSON.stringify([source, wanted]));
+  return (await (found.get(key) ?? remember(found, key, turn({ source, ids: wanted })))).blocks;
 }
 
 export async function requireApp(source: string) {

@@ -11,7 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
-import { checkApp, requireApp } from "./app";
+import { appBlocks, checkApp, requireApp } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
 import { dataRevision, readState } from "./board-data";
 import { loadPoster, storePoster } from "./posters";
@@ -275,6 +275,7 @@ export function publish(
       batch,
     );
     if (unused) await unlink(join(state.dir, unused));
+    const blocks = app ? await pinnedBlocks(html, board.id, design.pins) : undefined;
     return {
       title: design.title,
       sourceRevision: board.sourceRevision,
@@ -287,7 +288,7 @@ export function publish(
                 p.board === board.id &&
                 !p.descriptor &&
                 (!(p.resolution || p.noChange) || p.undone) &&
-                !ids.has(p.element),
+                (app ? blocks?.[p.element] === null : !ids.has(p.element)),
             )
             .map((p) => p.element),
         ),
@@ -389,14 +390,19 @@ export async function edit(
   return title;
 }
 
+const pinnedBlocks = (source: string, board: string, pins: Pin[] = []) =>
+  appBlocks(source, pins.filter((p) => p.board === board).map((p) => p.element));
+
 export async function preview(root: string, key: string, project = root) {
   const { design, revision, files } = await checked(root, key);
   const names = new Map<string, Set<string>>();
+  const apps = new Map<string, Awaited<ReturnType<typeof appBlocks>>>();
   const boards = await Promise.all(design.boards.map(async (board) => {
     try {
       const html = files[board.file];
       if (board.mode === "component") {
         const source = html ?? "";
+        apps.set(board.id, await pinnedBlocks(source, board.id, design.pins));
         return {
           ...board,
           source,
@@ -440,7 +446,9 @@ export async function preview(root: string, key: string, project = root) {
     owner: design.owner,
     pins: (design.pins ?? []).map((p) => ({
       ...p,
-      missing: p.descriptor ? !names.has(p.board) : !names.get(p.board)?.has(p.element),
+      missing: apps.has(p.board)
+        ? apps.get(p.board)?.[p.element] === null
+        : p.descriptor ? !names.has(p.board) : !names.get(p.board)?.has(p.element),
     })),
     revision,
     boards,
@@ -495,10 +503,17 @@ type Resolution = {
 // Compare the parsed element, including nested markup, in the same serialized
 // read as the pin write. null means a valid page without the target. An
 // unreadable page (undefined) cannot prove that an element was removed.
-function targetHashes(state: Page, pins: Pin[]) {
+async function targetHashes(state: Page, pins: Pin[]) {
   const hashes = new Map<string, Map<string, string>>();
+  const apps = new Map<string, Awaited<ReturnType<typeof appBlocks>>>();
+  for (const { id, mode, file } of state.design.boards)
+    if (mode === "component") apps.set(id, await pinnedBlocks(state.files[file] ?? "", id, pins));
   const scripts = new Map<string, string>();
   return (pin: Pin) => {
+    if (apps.has(pin.board)) {
+      const blocks = apps.get(pin.board);
+      return blocks && (blocks[pin.element]?.hash ?? null);
+    }
     let elements = hashes.get(pin.board);
     if (!elements) {
       const board = state.design.boards.find((b) => b.id === pin.board);
@@ -541,13 +556,17 @@ export function updatePins(
     const state = await checked(root, key);
     if (expected && state.revision !== expected) throw new ChangedDesign();
     const pins = (state.design.pins ??= []);
-    const targetHash = targetHashes(state, pins);
+    const targetHash = await targetHashes(state, pins);
     const unchanged: Pin[] = [];
     if (action.kind === "pin") {
       const board = state.design.boards.find((b) => b.id === action.board);
       const ids = new Set<string>();
       if (!board || !state.files[board.file]) throw new ChangedDesign();
-      validateBoard(state.files[board.file]!, ids, undefined, board.mode);
+      if (board.mode === "component") {
+        if (action.descriptor || !(await appBlocks(state.files[board.file]!, [action.element]))?.[action.element])
+          throw new ChangedDesign();
+        ids.add(action.element);
+      } else validateBoard(state.files[board.file]!, ids, undefined, board.mode);
       if (action.descriptor) {
         if (
           board.mode !== "interactive" ||

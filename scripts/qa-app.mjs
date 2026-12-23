@@ -1,5 +1,5 @@
 // Runs Apps in the studio of a disposable Paseo, in a headless browser.
-// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs|freezes]
+// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs|freezes|pins]
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -98,6 +98,39 @@ export default function App() {
   );
 }
 `;
+// Two tabs, a counter to lose, repeated cards and one block far down.
+const pinned = (chartId = "sales-chart") => `import { useState } from "react";
+import { Bar, BarChart, XAxis } from "recharts";
+const rows = [{ month: "Oct", sales: 40 }, { month: "Nov", sales: 52 }, { month: "Dec", sales: 61 }];
+const kpis = [{ id: "sales", label: "Sales", value: "$153k" }, { id: "orders", label: "Orders", value: "1,204" }];
+export default function App() {
+  const [n, setN] = useState(0);
+  const [tab, setTab] = useState("Overview");
+  const [note, setNote] = useState(false);
+  return (
+    <main className="min-h-screen space-y-4 bg-slate-50 p-5 text-slate-900" onPointerDown={() => setN((x) => x + 1)}>
+      <div data-art-id="tabs" className="flex gap-2">
+        {["Overview", "Stock"].map((t) => <button key={t} className="h-10 rounded border px-3" onClick={() => setTab(t)}>{t}</button>)}
+        <button className="h-10 rounded border px-3" onClick={() => setNote(!note)}>Note</button>
+        <input aria-label="Search" className="h-10 w-24 rounded border px-2" />
+      </div>
+      <p>Presses: {n}</p>
+      {note && <p className="py-6">Figures are examples.</p>}
+      {tab === "Overview" ? <>
+        <div className="grid grid-cols-2 gap-3">
+          {kpis.map((k) => <article key={k.id} data-art-id={"kpi-" + k.id} className="rounded-lg border bg-white p-4"><p>{k.label}</p><b className="text-2xl">{k.value}</b></article>)}
+        </div>
+        <section data-art-id="${chartId}" className="rounded-lg border bg-white p-4">
+          <h2>Sales by month</h2>
+          <BarChart width={340} height={200} data={rows}><XAxis dataKey="month" /><Bar dataKey="sales" fill="#0f766e" isAnimationActive={false} /></BarChart>
+        </section>
+        <div style={{ height: 900 }} />
+        <footer data-art-id="source" className="rounded border bg-white p-4">Source: sample data</footer>
+      </> : <section data-art-id="stock">12 items left</section>}
+    </main>
+  );
+}
+`;
 const loop = `export default function App() { let i = 0; while (true) { i++; } return <p>{i}</p>; }
 `;
 
@@ -191,6 +224,7 @@ try {
   await save("Hostile app", hostile);
   await save("Loop app", budget("Before the loop"));
   await save("Working app", worker);
+  await save("Pinned app", pinned());
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
   await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
@@ -573,6 +607,137 @@ try {
     await until("the static design in the other workspace", async () => (await shown()).includes(true), 30000);
     await shot("flat-after-freeze");
     return `restarted with a note, and a static design elsewhere showed after ${((Date.now() - started) / 1000).toFixed(1)} s`;
+  });
+  group = "pins";
+  const comment = button("Comment");
+  const marker = (n) => page.locator(`[data-art-pin="${n}"]`);
+  const block = (id) => frame.locator(`[data-art-id="${id}"]`);
+  // The marker's tip is on the block's top left corner.
+  const tipOff = async (n, id) => {
+    const [pin, at] = await Promise.all([marker(n).boundingBox(), block(id).boundingBox()]);
+    const app = await page.getByTestId("interactive-preview").boundingBox();
+    assert.ok(pin.x >= app.x, `marker ${n} is cut off`);
+    return Math.hypot(Math.min(0, pin.x + pin.width + 5 - at.x - 2) , pin.y - at.y - 2) + Math.max(0, pin.x - at.x);
+  };
+  const near = (n, id) => until(`pin ${n} on ${id}`, async () => (await marker(n).count()) && (await tipOff(n, id)) < 3);
+  const pin = async (id, text) => {
+    const { x, y, width, height } = await block(id).boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.getByLabel("Pin comment").fill(text);
+    await page.keyboard.press("Enter");
+  };
+  const presses = (n) => frame.getByText(`Presses: ${n}`, { exact: true }).waitFor();
+  await check("Comment pins parts of a running App, which notices nothing", async () => {
+    await open("Pinned app");
+    await frame.getByLabel("Search").fill("tea");
+    await frame.getByText("Sales by month").click();
+    await presses(1);
+    await comment.click();
+    await page.getByText("Click a part to pin it.").waitFor();
+    const { x, y, width } = await block("sales-chart").boundingBox();
+    await page.mouse.move(x + width / 2, y + 60);
+    await shot("pin-hover");
+    await pin("sales-chart", "Make this a line chart");
+    await near(1, "sales-chart");
+    await pin("kpi-orders", "Show the change since last month");
+    await near(2, "kpi-orders");
+    // A control in the App: pinned, not pressed.
+    await frame.getByRole("button", { name: "Stock" }).click();
+    await page.getByRole("dialog", { name: /^New pin/ }).waitFor();
+    await shot("pin-write");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: /^New pin/ }).waitFor({ state: "detached" });
+    await presses(1);
+    await page.keyboard.press("Escape");
+    await until("Comment off", async () => (await comment.getAttribute("aria-pressed")) === "false");
+    await frame.getByText("Sales by month").click();
+    await presses(2);
+    assert.equal(await frame.getByLabel("Search").inputValue(), "tea");
+    return "2 pins; the App kept its count and its typed text, and works again after Escape";
+  });
+  await check("pins follow their blocks and say when one isn't showing", async () => {
+    await frame.getByRole("button", { name: "Note" }).click();
+    await frame.getByText("Figures are examples.").waitFor();
+    await Promise.all([near(1, "sales-chart"), near(2, "kpi-orders")]);
+    await frame.getByRole("button", { name: "Stock" }).click();
+    await marker(1).waitFor({ state: "detached" });
+    await button("Pins, 2").click();
+    await until("both not showing", async () => (await page.getByRole("dialog", { name: "Pins list" }).getByText("Not showing").count()) === 2);
+    await shot("pin-hidden");
+    await frame.getByRole("button", { name: "Overview" }).click();
+    await page.getByRole("dialog", { name: "Pins list" }).waitFor({ state: "detached" });
+    await Promise.all([near(1, "sales-chart"), near(2, "kpi-orders")]);
+    return "they move with a re-render, hide on the other tab and come back";
+  });
+  await check("the list scrolls to a pin far down, and a pin can be edited and deleted", async () => {
+    await comment.click();
+    await block("source").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    // As when an agent's turn ends just before: the studio hasn't seen this version of the file yet.
+    const manifest = join(saved["Pinned app"].file, "../design.json");
+    await writeFile(manifest, (await readFile(manifest, "utf8")) + "\n");
+    await pin("source", "Name the source");
+    await near(3, "source");
+    await comment.click();
+    await frame.locator(":root").evaluate(() => scrollTo(0, 0));
+    await near(1, "sales-chart");
+    await button("Pins, 3").click();
+    await page.getByRole("button", { name: /Name the source/ }).last().click();
+    const card = page.getByRole("dialog", { name: "Pin 3" });
+    await card.waitFor();
+    await until("the block in view", async () => (await frame.locator(":root").evaluate(() => scrollY)) > 100);
+    await near(3, "source");
+    await card.getByRole("button", { name: "Edit pin" }).click();
+    await page.getByLabel("Pin comment").fill("Name the real source");
+    await page.keyboard.press("Enter");
+    await card.getByText("Name the real source").waitFor();
+    await card.getByRole("button", { name: "Delete pin" }).click();
+    await button("Pins, 2").waitFor();
+    return "scrolled, renamed and deleted";
+  });
+  await check("a new version keeps its pins, and a removed block says so until Undo", async () => {
+    await save("Pinned app", pinned().replace("Sales by month", "Monthly sales"));
+    await frame.getByText("Monthly sales").waitFor();
+    await near(1, "sales-chart");
+    await save("Pinned app", pinned("trend"));
+    await block("trend").waitFor();
+    await near(2, "kpi-orders");
+    assert.equal(await marker(1).count(), 0);
+    await button("Pins, 2").click();
+    await page.getByRole("dialog", { name: "Pins list" }).getByText("Element removed").waitFor();
+    await shot("pin-removed");
+    await page.keyboard.press("Escape");
+    await button("Undo revision").click();
+    await near(1, "sales-chart");
+    await button("Redo revision").click();
+    await block("trend").waitFor();
+    await marker(1).waitFor({ state: "detached" });
+    await button("Undo revision").click();
+    await near(1, "sales-chart");
+    return "Element removed, then back on the chart";
+  });
+  await check("a half-written pin and all controls survive a narrow panel and another tab", async () => {
+    await page.setViewportSize({ width: 420, height: 800 });
+    await button("Restart").click();
+    await comment.click();
+    await block("kpi-sales").click({ timeout: 5000 });
+    await page.getByLabel("Pin comment").fill("Half a thought");
+    for (const name of ["Comment", "Pins, 2", "Restart", "Ask · 2"]) {
+      const box = await button(name).boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 420, `${name} at ${JSON.stringify(box)}`);
+    }
+    await shot("pin-420");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await library();
+    const card = page.getByRole("button", { name: /^App Pinned app/ });
+    await card.getByTestId("artifact-snapshot").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^App Pinned app/ }).count(), 1);
+    await shot("pin-library");
+    await open("Pinned app");
+    await button("Pins, 2").click();
+    await page.getByRole("button", { name: /Half a thought.*Unsaved/ }).waitFor();
+    return "every control fits at 420 px, and the draft is still there";
   });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {

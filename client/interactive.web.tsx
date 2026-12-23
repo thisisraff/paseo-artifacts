@@ -36,7 +36,7 @@ type PreviewProps = {
   theme: Theme;
   exit?: () => void;
   // An App reports its own start and errors, and an error in a click handler doesn't end the run.
-  app?: { message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
+  app?: { connect?: (send: (message: unknown) => void) => void; message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
 };
 export type Phase =
   | "checking"
@@ -293,6 +293,10 @@ export function Running({
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
   // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
+  // The one way to an App, wherever its frame is.
+  const send = useCallback((message: unknown) => frame.current?.postMessage(message), []);
+  const connect = app?.connect;
+  useLayoutEffect(() => connect?.(send), [connect, send]);
   const unanswered = useRef(0);
   const hung = useRef(app?.hung);
   hung.current = app?.hung;
@@ -310,13 +314,13 @@ export function Running({
       last = now;
       if (unanswered.current === unansweredLimit) return hung.current?.();
       unanswered.current++;
-      frame.current?.postMessage({ type: "app-ping" });
+      send({ type: "app-ping" });
       // Not an interval, which would shorten the next wait after a late one.
       timer = setTimeout(ask, beat);
     };
     ask();
     return () => clearTimeout(timer);
-  }, [watched]);
+  }, [watched, send]);
   const run = () =>
     set((current) =>
       current !== "starting"

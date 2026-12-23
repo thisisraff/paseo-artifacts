@@ -18,7 +18,12 @@ export const selection = z.object({
   descriptor: generatedDescriptor.optional(),
 });
 const fraction = z.number().min(0).max(1);
-export const anchor = selection.extend({ u: fraction, v: fraction });
+export const anchor = selection.extend({
+  u: fraction,
+  v: fraction,
+  // What an App's block showed when it was pinned. Its source may hold none of those words.
+  seen: z.string().max(180).optional(),
+});
 const note = anchor.extend({ text: z.string().trim().min(1).max(2000) });
 export const pinSchema = note.extend({
   pin: z.number().int().positive(),
@@ -103,7 +108,7 @@ export function pinLines(pins: Pin[]) {
       p.board +
       (p.descriptor
         ? " / Generated block " + JSON.stringify(p.descriptor)
-        : " / data-art-id=" + JSON.stringify(p.element)) +
+        : " / data-art-id=" + JSON.stringify(p.element) + (p.seen ? " showing " + JSON.stringify(p.seen) : "")) +
       ": " +
       p.text,
   );
@@ -118,6 +123,27 @@ export function newPins(text: string, pins: Pin[]): number | "update" {
   return same ? pins.length - held.length : "update";
 }
 
+type Lines = { line: number; endLine: number };
+export type AppContext = {
+  board: string;
+  file: string;
+  pins: { pin: number; lines: Lines[]; uses: ({ name: string } & Lines)[] }[];
+};
+const range = ({ line, endLine }: Lines) => (line === endLine ? "line " + line : `lines ${line}–${endLine}`);
+function appLines({ board, file, pins }: AppContext, key: string) {
+  return [
+    `App: ${board} (artifacts/designs/${key}/${file}). Edit it only with ops [{find,replace}].`,
+    ...pins.map(
+      ({ pin, lines, uses }) =>
+        `#${pin} is drawn at ${lines.slice(0, 5).map(range).join(", ")}` +
+        (uses.length ? " with " + uses.slice(0, 8).map((u) => `${u.name} (${range(u)})`).join(", ") : "") + ".",
+    ),
+    ...(pins.length
+      ? ["Change only the pinned blocks and the code that draws them. If another block uses the same code, keep that block as it is."]
+      : []),
+  ];
+}
+
 export function attachment(
   id: string,
   title: string,
@@ -127,6 +153,8 @@ export function attachment(
     TargetElement | { board: string; file: string; element?: string; descriptor?: Descriptor },
   otherBoards: { board: string; file: string }[] = [],
   slide?: { id: string; notes?: string },
+  // The Apps with pins, or without pins every App of an App artifact.
+  apps: AppContext[] = [],
 ) {
   // Pinning leaves an element selected. A pending batch supplies its own targets.
   const interactive = target && "file" in target ? target : undefined;
@@ -136,7 +164,7 @@ export function attachment(
       : undefined;
   const label = pins.length
     ? pins.length + (pins.length === 1 ? " pin" : " pins")
-    : (selection ?? (slide ? "Slide · " + slide.id : interactive?.board) ?? "Whole design");
+    : (selection ?? (slide ? "Slide · " + slide.id : interactive?.board) ?? (apps.length ? "Whole App" : "Whole design"));
   return {
     id,
     identifier: title,
@@ -197,6 +225,7 @@ export function attachment(
       ...pinLines(pins),
       editRule +
         " with design (the exact design name requested by the user, otherwise the attached key), id, baseRevision from the current read and ops [{element,outerHTML}] for source data-art-id or [{find,replace}] for a unique exact source snippet. Never resend a large board. Read with element or find to inspect the relevant source. Preserve unrelated changes. Never write files directly.",
+      ...apps.flatMap((app) => appLines(app, key)),
       ...(pins.length
         ? [
             "After patching, verify each pinned element and call paseo_artifacts_resolve with resolutions [{pin,note}]. If a target needs no change, use {pin,noChange:true,note} with the reason.",

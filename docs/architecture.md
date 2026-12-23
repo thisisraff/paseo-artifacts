@@ -166,6 +166,18 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 - A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
 - The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
+### Pins
+
+Choose **Comment** above a running App to pin its parts. The App keeps running, but clicks and keys no longer reach it: pointing outlines a part and a click opens a new pin. Choose **Comment** again or press Escape to use the App. Scrolling works in both.
+
+A part is an element with a `data-art-id`. `scripts/app-inspect.mjs` runs in the App’s frame before the App. It reports where the parts are and which one was clicked, and `client/app-pins.web.tsx` draws the markers over the frame. App code can forge those messages, so they only place markers and open an empty pin. The server checks that the source can have the ID before it saves one. When several parts share an ID, only the first can be pinned.
+
+Pins are stored, sent and restored like a design’s. **Ask** adds what the part showed, its lines in the source and the names it uses. `server/app-blocks.ts` finds those in Sucrase’s tokens, in the same worker as the checks above:
+
+- A pin is **Resolved** only if the part’s code changed, or code in the same file that it draws from: components, data, state and values passed to it. Imports, types, comments and spacing don’t count.
+- IDs made in code, such as `{"kpi-" + id}`, can’t be told apart in the source. Pins on them share one answer.
+- **Element removed** means the source can no longer have the ID. **Not showing** means the running App doesn’t have the part on screen, such as on another tab.
+
 ### Errors
 
 The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.

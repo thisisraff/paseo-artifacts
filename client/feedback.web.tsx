@@ -21,7 +21,9 @@ import { Anchored, IconButton, popup, styles, type Colors } from "./popover.web"
 import { usePinsLeft } from "./pins-left";
 
 type CanvasPin = CanvasProps["pins"][number];
-export type Pane = { width: number; height: number; titled: boolean; compact: boolean };
+type Gone = boolean | "hidden";
+// An App fills the pane and has its Pins button in the bar above.
+export type Pane = { width: number; height: number; titled: boolean; compact: boolean; app?: boolean };
 
 // The first geometry message can arrive before layout and fonts settle.
 // Hide a transient miss, never delay a positive match or a broken file.
@@ -48,7 +50,7 @@ function Choice({ id, checked, onChange }: { id: string; checked: boolean; onCha
 }
 
 // Its shape carries the state in the list, on the card and on the canvas.
-function badge(c: Colors, pin: CanvasPin | undefined, removed: boolean): CSSProperties {
+function badge(c: Colors, pin: CanvasPin | undefined, removed: Gone): CSSProperties {
   const { tone } = pin ? pinStatus(pin, removed) : { tone: "send" };
   const outline = tone === "agent" ? c.accent : tone === "danger" ? c.statusDanger : undefined;
   return {
@@ -77,7 +79,7 @@ const glyph = (c: Colors, pin: CanvasPin) =>
     pin.pin
   );
 
-function Status({ pin, removed, colors: c }: { pin: CanvasPin; removed: boolean; colors: Colors }) {
+function Status({ pin, removed, colors: c }: { pin: CanvasPin; removed: Gone; colors: Colors }) {
   const { label, tone } = pinStatus(pin, removed);
   const tint = tone === "check" ? c.statusWarning : tone === "danger" ? c.statusDanger : undefined;
   return (
@@ -125,7 +127,7 @@ export function useFeedback(
     open: Open | undefined;
     show: (next?: Open) => void;
     pane: Pane;
-    reveal: (board: string, tip?: { x: number; y: number }) => void;
+    reveal: (board: string, tip?: { x: number; y: number }, element?: string) => void;
     refocus: (name?: string) => void;
   },
 ) {
@@ -160,15 +162,21 @@ export function useFeedback(
   const board = boards.length === 1 ? boards[0] : boards.find((b) => b.id === selected);
   const interactive = !target && board?.mode === "interactive" ? board : undefined;
   const measured = (id: string) => geometry[id] && boards.find((b) => b.id === id)?.mode === "interactive";
-  const misses = savedPins.filter((p) => measured(p.board) && !resolveTarget(geometry[p.board], p));
+  // An App shows only some of its blocks, so the source decides which ones are gone.
+  const isApp = (id: string) => boards.find((b) => b.id === id)?.mode === "component";
+  const misses = savedPins.filter(
+    (p) => (measured(p.board) || (isApp(p.board) && geometry[p.board])) && !resolveTarget(geometry[p.board], p),
+  );
   const settled = useSettled(
     misses
       .filter((p) => !boards.find((b) => b.id === p.board)?.error)
       .map((p) => p.pin)
       .join(" "),
   );
-  const removed = (p: CanvasPin) =>
-    !measured(p.board)
+  const removed = (p: CanvasPin): Gone =>
+    isApp(p.board)
+      ? p.missing || (misses.includes(p) && settled.includes(String(p.pin)) && "hidden")
+      : !measured(p.board)
       ? p.missing
       : misses.includes(p) &&
         (settled.includes(String(p.pin)) || !!boards.find((b) => b.id === p.board)?.error);
@@ -314,7 +322,13 @@ export function useFeedback(
     // The pressed button is about to be disabled or go away, and Escape needs the focus in here.
     refocus("[data-art-popup]" + (typed ? " textarea" : "[role=dialog]"));
     try {
-      await post({ workspaceId, key, action, revision });
+      const save = (revision: string) => post({ workspaceId, key, action, revision });
+      await save(revision).catch(async (error) => {
+        // An agent that just finished leaves a newer file. A new pin fits that one too, if its element is still there.
+        const latest = action.kind === "pin" ? await props.refresh() : undefined;
+        if (!latest || latest === revision) throw error;
+        return save(latest);
+      });
       const next = await props.refresh();
       if (next) {
         saved(next);
@@ -410,7 +424,8 @@ export function useFeedback(
     ...badge(c, p, false),
     position: "absolute",
     zIndex: on ? 4 : 3,
-    left: tip.x,
+    // There is no canvas beside an App for the marker of a block at its left edge.
+    left: pane.app && tip.x >= 0 ? Math.max(tip.x, MARKER + 7) : tip.x,
     top: tip.y,
     width: MARKER,
     height: MARKER,
@@ -478,7 +493,7 @@ export function useFeedback(
     display: "grid",
     gap: 6,
   };
-  const mark = (p: CanvasPin | undefined, gone = false): CSSProperties => ({
+  const mark = (p: CanvasPin | undefined, gone: Gone = false): CSSProperties => ({
     ...badge(c, p, gone),
     width: 20,
     height: 20,
@@ -520,8 +535,8 @@ export function useFeedback(
                 disabled={busy}
                 onClick={() => {
                   if (draft) return show({ kind: "write", hint: "Add or cancel this pin first." });
-                  const { board, element, descriptor, u, v, text, pin } = p;
-                  update((old) => ({ ...old, comment: { board, element, descriptor, u, v, text, pin } }));
+                  const { board, element, descriptor, seen, u, v, text, pin } = p;
+                  update((old) => ({ ...old, comment: { board, element, descriptor, seen, u, v, text, pin } }));
                   show({ kind: "write" });
                 }}
               />
@@ -570,7 +585,8 @@ export function useFeedback(
   }
 
   function writeCard(note: NonNullable<Editing["comment"]>) {
-    const name = elementLabel(resolveTarget(geometry[note.board] ?? [], note), note.descriptor);
+    const info = resolveTarget(geometry[note.board] ?? [], note);
+    const name = elementLabel(info && note.seen !== undefined ? { ...info, text: note.seen } : info, note.descriptor);
     const hint = open?.kind === "write" ? open.hint : undefined;
     return (
       <Anchored
@@ -695,7 +711,7 @@ export function useFeedback(
           title={p.text}
           onClick={() => {
             openPin(p);
-            reveal(p.board, gone ? undefined : find(p)?.tip);
+            reveal(p.board, gone ? undefined : find(p)?.tip, p.element);
           }}
         >
           <span style={mark(p, gone)}>{glyph(c, p)}</span>
@@ -713,8 +729,7 @@ export function useFeedback(
         tabIndex={-1}
         style={{
           ...ui.surface,
-          left: 8,
-          bottom: 52,
+          ...(pane.app ? { right: 8, top: 8 } : { left: 8, bottom: 52 }),
           width: Math.min(272, pane.width - 16),
           maxHeight: pane.height / 3,
           overflowY: "auto",
@@ -728,7 +743,7 @@ export function useFeedback(
             style={rowStyle}
             onClick={() => {
               show({ kind: "write" });
-              reveal(draft.board, find(draft)?.tip);
+              reveal(draft.board, find(draft)?.tip, draft.element);
             }}
           >
             <span style={mark(undefined)}>{draft.pin ?? "+"}</span>
@@ -737,7 +752,7 @@ export function useFeedback(
           </button>
         )}
         {!pins.length && !draft && (
-          <div style={{ ...ui.muted, padding: "6px 8px" }}>No pins yet. Select an element, then choose Pin.</div>
+          <div style={{ ...ui.muted, padding: "6px 8px" }}>{pane.app ? "No pins yet. Choose Comment, then click a part of the App." : "No pins yet. Select an element, then choose Pin."}</div>
         )}
         {groups.map((group) => (
           <div key={group.id} role="group" aria-label={group.title}>

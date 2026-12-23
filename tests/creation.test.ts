@@ -4347,14 +4347,111 @@ test("a copy of an App is an App, and only an App", async (t) => {
   const f = await setup(t);
   const { key } = await f.submit("A total", undefined, "agent", "app");
   const [render] = (await f.open())!;
-  const source = "export default function App() { return <p>Total</p>; }";
+  const source = 'export default function App() { return <p data-art-id="total">Total</p>; }';
   const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
   assert.ok(!(await render.execute({ screen, source, title: "Sales" }, f.context)).isError);
   await f.finish("completed");
+  // A pin changes nothing on the Library card. A copy keeps it, as a design’s copy does.
+  const card = async () => {
+    const [{ app, type, title, boards }] = (await gallery(f.directory, f.directory)) as unknown as Record<string, unknown>[];
+    return { app, type, title, boards };
+  };
+  const unpinned = await card();
+  const screenPin = { kind: "pin", board: "sales", element: "total", u: 0, v: 0, text: "Bigger" };
+  await f.feedback(key, screenPin, (await f.view(key)).revision);
+  assert.deepEqual(await card(), unpinned);
   const [item] = await gallery(f.directory, f.directory);
   const start = { source: { workspaceId: "studio", type: item.type, key, artifactId: item.artifactId }, mode: "copy" };
   await assert.rejects(f.fromWork(start, formatSchema.enum.design), /original format/);
   const copy = await f.fromWork(start, "app");
   assert.notEqual(copy.key, key);
-  assert.equal((await f.view(copy.key)).boards[0].source, source);
+  const copied = await f.view(copy.key);
+  assert.equal(copied.boards[0].source, source);
+  assert.deepEqual(copied.pins, (await f.view(key)).pins);
+  assert.deepEqual([copied.pins?.[0].element, copied.pins?.[0].missing], ["total", false]);
+  await archive(f.directory, f.directory, "Studio");
+  const kept = (await archived(f.directory)).filter((a) => a.title === "Sales");
+  assert.deepEqual(kept.map((a) => [a.type, a.app]), [[formatSchema.enum.design, true], [formatSchema.enum.design, true]]);
+});
+
+test("pins on an App reach the agent with their code, and resolve only when that code changed", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.submit("A sales dashboard", undefined, "agent", "app");
+  let [render, read, resolve, patch] = (await f.open())!;
+  const source = `import { Bar, BarChart } from "recharts";
+const rows = [{ month: "Jan", sales: 4 }];
+const kpis = [{ id: "orders", value: 12 }];
+function Trend() {
+  return <BarChart data={rows}><Bar dataKey="sales" /></BarChart>;
+}
+export default function App() {
+  return <main>
+    <section data-art-id="trend"><h2>Trend</h2><Trend /></section>
+    {kpis.map((k) => <p key={k.id} data-art-id={"kpi-" + k.id}>{k.value} orders</p>)}
+    <footer data-art-id="note">Sample data</footer>
+  </main>;
+}`;
+  const app = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
+  assert.ok(!(await render.execute({ screen: app, source, title: "Sales" }, f.context)).isError);
+  await f.finish("completed");
+  const pin = async (element: string, text: string, seen: string) =>
+    f.feedback(key, { kind: "pin", board: "sales", element, seen, u: 0, v: 0, text }, (await f.view(key)).revision);
+  await assert.rejects(pin("gone", "Nothing", ""));
+  await pin("trend", "Make this a line chart", "Trend");
+  await pin("kpi-orders", "Show it in thousands", "12 orders");
+  // Pinning never changes the App, so it doesn't restart.
+  assert.equal((await f.view(key)).boards[0].source, source);
+  const ask = async () => f.handlers["artifacts.ask"]({ workspaceId: "studio", key, agentId: f.agent.id, revision: (await f.view(key)).revision });
+  const item = await ask();
+  assert.equal(item.title, "Sales · 2 pins");
+  assert.match(item.text, /#1 on sales \/ data-art-id="trend" showing "Trend": Make this a line chart/);
+  assert.match(item.text, /#1 is drawn at line 9 with rows \(line 2\), Trend \(lines 4–6\)\./);
+  assert.match(item.text, /#2 is drawn at line 10 with kpis \(line 3\)\./);
+  assert.match(item.text, /Edit it only with ops \[\{find,replace\}\]/);
+  // The studio compares an attachment with its pins.
+  const { newPins } = await import("../shared/feedback");
+  assert.equal(newPins(item.text, (await f.view(key)).pins), 0);
+
+  await f.turn("Apply");
+  [render, read, resolve, patch] = (await f.open())!;
+  const revision = async (request?: string) =>
+    JSON.parse((await read.execute({ id: "sales", summary: true, ...(request ? { request } : {}) }, f.context)).text!).sourceRevision;
+  const change = async (find: string, replace: string) => {
+    const result = await patch.execute({ design: key, id: "sales", baseRevision: await revision(), ops: [{ find, replace }] }, f.context);
+    assert.ok(!result.isError, result.text);
+    return result.text!;
+  };
+  await revision(item.id);
+  const both = [{ pin: 1, note: "Line chart" }, { pin: 2, note: "In thousands" }];
+  // A change elsewhere proves nothing.
+  await change("Sample data", "Example data");
+  assert.match((await resolve.execute({ resolutions: both }, f.context)).text!, /trend.*kpi-orders/);
+  // The card's own tag stays the same. The component inside it changes.
+  await change('<Bar dataKey="sales" />', '<Bar dataKey="sales" radius={4} />');
+  assert.match((await resolve.execute({ resolutions: both }, f.context)).text!, /kpi-orders/);
+  let { pins } = await f.view(key);
+  assert.deepEqual(pins.map((p: { resolution?: string }) => p.resolution), ["Line chart", undefined]);
+  await change("value: 12", 'value: "0.012k"');
+  assert.ok(!(await resolve.execute({ resolutions: [both[1]] }, f.context)).isError);
+  await f.finish("completed");
+
+  // Undo and Redo keep both pins, and a removed block is reported.
+  const states = async () => (await f.view(key)).pins.map((p: { undone?: boolean; missing: boolean }) => [!!p.undone, p.missing]);
+  await f.edit(key, (await f.view(key)).revision, { kind: "undo" });
+  assert.equal((await f.view(key)).boards[0].source, source);
+  assert.deepEqual(await states(), [[true, false], [true, false]]);
+  await f.edit(key, (await f.view(key)).revision, { kind: "redo" });
+  assert.deepEqual(await states(), [[false, false], [false, false]]);
+  for (const n of [1, 2]) await f.feedback(key, { kind: "reopen", pin: n }, (await f.view(key)).revision);
+  const file = f.file(key, "sales.tsx");
+  const saved = await readFile(file, "utf8");
+  await writeFile(file, saved.replace('data-art-id="trend"', 'data-art-id="other"'));
+  assert.deepEqual(await states(), [[false, true], [false, false]]);
+  // Code that can't be read says nothing about its blocks.
+  await writeFile(file, saved.slice(0, -4));
+  assert.deepEqual(await states(), [[false, false], [false, false]]);
+  await writeFile(file, saved);
+  await f.turn("Rename a block");
+  [render, read, resolve, patch] = (await f.open())!;
+  assert.match(await change('data-art-id="trend"', 'data-art-id="other"'), /missing pinned data-art-id values \["trend"\]/);
 });

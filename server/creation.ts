@@ -37,7 +37,7 @@ import {
   writeBriefDocument,
 } from "./gallery-source";
 import { inspectDocument, saveDocument } from "./documents";
-import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup } from "../shared/feedback";
+import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup, type AppContext, type Pin } from "../shared/feedback";
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -66,7 +66,7 @@ import {
   patchInput,
   sizeAdvice,
 } from "./board-patch";
-import { checkApp } from "./app";
+import { appBlocks, checkApp } from "./app";
 import { BoardValidationError } from "./board";
 import {
   briefChoice,
@@ -595,7 +595,8 @@ export function registerCreation(server: PluginServerContext) {
       ...(selected ? { selectedBoard: selected.id } : {}),
       pins: pins.map(({ pin, generation }) => ({ pin, generation })),
     };
-    await ensureTools(agent, displayFormat({ type: "design", kind: current.kind, ...opensApp(current.boards) }));
+    const format = displayFormat({ type: "design", kind: current.kind, ...opensApp(current.boards) });
+    await ensureTools(agent, format);
     await agent.setMetadata({ [prepared]: request });
     if (failed) return failureAttachment(id, current.title, key, failed.file, failure);
     return attachment(
@@ -606,7 +607,25 @@ export function registerCreation(server: PluginServerContext) {
       context,
       pinned.slice(1).map((b) => ({ board: b.id, file: b.file })),
       slide,
+      await appContext(current.boards, pins, format === "app"),
     );
+  }
+  async function appContext(boards: Awaited<ReturnType<typeof preview>>["boards"], pins: Pin[], app: boolean) {
+    const found: AppContext[] = [];
+    for (const board of boards) {
+      const own = pins.filter((p) => p.board === board.id);
+      if (!("source" in board) || !(own.length || (app && !pins.length))) continue;
+      const blocks = await appBlocks(board.source, own.map((p) => p.element));
+      found.push({
+        board: board.id,
+        file: board.file,
+        pins: own.flatMap(({ pin, element }) => {
+          const block = blocks?.[element];
+          return block ? [{ pin, lines: block.lines, uses: block.uses }] : [];
+        }),
+      });
+    }
+    return found;
   }
   // The SDK user_message omits attachment text. A read echoing the
   // attachment-only request ID is positive evidence of delivery. Removing a

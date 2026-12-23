@@ -11,6 +11,7 @@ import { Canvas } from "./canvas.web";
 import type { CanvasProps, Page, PickerProps } from "./canvas-types";
 import { ChatOption } from "./document-ask.web";
 import { address, Running, type Phase } from "./interactive.web";
+import { useAppPins } from "./app-pins.web";
 import { attachedDesign } from "./pin-sync";
 import { StillImage, usePoster } from "./poster.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
@@ -48,13 +49,13 @@ export function Apps(props: Props) {
     </>
   );
   return page ? (
-    <AppView {...props} key={page.id} page={page} picker={picker} />
+    <AppView {...props} key={page.id} page={page} picker={picker} go={(id) => choose(apps.some((b) => b.id === id) ? id : "")} />
   ) : (
     <Canvas {...props} boards={others} picker={picker} />
   );
 }
 
-function AppView(props: Props & { page: Page }) {
+function AppView(props: Props & { page: Page; go: (board: string) => void }) {
   const { page, picker, status, theme, revision, hostId } = props;
   const c = theme.colors;
   const place = address(props, page);
@@ -158,6 +159,12 @@ function AppView(props: Props & { page: Page }) {
   const html = useMemo(() => (file && program ? appPage(file, program) : undefined), [file, program]);
   const live = begun === run && html && (screen.stage === "app" || screen.stage === "dim");
 
+  const stage = useRef<HTMLDivElement>(null);
+  const pins = useAppPins(props, {
+    page, run, root, stage, go: props.go,
+    live: !!live && phase === "running" && !crashed && !code,
+  });
+
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   async function step(kind: "undo" | "redo") {
@@ -209,6 +216,7 @@ function AppView(props: Props & { page: Page }) {
     <div
       ref={root}
       className="artifacts-app"
+      onKeyDown={pins.keydown}
       style={{
         display: "flex", flexDirection: "column", flex: 1, minHeight: 0, containerType: "inline-size",
         font: "13px -apple-system, BlinkMacSystemFont, sans-serif", color: c.foreground, background: c.surface0,
@@ -224,6 +232,11 @@ function AppView(props: Props & { page: Page }) {
           .artifacts-app-wide {display:none}
           .artifacts-app-bar {gap:1px !important}
           .artifacts-app-bar > :is(select[aria-label="Artifact file"],[role="combobox"]) {width:30% !important}
+        }
+        /* Still read out, but Ask needs the room. */
+        @container (max-width: 480px) {
+          .artifacts-app-bar > button:not([data-filled]) {min-width:24px !important;padding:0 4px !important}
+          .artifacts-app-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
         }
       `}</style>
       <div className="artifacts-app-bar" style={{ ...bar, display: "flex", alignItems: "center", gap: 4, minHeight: 41, overflowX: "auto" }}>
@@ -241,7 +254,7 @@ function AppView(props: Props & { page: Page }) {
           {tab("Preview", !code)}
           {tab("Code", code)}
         </div>
-        <span role="status" style={{ color: c.foregroundMuted, fontSize: 12, whiteSpace: "nowrap" }}>
+        <span role="status" className="artifacts-app-status" style={{ color: c.foregroundMuted, fontSize: 12, whiteSpace: "nowrap" }}>
           {updated || copied}
         </span>
         <span style={{ flex: 1 }} />
@@ -267,6 +280,7 @@ function AppView(props: Props & { page: Page }) {
             <span className="artifacts-app-wide">Restart</span>
           </button>
         )}
+        {!code && pins.tools}
       </div>
       {(screen.banner || unloaded) && (
         <div style={{ ...bar, padding: "9px 12px", background: `color-mix(in srgb, ${c.statusDanger} 12%, ${c.surface0})` }}>
@@ -321,7 +335,7 @@ function AppView(props: Props & { page: Page }) {
           {notice || screen.note}
         </div>
       )}
-      <div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0, background: c.surface1 }}>
+      <div ref={stage} style={{ position: "relative", display: "flex", flex: 1, minHeight: 0, overflow: "hidden", background: c.surface1 }}>
         {screen.stage === "still" ? (
           <LastStill place={place} colors={c} failed={!!screen.banner} />
         ) : live ? (
@@ -345,7 +359,9 @@ function AppView(props: Props & { page: Page }) {
                     set={set}
                     ready={ready}
                     app={{
+                      connect: pins.connect,
                       message: (data) => {
+                        pins.receive(data);
                         const signal = appSignal(data);
                         if (signal === "app-empty" || signal === "app-drawn") setEmpty(signal === "app-empty");
                         problem(reports.receive(data));
@@ -362,6 +378,7 @@ function AppView(props: Props & { page: Page }) {
         ) : !unloaded && (
           <span role="status" style={{ margin: "auto", color: c.foregroundMuted }}>Loading App…</span>
         )}
+        {!code && pins.overlay}
         {code && <Code source={page.source ?? ""} line={screen.line} colors={c} danger={danger} />}
       </div>
       {status}
