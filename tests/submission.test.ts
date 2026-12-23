@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -456,4 +456,87 @@ test("a yes that interrupts the turn that asked counts, and a message before the
   await say();
   await end("completed");
   assert.equal((await c.call(create, { ...input, request: "two" })).status, "needs-approval");
+});
+
+// A real 2×1 PNG, and room to make it as large as a test needs.
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8B8ABgAB/2Yb7cAAAAAASUVORK5CYII=", "base64");
+const importImage = "paseo_artifacts_import_image";
+const check = "paseo_artifacts_check";
+
+test("a workspace picture is imported by its real type and used on a page by reference", async (t) => {
+  const c = await chat(t);
+  const put = (name: string, bytes: string | Buffer) => writeFile(join(c.directory, name), bytes);
+  await put("logo.jpg", png); // The name is wrong about the type.
+  const image = await c.call(importImage, { path: "logo.jpg" });
+  assert.equal(image.status, "imported");
+  assert.match(image.src, /^artifact-image:[0-9a-f]{64}\.png$/);
+  assert.deepEqual([image.type, image.width, image.height], ["png", 2, 1]);
+  assert.equal((await c.call(importImage, { path: join(c.directory, "logo.jpg") })).src, image.src);
+
+  const outside = await mkdtemp(join(tmpdir(), "submission-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "secret.png"), png);
+  await symlink(join(outside, "secret.png"), join(c.directory, "link.png"));
+  await symlink(outside, join(c.directory, "folder"));
+  await put("text.png", "not a picture");
+  await put("drawing.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
+  await put("cut.png", png.subarray(0, 12));
+  await put("huge.png", Buffer.concat([png, Buffer.alloc(5_000_000)]));
+  for (const path of [
+    join(outside, "secret.png"), "../secret.png", "link.png", "folder/secret.png", "none.png", ".", "text.png", "drawing.svg", "cut.png", "huge.png",
+  ]) {
+    const refused = await c.call(importImage, { path });
+    assert.equal(refused.status, "rejected", path);
+    assert.equal(refused.problems[0].code, "image", path);
+    assert.ok(!JSON.stringify(refused).includes(outside), path);
+  }
+
+  const shows = (src: string) => page("Logo", `<img data-art-id="mark" src="${src}" alt="Mark">`);
+  const input = { request: "logo", format, title: "Logo" };
+  const file = await c.call(create, { ...input, screens: [screen("one", shows("logo.jpg"))] });
+  assert.match(file.problems[0].fix, /import_image/);
+  const missing = "artifact-image:" + "0".repeat(64) + ".png";
+  const unknown = await c.call(create, { ...input, screens: [screen("one", shows(missing))] });
+  assert.equal(unknown.problems[0].code, "missing-image");
+  const odd = await c.call(create, { ...input, screens: [screen("one", shows("artifact-image:../../x.png"))] });
+  assert.equal(odd.problems[0].code, "external-asset");
+  assert.deepEqual(await c.designs(), []);
+
+  const saved = await c.call(create, { ...input, screens: [screen("one", shows(image.src))] });
+  assert.equal(saved.status, "saved");
+  const swap = await c.call(revise, {
+    artifact: saved.artifact, revision: saved.revision, changes: [{ op: "replace", screen: "one", find: image.src, replace: missing }],
+  });
+  assert.equal(swap.problems[0].code, "missing-image");
+  // The page and what the agent reads hold only the name. The viewer's own request returns the bytes.
+  assert.equal((await c.call(inspect, { artifact: saved.artifact, screen: "one" })).html, shows(image.src));
+  const { loadImage, withImages } = await import("../shared/images");
+  const read = (input: { image: string; offset: number }) => c.handlers["artifacts.image"](input) as Promise<{ data: string }>;
+  const data = await loadImage(read, image.src);
+  assert.equal(data, png.toString("base64"));
+  assert.match(withImages(shows(image.src), { [image.src]: data }), /src="data:image\/png;artifact=[0-9a-f]{64}\.png;base64,iVBOR/);
+  assert.equal(await loadImage(read, missing), null);
+  await assert.rejects(read({ image: "artifact-image:../../log.json", offset: 0 }));
+  // A picture over one message's size arrives whole.
+  const large = Buffer.concat([png, Buffer.alloc(2_000_000, 7)]);
+  await put("large.png", large);
+  assert.equal(await loadImage(read, (await c.call(importImage, { path: "large.png" })).src), large.toString("base64"));
+});
+
+test("a check without a browser says what it didn't see, and a stale one verifies nothing", async (t) => {
+  const before = process.env.CHROME_PATH;
+  process.env.CHROME_PATH = join(home, "no-browser");
+  t.after(() => { if (before === undefined) delete process.env.CHROME_PATH; else process.env.CHROME_PATH = before; });
+  const c = await chat(t);
+  const saved = await c.call(create, { request: "logo", format, title: "Logo", screens: [screen("one")] });
+  const result = await c.call(check, { artifact: saved.artifact, revision: saved.revision });
+  assert.deepEqual([result.status, result.screens, result.revision], ["validated", undefined, saved.revision]);
+  assert.match(result.preview, /^preview unavailable: Chrome/);
+  assert.deepEqual(await readdir(join(c.directory, "artifacts")), ["designs"]);
+  const plan = await c.call(create, { request: "plan", format: "document", markdown: "# Plan\n\nText\n" });
+  const text = await c.call(check, { artifact: plan.artifact, revision: plan.revision });
+  assert.deepEqual([text.status, text.preview.startsWith("preview unavailable")], ["validated", true]);
+  const next = await c.call(revise, { artifact: saved.artifact, revision: saved.revision, changes: [{ op: "screen", ...screen("two") }] });
+  const stale = await c.call(check, { artifact: saved.artifact, revision: saved.revision });
+  assert.deepEqual([stale.status, stale.isError, stale.revision], ["stale", true, next.revision]);
 });

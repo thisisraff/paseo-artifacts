@@ -377,6 +377,8 @@ test("a chat opened before spreadsheets existed already has their tools, so Ask 
     "paseo_artifacts_create",
     "paseo_artifacts_revise",
     "paseo_artifacts_inspect",
+    "paseo_artifacts_import_image",
+    "paseo_artifacts_check",
     "paseo_artifacts_read_spreadsheet",
     "paseo_artifacts_edit_spreadsheet",
     "paseo_artifacts_export_spreadsheet",

@@ -9,7 +9,7 @@ import {
   type PluginSessionOpenRequest,
   type PluginTurnOutcome,
 } from "@getpaseo/plugin/server";
-import type { z } from "zod";
+import { z } from "zod";
 import { storageKeys, storedFormat, type StoredFormat } from "../shared/library";
 import { BoardValidationError } from "./board";
 import { argumentBudget, argumentBytes } from "./board-patch";
@@ -18,15 +18,18 @@ import type { Consent } from "./consent";
 import type { Job } from "./creation";
 import { ChangedDesign, DocumentError, serialize } from "./files";
 import { operations } from "./formats";
+import { ImageError, importImage, importName } from "./images";
+import { drawScreens, mostScreens } from "./previews";
 import { SheetHistoryError } from "./sheet-history";
 import { IncompleteFormula, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
-import { InvalidChanges } from "./store";
+import { InvalidChanges, preview } from "./store";
 import { adapters, createInput, guides, inspectInput, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
 export const inspectName = "paseo_artifacts_inspect";
+export const checkName = "paseo_artifacts_check";
 
 // When an ordinary chat should make an artifact. Change the policy here, in one line.
 const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
@@ -71,6 +74,8 @@ function knownProblems(error: unknown): Problem[] {
     }));
   if (error instanceof NewerArtifacts)
     return reject("newer-version", error.message, "Tell the user to update Artifacts on this host.").problems;
+  if (error instanceof ImageError)
+    return reject("image", "This picture can’t be imported.", error.message).problems;
   if (error instanceof SheetHistoryError)
     return reject("history", error.message, "Tell the user. Don’t repair the files directly.").problems;
   if (error instanceof BoardValidationError || error instanceof DocumentError || error instanceof SpreadsheetError)
@@ -81,7 +86,7 @@ function knownProblems(error: unknown): Problem[] {
 async function answer(run: () => Promise<{ status?: string } & Record<string, unknown>>, after: string) {
   try {
     const result = await run();
-    return reply(result, result.status === "conflict" || result.status === "rejected");
+    return reply(result, ["conflict", "rejected", "stale"].includes(result.status ?? ""));
   } catch (error) {
     return reply({ status: "rejected", problems: problemsOf(error), next: after }, true);
   }
@@ -115,7 +120,7 @@ function requireSize(input: unknown) {
   if (bytes > argumentBudget)
     throw reject("too-large", `The input is ${bytes} bytes. One call takes ${argumentBudget}.`, "Send fewer or simpler parts. Add the rest in later calls.");
 }
-function requireValid(input: z.infer<typeof createInput>) {
+async function requireValid(input: z.infer<typeof createInput>) {
   requireSize(input);
   const adapter = adapters[storedFormat(input.format)];
   const takes = adapter.content[input.format]!;
@@ -129,11 +134,11 @@ function requireValid(input: z.infer<typeof createInput>) {
       input[field] === undefined ? reject("missing-field", `Format ${input.format} needs ${field}.`, `Add ${field}.`).problems : [],
     ),
   ];
-  if (!problems.length) problems.push(...adapter.check(input));
+  if (!problems.length) problems.push(...(await adapter.check(input)));
   if (problems.length) throw new InvalidChanges(problems);
 }
 const unseen: Record<StoredFormat, string> = {
-  design: "not checked: the HTML follows the rules, but how it looks hasn’t been verified",
+  design: `not checked: the HTML follows the rules, but how it looks hasn’t been verified. ${checkName} draws it`,
   document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
@@ -196,7 +201,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               "The user’s attached brief already has an empty artifact waiting.",
               `Finish it with ${operations[storedFormat(brief.format ?? "design")].tools[brief.format === "spreadsheet" ? 1 : 0]} first. Use ${createName} only for a separate artifact.`,
             );
-          requireValid(input);
+          await requireValid(input);
           const adapter = adapters[type];
           const save = () =>
             adapter.create(at, input, agent.id, suffix).catch((error) => {
@@ -331,7 +336,86 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         return { artifact, format, ...result };
       }, "Nothing changed."),
   });
-  return [create, revise, inspect];
+
+  const importer = defineAgentTool({
+    name: importName,
+    description: `Bring a PNG, JPEG, WebP or GIF file from this workspace into Artifacts, for use in a design or slide. Returns the src for an <img>. Import before you save the page. Importing the same picture again is harmless.`,
+    input: z.object({ path: z.string().min(1).max(1024).describe("Path of the file in this workspace") }),
+    execute: ({ path }, context) =>
+      answer(async () => {
+        const { root } = await place(context);
+        const image = await importImage(root, path, context.signal);
+        return { status: "imported", ...image, next: `Use it as <img src="${image.src}" alt="…" data-art-id="…">. No artifact changed yet.` };
+      }, "Nothing was imported."),
+  });
+
+  // Screens drawn for one exact revision, so a long deck can be checked in several calls.
+  const drawn = new Map<string, Set<string>>();
+  const check = defineAgentTool({
+    name: checkName,
+    description: `Draw the exact saved revision of a design or deck and get a picture file of each screen, up to ${mostScreens} in a call. Open every picture yourself and look for clipped, overlapping or missing content before you say that it looks right. If previews are unavailable, tell the user that you haven't seen it. Documents and spreadsheets are only loaded and validated.`,
+    input: z.object({
+      artifact: z.string().max(300).describe("Artifact ID from create or inspect"),
+      revision: z.string().max(64).describe("The saved revision to check"),
+      screens: z.array(z.string().max(120)).min(1).max(mostScreens).optional().describe("Which screens. Default the first ones not checked yet"),
+    }),
+    execute: ({ artifact: id, revision, screens }, context) =>
+      answer(async () => {
+        const at = await place(context);
+        const { artifact, type, key, format, adapter } = await find(at.root, id);
+        const stale = async () => ({
+          status: "stale", artifact, sent: revision, revision: (await adapter.describe(at, key)).revision,
+          problem: "This artifact changed after the revision you sent. That check says nothing about the current one.",
+          next: `Read what changed with ${inspectName}, then check the current revision.`,
+        });
+        const state = await adapter.describe(at, key);
+        if (state.revision !== revision) return stale();
+        const validated = { status: "validated", artifact, format, title: state.title, revision };
+        if (type !== "design") {
+          if (screens) throw reject("unexpected-field", `Format ${format} has no screens.`, "Leave out screens.");
+          return {
+            ...validated, ...(state.formulaErrors as object | undefined && { formulaErrors: state.formulaErrors }),
+            preview: `preview unavailable: Artifacts can’t draw a ${format} here`,
+            next: "It loads. Nobody has seen how it looks, so don’t say that you checked that.",
+          };
+        }
+        const design = await preview(at.root, key, at.project);
+        if (design.revision !== revision) return stale();
+        const boards = design.boards.filter((board) => board.html || board.error);
+        const all = boards.map((board) => board.id);
+        const unknown = screens?.filter((screen) => !all.includes(screen)) ?? [];
+        if (unknown.length) throw reject("unknown-screen", `There’s no screen ${unknown.join(", ")}.`, "Use some of: " + all.join(", ") + ".");
+        const broken = boards.filter((board) => !board.html);
+        if (broken.length)
+          throw new InvalidChanges(broken.map(({ id: screen, error }) =>
+            ({ code: "unreadable-screen", screen, problem: error!, fix: `Replace this screen with ${reviseName}.` })));
+        const address = [at.root, artifact, revision].join("\n");
+        const done = drawn.get(address) ?? new Set<string>();
+        const waiting = all.filter((screen) => !done.has(screen));
+        const chosen = screens ?? (waiting.length ? waiting : all).slice(0, mostScreens);
+        const result = await drawScreens(
+          at.root, key, design, chosen.map((screen) => boards.find((board) => board.id === screen)!),
+          async () => (await adapter.describe(at, key)).revision === revision, context.signal,
+        );
+        if ("stale" in result) return stale();
+        if ("unavailable" in result)
+          return {
+            ...validated, preview: "preview unavailable: " + result.unavailable + ".",
+            next: "The page loads and follows the rules, but nobody has seen it. Tell the user that you couldn’t check how it looks.",
+          };
+        for (const { screen, status } of result.checked) if (status === "preview-checked") done.add(screen);
+        drawn.set(address, done);
+        if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
+        const notChecked = all.filter((screen) => !done.has(screen));
+        return {
+          ...validated, ...(!notChecked.length && { status: "preview-checked" }), screens: result.checked,
+          ...(notChecked.length && { notChecked }),
+          next: "Open each image and look at it. This status only says that it was drawn from this revision, not that it looks right." +
+            (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
+        };
+      }, "Nothing changed."),
+  });
+  return [create, revise, inspect, importer, check];
 }
 
 type Open = (

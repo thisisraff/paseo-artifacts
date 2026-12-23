@@ -29,6 +29,9 @@ Paseo attaches tools only when a chat opens, so every interactive workspace chat
 - Repeating a revision whose reply was lost returns the saved result while the daemon keeps running. After a restart the same call is a conflict.
 - A deck can arrive in several calls. `planned` in `design.json` keeps the intended number of slides until they’re all there, and every reply says how many are missing.
 - A formula that can’t be read rejects the call. A formula that calculates to an error is saved and listed in `formulaErrors`.
+- **Import image** copies one PNG, JPEG, WebP or GIF of up to 5 MB from the workspace into `images/` in the plugin’s storage, named by the hash of its content. Its type comes from its bytes, not its name. A page holds only `artifact-image:<hash>.<type>`. The viewer fetches the bytes with `artifacts.image`. History, copies and archives need nothing more on the same host. Pictures aren’t removed, and a workspace copied to another host shows them as missing.
+- **Check** draws up to six screens of one exact revision with the Chrome, Chromium or Edge that’s installed, or the one in `CHROME_PATH`. `server/browser.ts` starts it headless with a throwaway profile and no network, one job at a time, with limits on time and memory, and stops it after every job. A design has the status `preview-checked` only when all its screens were drawn from the revision that’s still saved. Otherwise it’s `validated`, with the reason there’s no preview, or `stale`. The memory limit doesn’t apply on Windows.
+- An agent can open a picture only as a file in its workspace. Those files go in `artifacts/.previews/`, which Git ignores. The newest 12 for each artifact stay.
 - A saved result says that its appearance wasn’t checked. Passing the rules says nothing about how a page looks.
 - With automatic creation off, a valid create call saves nothing until the user has replied to the offer.
 

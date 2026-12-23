@@ -14,6 +14,7 @@ import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { BoardValidationError, boardProblems, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
+import { imageProblems } from "./images";
 import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
@@ -197,7 +198,7 @@ export function reviseDesign(
     const patch: Files = {};
     for (const [id, { change, html }] of pages) {
       const board = boards.find((item) => item.id === id)!;
-      const found = failed.has(id) ? [] : boardProblems(html, board.mode);
+      const found = failed.has(id) ? [] : [...boardProblems(html, board.mode), ...(await imageProblems(html))];
       problems.push(...found.map((problem) => ({ ...problem, change, screen: id })));
       if (failed.has(id) || found.length) continue;
       board.links = validateBoard(html, undefined, undefined, board.mode);
@@ -388,6 +389,8 @@ export function publish(
     const mode = typeof input === "string" ? screen?.mode : details.mode;
     const ids = new Set<string>();
     const links = validateBoard(html, ids, undefined, mode);
+    const [picture] = await imageProblems(html);
+    if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
     const candidate = details.id + ".html";
     const file =
       previous?.file ??

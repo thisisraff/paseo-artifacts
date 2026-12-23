@@ -56,6 +56,8 @@ To work in an existing chat, use its **Artifact** button. To open an artifact yo
 
 You can also just ask in any workspace chat. When you clearly want something to look at or share, such as a plan, mockup, budget or deck, the agent makes it as an artifact, and it can make several of any format in one chat. Ask it to change one and it revises the artifact you name. If you edited that artifact in the meantime, your edit stays and the agent has to read it first. To be asked before anything is made, open **Settings → Plugins → Artifacts** and turn off **Create artifacts automatically when a chat clearly asks for one**. Your choice applies to every chat on that host.
 
+The agent can put a picture from the workspace in a design or slide. With Chrome, Chromium or Edge on the computer running the daemon, it can also look at a design it saved. That browser runs without a window, with its own temporary profile and no network. Without one, the agent is told that it hasn’t seen the result.
+
 Chats that were open before you installed or updated Artifacts get this the next time they’re opened.
 
 | Format | What you can do |
@@ -98,7 +100,7 @@ Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for s
 
 ## Where your files live
 
-Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. The daemon keeps revision history, archived copies and stars in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately. With more than one computer in Paseo, the titles, workspace names and edit times of the other computers’ artifacts stay in this app’s storage on this device until you remove that computer from Paseo and next open the Library.
+Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. Pictures of saved designs that an agent looked at are in `artifacts/.previews/`, which Git ignores. The daemon keeps revision history, archived copies, stars and the pictures used in designs in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately. With more than one computer in Paseo, the titles, workspace names and edit times of the other computers’ artifacts stay in this app’s storage on this device until you remove that computer from Paseo and next open the Library.
 
 ## Known limitations
 

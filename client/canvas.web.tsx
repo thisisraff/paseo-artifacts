@@ -23,6 +23,7 @@ import {
 } from "./layout";
 import { destination, fromRuntimeSchema } from "../shared/runtime-protocol";
 import { frameDocument } from "./runtime";
+import { useImages } from "./images";
 export { Poster } from "./poster.web";
 import { PosterPicker, usePoster } from "./poster.web";
 import { usePlayback, address } from "./interactive.web";
@@ -56,23 +57,25 @@ export function Frame({
   onMessage: (event: unknown) => void;
 }) {
   const [{ phase, attempt }, dispatch] = useReducer(frameState, initialFrame);
+  const shown = useImages(html);
+  const waiting = shown === undefined;
   useEffect(() => {
-    if (phase !== "loading" && phase !== "retrying") return;
+    if (waiting || (phase !== "loading" && phase !== "retrying")) return;
     const retry = phase === "retrying";
     const timer = setTimeout(
       () => dispatch({ type: retry ? "retry" : "timeout", attempt }),
       retry ? 250 : 8000,
     );
     return () => clearTimeout(timer);
-  }, [phase, attempt]);
+  }, [phase, attempt, waiting]);
   return (
     <>
-      {phase !== "failed" && (
+      {phase !== "failed" && !waiting && (
         <HtmlFrame
           key={attempt}
           testID={sourceIds ? "inspect-preview" : undefined}
           csp={{ resourceDomains: [], connectDomains: [] }}
-          html={frameDocument(html, id, controls, sourceIds)}
+          html={frameDocument(shown, id, controls, sourceIds)}
           fill
           onMessage={onMessage}
           onError={({ type }) =>

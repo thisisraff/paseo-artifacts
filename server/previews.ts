@@ -1,0 +1,98 @@
+import { randomUUID } from "node:crypto";
+import { readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { variables } from "../shared/controls";
+import type { Controls } from "../shared/design";
+import { guard } from "../shared/guard";
+import { draw, NoBrowser, type Sheet } from "./browser";
+import { artifactRoot, artifactsFolder } from "./files";
+import { embedImages } from "./images";
+import type { preview } from "./store";
+
+// Pictures of saved screens for the agent to look at. An agent can only see a file in its workspace,
+// so they go in one folder that Git ignores and nothing else in Artifacts reads.
+const folder = ".previews";
+const kept = 12; // for each artifact
+export const mostScreens = 6; // in one call
+
+type Board = Awaited<ReturnType<typeof preview>>["boards"][number];
+export type Checked = {
+  screen: string;
+  status: "preview-checked" | "failed";
+  image?: string;
+  shows?: string;
+  problem?: string;
+  findings?: string[];
+};
+
+function values(html: string, controls: Controls | null) {
+  if (!controls) return {};
+  const names = variables(html);
+  return Object.fromEntries([
+    ...["--accent", names.accent?.name].flatMap((name) => (name ? [[name, controls.accent]] : [])),
+    ...["--spacing", names.spacing?.name].flatMap((name) => (name ? [[name, controls.spacing + "px"]] : [])),
+  ]) as Record<string, string>;
+}
+
+async function keep(root: string, key: string, revision: string, pictures: { screen: string; png: Buffer }[]) {
+  const dir = await artifactRoot(root, folder, true);
+  await writeFile(join(dir, ".gitignore"), "*\n", { flag: "wx" }).catch((error) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  const names = new Map<string, string>();
+  for (const { screen, png } of pictures) {
+    const name = [key, revision.slice(0, 12), screen, "png"].join(".");
+    const temp = join(dir, ".tmp-" + randomUUID());
+    try {
+      await writeFile(temp, png, { flag: "wx" });
+      await rename(temp, join(dir, name));
+    } catch (error) {
+      await unlink(temp).catch(() => {});
+      throw error;
+    }
+    names.set(screen, [artifactsFolder, folder, name].join("/"));
+  }
+  const own = (await readdir(dir)).filter((name) => name.startsWith(key + ".") && name.endsWith(".png"));
+  const dated = await Promise.all(own.map(async (name) => ({ name, at: (await stat(join(dir, name))).mtimeMs })));
+  for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept)) await unlink(join(dir, name)).catch(() => {});
+  return names;
+}
+
+// `current` says whether the drawn revision is still the saved one, after drawing took its time.
+export async function drawScreens(
+  root: string,
+  key: string,
+  { revision, controls }: { revision: string; controls: Controls | null },
+  boards: Board[],
+  current: () => Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<{ checked: Checked[] } | { unavailable: string } | { stale: true }> {
+  const sheets: Sheet[] = await Promise.all(
+    boards.map(async ({ html, mode, width, height }) => {
+      const live = mode === "interactive";
+      const page = await embedImages(html!);
+      return { html: live ? guard + page : page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
+    }),
+  );
+  let drawn;
+  try {
+    drawn = await draw(sheets, signal);
+  } catch (error) {
+    if (!(error instanceof NoBrowser)) console.error("Artifacts preview failed", error);
+    return { unavailable: error instanceof NoBrowser ? error.message : "the browser didn’t work" };
+  }
+  if (!(await current())) return { stale: true };
+  const files = await keep(root, key, revision, drawn.flatMap((result, index) =>
+    "png" in result ? [{ screen: boards[index].id, png: result.png }] : []));
+  return {
+    checked: drawn.map((result, index) => {
+      const { id, width, height } = boards[index];
+      if ("failed" in result) return { screen: id, status: "failed", problem: result.failed };
+      return {
+        screen: id, status: "preview-checked", image: files.get(id),
+        shows: `Screen ${id} at revision ${revision}, in a ${width}×${height} viewport`,
+        ...(result.findings.length && { findings: result.findings }),
+      };
+    }),
+  };
+}

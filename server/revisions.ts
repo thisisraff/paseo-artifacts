@@ -74,6 +74,11 @@ export function personalDirectory() {
 export function galleryDirectory() {
   return storage(["gallery"], true);
 }
+// Pictures agents imported, named by their content. Saved pages and their history only hold the name.
+// shortcut: nothing removes a picture, add a sweep over every log and workspace if they add up
+export function imageDirectory(create: boolean) {
+  return storage(["images"], create);
+}
 export function posterDirectory(workspace: string, create: boolean) {
   return storage(["posters", digest.parse(workspace)], create);
 }

@@ -4,6 +4,8 @@ import { registerSheetImport } from "./server/spreadsheet-upload";
 import { registerLibrary } from "./server/library-rpc";
 import { listGallery } from "./shared/gallery";
 import { browse, archiveCards } from "./server/gallery-marks";
+import { imagePart } from "./server/images";
+import { readImage } from "./shared/images";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
 import { registerCreation, type Job } from "./server/creation";
@@ -38,6 +40,8 @@ export default function contribute(server: PluginServerContext) {
       items.push(...(await operations[format].list(workspace.directory)));
     return items;
   });
+  // The name is the picture's own hash, so only someone who has a page with it can ask for it.
+  server.handle(readImage, ({ image, offset }) => imagePart(image, offset));
   server.handle(viewBoard, async ({ workspaceId, key, index }, { paseo }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)

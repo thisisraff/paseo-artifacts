@@ -1,4 +1,5 @@
 import { linkLimit, linkSchema, type Artboard } from "../shared/design";
+import { imageRef } from "../shared/images";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 
 // Only these fixed diagnostics may cross the tool boundary.
@@ -55,7 +56,7 @@ export function boardProblems(html: string, mode?: Artboard["mode"], most = 12) 
         line: at?.startLine,
         element: tag ? clip(html.slice(tag.startOffset, tag.endOffset)) : undefined,
         problem: node ? "This page can’t use " + clip(found) : found,
-        fix,
+        fix: code === "external-asset" && node?.tagName === "img" ? "Import the file with paseo_artifacts_import_image and use the src it returns." : fix,
       });
   });
   if (more)
@@ -162,7 +163,9 @@ function check(
             name,
           ) ||
           (name === "href" && !value.startsWith("#")) ||
-          (name === "src" && !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(value))
+          (name === "src" &&
+            !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(value) &&
+            !(node.tagName === "img" && imageRef.safeParse(value).success))
         )
           report(
             /^on/i.test(name)

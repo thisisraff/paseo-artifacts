@@ -22,7 +22,7 @@ import {
 type Sheet = Manifest["sheets"][number];
 type Source = { sheets: Sheet[]; files: Files; warnings: string[] };
 
-async function inputBytes(
+export async function inputBytes(
   root: string,
   path: string,
   limit: number,

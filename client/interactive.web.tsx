@@ -12,6 +12,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { savePoster } from "../shared/poster";
 import { LiveSlot } from "./recovery.web";
 
+import { useImages } from "./images";
 import {
   interactiveDocument,
   playbackPhase,
@@ -247,6 +248,7 @@ function Running({
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const [receive] = useState(() => takeSnapshot(instance));
   const save = useRpc(savePoster);
+  const html = useImages(page.html!);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -282,9 +284,9 @@ function Running({
         </div>
       )}
 
-      <HtmlFrame
+      {html !== undefined && <HtmlFrame
         testID="interactive-preview"
-        html={interactiveDocument(page.html!, instance, exitKey)}
+        html={interactiveDocument(html, instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           const data = receive(message, mounted.current && phase === "running");
@@ -313,7 +315,7 @@ function Running({
         onError={({ type }) => {
           if (mounted.current && type !== "message") set(type);
         }}
-      />
+      />}
     </>
   );
 }

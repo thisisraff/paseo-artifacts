@@ -6,11 +6,16 @@ import type { CanvasProps } from "./canvas-types";
 import { address } from "./interactive.web";
 import { usePoster } from "./poster.web";
 import { still } from "./still.web";
+import { imageQuery } from "./images";
+import { readImage, withImages } from "../shared/images";
 import { useCopyPath } from "./copy-path";
 
-async function raster(html: string, width: number, height: number) {
+type Picture = Parameters<typeof imageQuery>[1];
+async function raster(picture: Picture, html: string, width: number, height: number) {
+  const pictures = await imageQuery(html, picture).queryFn();
+  if (Object.values(pictures).includes(null)) throw Error("Missing picture");
   const image = new Image();
-  image.src = still({ html, width, height });
+  image.src = still({ html: withImages(html, pictures), width, height });
   await image.decode();
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -96,6 +101,7 @@ export function DeckExport({
   } = studio;
   const send = useRpc(exportDeck);
   const read = useRpc(readPoster);
+  const picture = useRpc(readImage);
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState<{
     revision: string;
@@ -138,7 +144,7 @@ export function DeckExport({
             "Slide " + (index + 1) + " has no current still. Check the slide, then retry.",
             page.mode === "interactive" ? page.id : undefined,
           );
-        const png = await raster(html, page.width, page.height).catch(() => {
+        const png = await raster(picture, html, page.width, page.height).catch(() => {
           throw new ExportError(
             "Couldn’t render slide " + (index + 1) + ". Check the slide and retry.",
           );
