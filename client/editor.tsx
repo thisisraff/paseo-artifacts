@@ -245,10 +245,7 @@ export function Editor({
   const pages = data?.boards.filter((b) => b.html || b.error) ?? [];
   const error = board.isError
     ? storageMessage(board.error) ?? "Couldn’t read the design. Check design.json. Retrying automatically."
-    : (data?.error ??
-      (data?.status === "working" && (agent?.status === "error" || agent?.status === "closed")
-        ? "Agent stopped. Check the chat and ask it to retry."
-        : null));
+    : (data?.error ?? null);
   const value = key ?? "brief:" + agentId;
   const options = files.map((f) =>
     !f.disabled && f.value === key && data?.title ? { ...f, label: fileTitle(f.value, data.title) } : f,
