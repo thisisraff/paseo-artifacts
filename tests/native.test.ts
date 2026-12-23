@@ -495,22 +495,27 @@ test("phone cards and documents expose navigation, never creation or mutation ac
   assert.match(restored, /Packing list/);
 });
 
-test("a document explains a broken diagram and shows an SVG as an image, on the phone", async () => {
+test("a document shows diagrams and SVG as images, or says why not, on the phone", async () => {
   const { module, props, pages } = await libraryHost("android");
   const show = (markdown: string) => {
     pages.document = { key: "flow.md", markdown, revision: "abc" };
     return JSON.stringify(module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } }));
   };
-  const broken = "```mermaid\nflowchart LR\n A --> [\n```";
-  pages.diagrams = [{ error: "Error at line 2" }];
-  assert.match(show("# Flow\n\n" + broken), /A --> \[.*Diagram not drawn. Error at line 2/);
-  pages.diagrams = [{ svg: "<svg/>" }];
-  assert.doesNotMatch(show(broken), /not drawn/);
-  pages.diagrams = undefined;
-  assert.doesNotMatch(show(broken), /not drawn/);
+  const diagram = "```mermaid\nflowchart LR\n A --> [\n```";
+  pages.diagram = [{ error: "Error at line 2" }];
+  assert.match(show("# Flow\n\n" + diagram), /A --> \[.*can’t draw this diagram. Error at line 2/);
+  pages.diagram = [{ svg: "<svg/>" }];
+  assert.match(show("Before\n\n" + diagram), /Before.*HtmlFrame/);
+  assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
+  pages.diagram = undefined;
+  assert.match(show(diagram), /Drawing diagram/);
+  // The computer can't be asked. Paseo's own renderer gets the block.
+  pages.failed = "diagram";
+  assert.match(show(diagram), /Markdown.*A --> \[/);
   const picture = show("Before\n\n```svg\n<svg viewBox='0 0 9 9'><script>x</script></svg>\n```\n\nAfter");
   assert.match(picture, /Before.*HtmlFrame.*After/);
   assert.match(show("```svg\nnot one\n```"), /not one.*Picture not drawn/);
+  assert.match(show("```svg\n<svg><image href='data:image/svg+xml,x'/></svg>\n```"), /too many shapes/);
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

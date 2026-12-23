@@ -70,9 +70,9 @@ flowchart LR
 ```
 ````
 
-Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. Nothing is fetched. Paseo draws the diagram, and Artifacts shows the SVG as an image in an isolated frame, where scripts, event handlers and external files do nothing. Break either block. Its source appears with a short reason below it. Start an SVG block at the left margin. Inside a list or quote it shows as code in Preview.
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws the diagram with its bundled Mermaid, and nothing is fetched. Each picture is an image in an isolated frame, where scripts, event handlers and external files do nothing. Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own Mermaid renderer shows the diagram. A document with more than 100 pictures is left to Paseo entirely.
 
-Choose **Export**. The `.docx` contains a PNG of each block, drawn on a light background. The server draws diagrams for Word with Mermaid 13, so their style differs slightly from Preview. A block that can’t be drawn stays as code, and the export message says so.
+Choose **Export**. The `.docx` contains a PNG of each block. A block that can’t be drawn stays as code, and the export message says so. That includes an SVG that repeats its shapes thousands of times through references, or stacks many filters, because drawing it would hold up the page. All pictures in one export share that limit.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
 

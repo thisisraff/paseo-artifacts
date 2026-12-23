@@ -1,3 +1,4 @@
+import { sourceRevision } from "./files";
 import type { Mermaid } from "mermaid";
 import build from "mermaid/dist/mermaid.min.js" with { type: "bytes" };
 
@@ -13,7 +14,19 @@ function load() {
 }
 
 // Mermaid draws here without a DOM. Its text never sets the security level or adds a stylesheet.
-export async function drawDiagram(text: string): Promise<{ svg: string } | { error: string }> {
+type Drawing = { svg: string } | { error: string };
+const recent = new Map<string, Promise<Drawing>>();
+export function drawDiagram(text: string) {
+  const key = sourceRevision(text);
+  const drawing = recent.get(key) ?? draw(text);
+  // Last used last, so the oldest goes first.
+  recent.delete(key);
+  recent.set(key, drawing);
+  if (recent.size > 200) recent.delete(recent.keys().next().value!);
+  return drawing;
+}
+
+async function draw(text: string): Promise<Drawing> {
   if (text.length > 50_000) return { error: "This diagram is too large. Split it into smaller ones." };
   try {
     return { svg: (await load().render("diagram", text)).svg };

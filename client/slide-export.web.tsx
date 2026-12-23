@@ -8,7 +8,13 @@ import { usePoster } from "./poster.web";
 import { still } from "./still.web";
 import { useCopyPath } from "./copy-path";
 
-export async function rasterImage(source: string, width: number, height: number) {
+// Draws an image and hands its canvas to read, then frees the canvas.
+export async function rasterImage<T>(
+  source: string,
+  width: number,
+  height: number,
+  read: (canvas: HTMLCanvasElement) => T | Promise<T>,
+) {
   const image = new Image();
   image.src = source;
   await image.decode();
@@ -20,10 +26,7 @@ export async function rasterImage(source: string, width: number, height: number)
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw Error();
     context.drawImage(image, 0, 0, width, height);
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((data) => (data ? resolve(data) : reject()), "image/png"),
-    );
-    return blob;
+    return await read(canvas);
   } finally {
     canvas.width = canvas.height = 0;
   }
@@ -31,9 +34,17 @@ export async function rasterImage(source: string, width: number, height: number)
 
 // Async, so a page that can't be made into a still rejects too.
 const raster = async (html: string, width: number, height: number) =>
-  rasterImage(still({ html, width, height }), width, height);
+  rasterImage(
+    still({ html, width, height }),
+    width,
+    height,
+    (canvas) =>
+      new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((data) => (data ? resolve(data) : reject()), "image/png"),
+      ),
+  );
 
-export async function base64(blob: Blob) {
+async function base64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject();
