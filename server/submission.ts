@@ -43,7 +43,7 @@ const reach = `If the user doesn't say what kind of thing they want (“somethin
 // The same with automatic creation off. The tool holds to it whatever the agent does.
 const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${pictures} ${look} ${never}`;
 
-const again = "Follow each fix now. Leave out or replace only what isn’t allowed, keep everything else, send it again and tell the user what you changed.";
+const again = "Don’t stop here: follow each fix and send it again in this turn. Leave out or replace only what isn’t allowed, keep everything else, and tell the user what you changed.";
 const notMade = "Nothing was saved, so the user has nothing yet. " + again;
 const notChanged = "Nothing from this call was saved. The artifact is as it was. " + again;
 const pageSize = 100;
@@ -95,7 +95,7 @@ async function answer(run: () => Promise<{ status?: string } & Record<string, un
     const result = await run();
     return reply(result, ["conflict", "rejected", "stale"].includes(result.status ?? ""));
   } catch (error) {
-    return reply({ status: "rejected", problems: problemsOf(error), next: after }, true);
+    return reply({ status: "rejected", next: after, problems: problemsOf(error) }, true);
   }
 }
 
@@ -272,8 +272,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               const { screens, unfinished } = now as { screens?: string[]; unfinished?: object };
               const sent = changes.flatMap((change) => (change.op === "screen" ? [change.id] : []));
               return {
-                status: "rejected", artifact, problems: problemsOf(error), saved: screens, notSaved: sent, unfinished,
-                next: notChanged,
+                status: "rejected", next: notChanged, artifact, problems: problemsOf(error), saved: screens, notSaved: sent, unfinished,
               };
             }
             const earlier = applied.get(call);
