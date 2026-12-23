@@ -11,6 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
+import { appProblem } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
@@ -214,7 +215,11 @@ export function publish(
       const before = files[previous.file];
       const expected = typeof input === "string" ? baseRevision : input.baseRevision;
       if (!before || expected !== sourceRevision(before)) throw new ChangedDesign();
-      validateBoard(before, undefined, undefined, previous.mode);
+      const app = previous.mode === "component";
+      // An App broken by a hand edit has to stay patchable. The result is checked below.
+      if (!app) validateBoard(before, undefined, undefined, previous.mode);
+      else if (typeof input !== "string" && input.ops.some((op) => "element" in op))
+        throw new BoardValidationError("An App has no HTML elements to replace. Patch it with find and replace.");
       html = typeof input === "string" ? input : applyOps(before, input.ops);
     } else {
       if (baseRevision && !previous)
@@ -223,12 +228,25 @@ export function publish(
       html = input;
     }
     const mode = typeof input === "string" ? screen?.mode : details.mode;
+    const app = mode === "component";
+    if (app && design.kind === "deck")
+      throw new BoardValidationError("Slides can't be Apps. Use a static slide.");
+    if (previous && !initial && app !== (previous.mode === "component"))
+      throw new BoardValidationError(
+        "A screen can't switch between HTML and an App. Render it with a new screen.id.",
+      );
     const ids = new Set<string>();
     const links = validateBoard(html, ids, undefined, mode);
-    const candidate = details.id + ".html";
-    const file =
-      previous?.file ??
-      (candidate in files ? details.id + "_" + randomUUID() + ".html" : candidate);
+    const extension = app ? ".tsx" : ".html";
+    const candidate = details.id + extension;
+    const file = previous?.file.endsWith(extension)
+      ? previous.file
+      : candidate in files
+        ? details.id + "_" + randomUUID() + extension
+        : candidate;
+    // An App can't take over the HTML placeholder's file.
+    const unused = previous && file !== previous.file ? previous.file : undefined;
+    if (unused) delete files[unused];
     const board = {
       ...previous,
       ...details,
@@ -254,10 +272,11 @@ export function publish(
       { [file]: html },
       batch,
     );
+    if (unused) await unlink(join(state.dir, unused));
     return {
       title: design.title,
       sourceRevision: board.sourceRevision,
-      warnings: boardWarnings(html, board),
+      warnings: app ? [] : boardWarnings(html, board),
       missing: [
         ...new Set(
           design.pins
@@ -327,7 +346,7 @@ export async function edit(
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
       const html = board && state.files[board.file];
-      if (!board || !html) throw Error("Check the board file.");
+      if (!board || !html || board.mode === "component") throw Error("Check the board file.");
       const updated = patchPage(html, action, board.mode);
       validateBoard(updated, undefined, undefined, board.mode);
       if (board.mode === "interactive") {
@@ -372,6 +391,18 @@ export async function preview(root: string, key: string, project = root) {
       const html = files[board.file];
       if (!html) throw Error();
       if (html === placeholder) return { ...board, html: null, error: null };
+      if (board.mode === "component") {
+        const problem = appProblem(html);
+        return {
+          ...board,
+          source: html,
+          sourceRevision: sourceRevision(html),
+          html: null,
+          error: problem
+            ? `Check ${board.file}. ${problem}`
+            : "This App is saved, but Artifacts can't run Apps yet.",
+        };
+      }
       const ids = new Set<string>();
       validateBoard(html, ids, undefined, board.mode);
       names.set(board.id, ids);

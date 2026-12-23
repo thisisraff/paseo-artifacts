@@ -1,3 +1,4 @@
+import { runs } from "../shared/design";
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
@@ -23,9 +24,9 @@ async function boardSource(root: string, key: string, id: string, allowStatic = 
   const path = await folder(root, key);
   const design = designFile.read(await read(join(path, "design.json")));
   const board = design.boards.find((b) => b.id === id);
-  if (allowStatic && board === design.boards[0] && board.mode !== "interactive")
+  if (allowStatic && board === design.boards[0] && !runs(board.mode))
     return { path, file: board.file, still: board };
-  if (board?.mode !== "interactive") throw new ChangedDesign();
+  if (!board || !runs(board.mode)) throw new ChangedDesign();
   return { path, file: board.file };
 }
 

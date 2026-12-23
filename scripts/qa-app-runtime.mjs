@@ -59,7 +59,8 @@ export const appProof = defineRpc({
 });`;
 const proofServer = `import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { appProof } from "../shared/app-proof";
-import { compileApp, runtimeHash } from "./app-runtime";
+import { compileApp } from "./app";
+import { runtimeHash } from "./app-runtime";
 const apps: Record<string, string> = ${JSON.stringify(apps)};
 export const registerProof = (server: PluginServerContext) =>
   server.handle(appProof, ({ id }) => ({ hash: runtimeHash, code: compileApp(apps[id]) }));`;

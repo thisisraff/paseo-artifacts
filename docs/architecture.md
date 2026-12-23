@@ -51,7 +51,7 @@ Each workspace has its own working copy. Removing a Git worktree can discard unc
 Renaming any of these requires a migration for existing files, history or chats. Keep old names readable until migration is complete.
 
 - The manifest `paseo-plugin.json` identifies the plugin as `paseo-artifacts`. Its store is `$PASEO_HOME/plugin-data/paseo-artifacts/`. Preserve artifact IDs, project and workspace hashes, `log.json`, `objects/`, `archived/` markers and `personal.json`.
-- The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
+- The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` or, for Apps, `.tsx` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
 - The agent tool prefix is `paseo_artifacts_`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
 - Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
 
@@ -71,7 +71,7 @@ The five durable JSON formats use a top-level integer `version`. Their first ver
 | `<project hash>/archived/<workspace hash>` | Archive marker with project, workspace hash, display name and optional per-copy snapshot, key and ownership record | `markerFile` in `server/revisions.ts` |
 | `personal.json` | `{version, records}` with stars, seen revisions and opening times per artifact | `personalFile` in `server/personal.ts` |
 
-Check the version before interpreting the payload. Migrate supported older data in memory, then validate it. An unwrapped personal record map becomes `records`. Preserve original file bytes for revision checks and atomic replacement. Stamp the current version when writing a file. Reading a workspace or changing only a sheet’s rows leaves its existing manifest untouched. HTML, Markdown, JSON Lines rows, generated exports and derived caches do not acquire version envelopes.
+Check the version before interpreting the payload. Migrate supported older data in memory, then validate it. An unwrapped personal record map becomes `records`. Preserve original file bytes for revision checks and atomic replacement. Stamp the current version when writing a file. Two formats have a version **2**, written only for a design that holds an App: its `design.json` and its `log.json`. The log needs it because an older Artifacts would read a `.tsx` name in a snapshot as damage. Reading a workspace or changing only a sheet’s rows leaves its existing manifest untouched. HTML, App source, Markdown, JSON Lines rows, generated exports and derived caches do not acquire version envelopes.
 
 A newer version raises **Made with a newer Artifacts**. Leave that file untouched. The Library keeps readable neighbors available and warns about skipped archived data. Unreadable preferences disable stars and visit tracking until recovery. A failed star write leaves the original preferences in place. Markdown has no embedded ID. If the project has a newer log, the reader can still find documents with a known history. It refuses to assign a fresh ID to an unmatched filename because that could split the document’s history.
 
@@ -102,15 +102,32 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 
 Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can target a whole slide or an element. The manifest stores speaker notes alongside each slide. **Present** displays one slide at a time. **Export** writes a `.pptx` with one image per slide and its speaker notes. Edit the source deck in Artifacts.
 
-## App runtime
+## Apps
 
-An App is one React component that runs in an interactive board’s frame. Creating and saving Apps isn’t available yet. The runtime they need is in place.
+An App is one React component that runs in an interactive board’s frame. Agents can create, save and edit Apps. The studio can’t run them yet and says so in the board.
+
+### Source and saving
+
+An App is a design board with `mode: "component"`. Its TypeScript source is `<id>.tsx` beside `design.json`. History, Undo, archives and **Continue in…** treat that file like a board’s HTML.
+
+Agents pass `source` instead of `html` to the render tool and change it with exact find and replace. `appProblem` in `server/app.ts` checks the source before anything is written, and a refused save leaves the last version in place. It refuses:
+
+- syntax errors, with line and column
+- imports other than `react` and `recharts`
+- a missing default export
+- source over 100,000 characters, about what one tool call can carry
+
+It doesn’t check types or whether a named import exists, so those fail when the App starts. Only the source is stored. Compiling takes a few milliseconds, so nothing caches the result.
+
+A board can’t switch between HTML and App, because Undo restores contents but never adds or removes a file. Apps have no slides, controls or element edits.
+
+### Runtime
 
 `server/app-runtime/runtime.js` holds React, Recharts and Tailwind’s browser build in one file of about 1.2 MB. `scripts/app-runtime.mjs` builds it from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if the file is out of date.
 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. The client asks for it by hash through `artifacts.app.runtime` and can keep the answer, so the client bundle doesn’t grow.
-- Sucrase compiles the component on the server. It checks syntax, not types.
-- A component can import `react` and `recharts`. Any other import fails when the App starts. If a component throws while loading or rendering, the frame shows the message and posts `{type: "app-error", message, componentStack}` to the client. Treat that message as untrusted. Errors in event handlers reach the client through `HtmlFrame`’s `onError`.
+- Sucrase compiles the component on the server.
+- If a component throws while loading or rendering, the frame shows the message and posts `{type: "app-error", message, componentStack}` to the client. Treat that message as untrusted. Errors in event handlers reach the client through `HtmlFrame`’s `onError`.
 - The frame keeps the same sandbox and network policy as other interactive boards.
 - A still needs two changes first. The capture runs 220 ms after load, before Recharts’ entry animations end (0.4 s for bars, 1.5 s for lines, 1.9 s for pies). Board validation also refuses the backslashes in Tailwind class rules such as `.py-2\.5`.
 

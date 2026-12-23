@@ -62,6 +62,7 @@ import {
   patchInput,
   sizeAdvice,
 } from "./board-patch";
+import { appProblem } from "./app";
 import { BoardValidationError } from "./board";
 import {
   briefChoice,
@@ -127,7 +128,7 @@ const writingInstructions =
 const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
-Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every screen.
+Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values in html declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every html screen.
 Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. No dependencies, links, navigation, frames, storage, network or messaging. If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
@@ -778,7 +779,10 @@ export function registerCreation(server: PluginServerContext) {
         const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null;
         if (id !== undefined && !board)
           throw unknownBoard(id, target.key, title, empty ? [] : boards);
-        if (!empty && id && !board?.html) throw Error();
+        // An App's source stays readable even when it can't run, so the agent can repair it.
+        const app = board && "source" in board ? board.source : undefined;
+        const content = app ?? board?.html;
+        if (!empty && id && !content) throw Error();
         if (job) {
           job.inspected = true;
           job.failedScreens.delete(":read");
@@ -803,12 +807,13 @@ export function registerCreation(server: PluginServerContext) {
               controls,
             }),
           };
-        if (!board?.html) throw new ChangedDesign();
-        const { html, sourceRevision } = board;
-        const bytes = Buffer.byteLength(html);
+        if (!board || !content) throw new ChangedDesign();
+        const { sourceRevision } = board;
+        const bytes = Buffer.byteLength(content);
+        const problem = app && appProblem(app);
         const renderBytes = argumentBytes({
           screen: screenSchema.parse({ ...board, title: board.title ?? id }),
-          html,
+          [app ? "source" : "html"]: content,
           baseRevision: sourceRevision,
         });
         const canRender = renderBytes <= argumentBudget;
@@ -827,14 +832,17 @@ export function registerCreation(server: PluginServerContext) {
           renderBytes,
           canRender,
           advice: canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
+          ...(problem ? { problem } : {}),
         };
         if (element) {
-          const { startOffset, endOffset } = elementRange(html, element);
+          if (app)
+            throw new BoardValidationError("An App has no HTML elements. Read it with find and exact source text.");
+          const { startOffset, endOffset } = elementRange(content, element);
           return {
-            text: JSON.stringify({ ...info, outerHTML: html.slice(startOffset, endOffset) }),
+            text: JSON.stringify({ ...info, outerHTML: content.slice(startOffset, endOffset) }),
           };
         }
-        if (find) return { text: JSON.stringify({ ...info, ...excerpts(html, find) }) };
+        if (find) return { text: JSON.stringify({ ...info, ...excerpts(content, find) }) };
         if (summary) return { text: JSON.stringify(info) };
         // Keep the verified identity and revision authoritative over loose manifest fields.
         return { text: JSON.stringify({ ...board, ...info, controls }) };
@@ -869,11 +877,17 @@ export function registerCreation(server: PluginServerContext) {
       .max(argumentBudget, sizeAdvice)
       .describe(
         "Complete HTML for a new screen or small rewrite. Use paseo_artifacts_patch for edits.",
-      ),
+      )
+      .optional(),
+    source: z
+      .string()
+      .max(argumentBudget, sizeAdvice)
+      .optional()
+      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. Draw its charts with recharts components, not by hand."),
     controls: controlsSchema
       .optional()
       .describe(
-        "Required on first render whenever the brief asks for adjustable colors, spacing or other customizable values. Provide accent as #rrggbb and spacing as pixels.",
+        "Only with html, never with source. Required on first render whenever the brief asks for adjustable colors, spacing or other customizable values. Provide accent as #rrggbb and spacing as pixels.",
       ),
     baseRevision: z
       .string()
@@ -884,6 +898,17 @@ export function registerCreation(server: PluginServerContext) {
     screen: renderScreen.optional(),
     title: z.string().trim().min(1).max(64).describe("Short design name, not the brief").optional(),
   });
+  // Exactly one of html and source, matching the screen's mode.
+  function screenContent({ html, source, screen, controls }: z.infer<typeof renderInput>) {
+    if (html !== undefined && source === undefined && screen?.mode !== "component") return html;
+    if (html !== undefined || source === undefined || screen?.mode !== "component")
+      throw new BoardValidationError(
+        "Send html for a screen, or source with screen.mode component for an App. Never both.",
+      );
+    if (controls)
+      throw new BoardValidationError("Apps don't use controls. Leave them out and put adjustable values in the App.");
+    return source;
+  }
   async function saveBoard(
     input: z.infer<typeof renderInput> | z.infer<typeof patchToolInput>,
     { agent, paseo, signal }: AgentToolContext,
@@ -942,7 +967,7 @@ export function registerCreation(server: PluginServerContext) {
         publish(
           root,
           job.key,
-          "ops" in input ? { ...input, design: job.key, ops: patchInput.shape.ops.parse(input.ops) } : input.html,
+          "ops" in input ? { ...input, design: job.key, ops: patchInput.shape.ops.parse(input.ops) } : screenContent(input),
           title,
           screen,
           baseRevision,

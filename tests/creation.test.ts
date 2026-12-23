@@ -3351,6 +3351,7 @@ for (const format of [formatSchema.enum.design, "slides", "document"] as const) 
       assert.match(prompt, /After saving, tell the user which design and workspace you changed/);
       assert.match(prompt, /paseo_artifacts_patch with design .*attached key/);
     }
+    assert.equal(/default export is the App/.test(prompt), format === formatSchema.enum.design);
     if (format === "slides") {
       assert.match(prompt, /patch design and id with deckRevision/);
       assert.match(prompt, /screen.notes/);
@@ -4212,4 +4213,45 @@ test("an update refused while the chat writes a document leaves the chat's forma
   assert.equal(format(), "document");
   await assert.rejects(f.prepare(sent.id), /Wait for this chat to finish/);
   assert.equal(format(), "document");
+});
+
+test("an agent saves, reads and patches an App, and a refused one leaves the last in place", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const [render, read, , patch] = (await f.open())!;
+  const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
+  const source = `import { useState } from "react";
+export default function App() {
+  const [region, setRegion] = useState("North");
+  return <button data-art-id="filter" onClick={() => setRegion("South")}>{region}</button>;
+}`;
+  const saved = await render.execute({ screen, source, title: "Regional sales" }, f.context);
+  assert.ok(!saved.isError, saved.text);
+  assert.equal(await readFile(f.file(key, "sales.tsx"), "utf8"), source);
+  assert.equal((await f.view(key)).status, "working");
+  for (const [input, message] of [
+    [{ screen, source, html: page("Both") }, /Never both/],
+    [{ screen }, /Never both/],
+    [{ screen: { ...screen, mode: undefined }, source }, /Never both/],
+    [{ screen, source, controls: { accent: "#2563eb", spacing: 16 } }, /controls/],
+    [{ screen: { ...screen, id: "map" }, source: 'import "leaflet";' + source }, /Line 1 imports "leaflet"/],
+  ] as const) {
+    const result = await render.execute(input, f.context);
+    assert.equal(result.isError, true);
+    assert.match(result.text!, message);
+  }
+  const info = JSON.parse((await read.execute({ id: "sales", summary: true }, f.context)).text!);
+  assert.deepEqual([info.mode, info.file, info.problem, info.html], ["component", "sales.tsx", undefined, undefined]);
+  const found = JSON.parse((await read.execute({ id: "sales", find: "North" }, f.context)).text!);
+  assert.equal(found.matches.length, 1);
+  assert.match((await read.execute({ id: "sales", element: "filter" }, f.context)).text!, /Read it with find/);
+  assert.equal(JSON.parse((await read.execute({ id: "sales" }, f.context)).text!).source, source);
+  const change = (find: string, replace: string) =>
+    patch.execute({ design: key, id: "sales", baseRevision: info.sourceRevision, ops: [{ find, replace }] }, f.context);
+  const refused = await change("</button>", "");
+  assert.equal(refused.isError, true);
+  assert.match(refused.text!, /patch tool failed for sales.*Syntax error at line 4, column 51/);
+  assert.equal(await readFile(f.file(key, "sales.tsx"), "utf8"), source);
+  assert.ok(!(await change('"North"', '"West"')).isError);
+  assert.match(await readFile(f.file(key, "sales.tsx"), "utf8"), /"West"/);
 });

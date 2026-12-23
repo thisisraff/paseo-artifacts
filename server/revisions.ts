@@ -33,12 +33,13 @@ const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const indexSchema = z.record(
   z
     .string()
-    .regex(/^(?:design\.json|spreadsheet\.json|[a-z0-9][a-z0-9_-]*\.(?:html|jsonl))$/)
+    .regex(/^(?:design\.json|spreadsheet\.json|[a-z0-9][a-z0-9_-]*\.(?:html|tsx|jsonl))$/)
     .or(documentName),
   digest.nullable(),
 );
 const logSchema = z.object({
   sheetObjects: z.literal("br1").optional(),
+  components: z.literal(true).optional(),
   brief: z.string().optional(),
   chatTitle: z.string().optional(),
   copiedFrom: z.string().optional(),
@@ -62,8 +63,12 @@ const logSchema = z.object({
     }),
   ),
 });
-// A log stays v1 until it references compressed rows. Never downgrade on prune or deletion.
-const logFile = storedFile(logSchema, undefined, (data) => data.sheetObjects === "br1");
+// A log stays v1 until it references compressed rows or an App's source. Never downgrade on prune or deletion.
+const logFile = storedFile(
+  logSchema,
+  undefined,
+  (data) => data.sheetObjects === "br1" || data.components === true,
+);
 type Log = z.infer<typeof logSchema>;
 
 // Single location policy. Never fall back to a personal profile in tests or QA.
@@ -337,6 +342,7 @@ export async function commit(
       const { parsed: design, raw: stamped } = designFile.forWrite(next["design.json"]);
       next["design.json"] = stamped;
       owner = design.owner;
+      if (design.boards.some((board) => board.mode === "component")) log.components = true;
       for (const board of design.boards) names.add(hash(JSON.stringify([key, board.id])));
       (log.posterFiles ??= {})[location] = [...names];
     }

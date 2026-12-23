@@ -1,8 +1,8 @@
 import { linkSchema, type Artboard } from "../shared/design";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
-
-// Only these fixed diagnostics may cross the tool boundary.
-export class BoardValidationError extends Error {}
+import { appProblem } from "./app";
+import { BoardValidationError } from "./files";
+export { BoardValidationError };
 
 function inlineOnly(css: string) {
   if (css.includes("\\"))
@@ -20,6 +20,11 @@ export function validateBoard(
   mode: Artboard["mode"] = "static",
   onScript?: (node: DefaultTreeAdapterTypes.Element) => void,
 ) {
+  if (mode === "component") {
+    const problem = appProblem(html);
+    if (problem) throw new BoardValidationError(problem);
+    return [];
+  }
   if (!/<\/body>\s*<\/html>\s*$/i.test(html.trim()) || html.length > 512_000)
     throw new BoardValidationError("Send a complete HTML document under 512,000 characters.");
   const links: { element: string; to: string }[] = [];

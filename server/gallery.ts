@@ -1,3 +1,4 @@
+import { runs } from "../shared/design";
 import { documentText } from "./gallery-text";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -65,7 +66,7 @@ async function metadata(root: string, type: Format, key: string, path: string, e
       kind: design?.kind,
       boards: boards.length,
       poster: boards[0]?.id,
-      interactive: boards[0]?.mode === "interactive",
+      interactive: runs(boards[0]?.mode),
     },
     files: boards.map((b) => b.file),
   };

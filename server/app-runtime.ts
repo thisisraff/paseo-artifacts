@@ -1,5 +1,4 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { transform } from "sucrase";
 import { readAppRuntime } from "../shared/app-runtime";
 import { sourceRevision } from "./files";
 // Built by scripts/app-runtime.mjs. Paseo inlines the bytes into the server bundle.
@@ -14,13 +13,4 @@ export function registerAppRuntime(server: PluginServerContext) {
     if (hash !== runtimeHash) throw Error("Artifacts was updated. Reopen this App.");
     return runtime;
   });
-}
-
-// Checks syntax only. The frame's runtime supplies the imports.
-export function compileApp(source: string) {
-  return transform(source, {
-    transforms: ["typescript", "jsx", "imports"],
-    jsxRuntime: "automatic",
-    production: true,
-  }).code;
 }

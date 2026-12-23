@@ -172,7 +172,7 @@ export async function readSource(
       id,
       width: board.width,
       height: board.height,
-      html: files[board.file],
+      [board.mode === "component" ? "source" : "html"]: files[board.file],
       controls,
     }),
   };

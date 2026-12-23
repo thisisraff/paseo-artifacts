@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import contribute from "../index.server";
-import { compileApp, runtimeHash } from "../server/app-runtime";
+import { compileApp } from "../server/app";
+import { runtimeHash } from "../server/app-runtime";
 import { appPage, readAppRuntime } from "../shared/app-runtime";
 // @ts-expect-error Plain JS build script.
 import { buildRuntime, runtimeFile } from "../scripts/app-runtime.mjs";

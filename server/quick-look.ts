@@ -1,3 +1,4 @@
+import { runs } from "../shared/design";
 import { realpath } from "node:fs/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { designFile } from "./storage-format";
@@ -73,7 +74,7 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   const html = selected && files[selected.file];
   if (root && key && html) {
     result.capture =
-      selected.mode === "interactive"
+      runs(selected.mode)
         ? await cachedPoster(root, key, selected.id, sourceRevision(html))
         : await staticRevisionPoster(root, key, selected.id, {
             html,

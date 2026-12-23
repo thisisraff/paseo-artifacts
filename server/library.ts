@@ -1,3 +1,4 @@
+import { runs } from "../shared/design";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { rmdir } from "node:fs/promises";
@@ -58,7 +59,7 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
   const labels = design.boards.map((b) => b.title ?? b.id);
   let capture = null;
   if (html) {
-    if (board.mode === "interactive") {
+    if (runs(board.mode)) {
       if (snapshot.key)
         capture = await cachedPoster(
           snapshot.posterRoot,
