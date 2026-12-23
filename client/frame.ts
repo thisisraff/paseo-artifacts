@@ -64,7 +64,10 @@ export function playbackPhase(preview: boolean, wasPreview: boolean, continuingL
 
 export function interactiveDocument(html: string, instance?: string, exitKey?: string) {
   if (!instance) return guard + html;
-  // Capture the first paint after startup, then after each answered data request.
+  // Capture once the page has finished its opening animation, never subsequent user edits:
+  // the first press or key takes the still before the page sees it. A page that never
+  // settles is taken 2.5 s after load. Endless CSS animations don't hold the still up.
+  // Each answered data request takes one more, at most 1.5 s later, so Stop can wait for it.
   // Strip the SDK bootstrap and policy too. The thumbnail has its own sandbox.
   // Keyboard events inside the opaque frame do not reach the host. Only
   // Preview installs this listener. Remove the key before page scripts run.
@@ -79,11 +82,40 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     : "";
   const capture = `<script>(() => {
     const send=parent.postMessage.bind(parent);
-    let timer, seen=0;
-    const later=()=>{clearTimeout(timer);timer=setTimeout(capture,220)};
-    addEventListener("load",later,{once:true});
-    addEventListener("message",e=>{if(e.source===parent&&e.data?.type==="artifact-data"){seen=e.data.id;later()}});
-    function capture(){
+    const frame=requestAnimationFrame.bind(window);
+    let changed=0, until=0, seen=0, loaded=false, timer;
+    // A chart waiting to start changes nothing yet, but keeps asking for frames.
+    window.requestAnimationFrame=run=>{changed=performance.now();return frame(run);};
+    const observer=new MutationObserver(()=>{changed=performance.now();});
+    const moving=()=>document.getAnimations().some(a=>
+      a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime));
+    const settle=()=>{
+      const now=performance.now();
+      if(now<until&&(now-changed<200||moving()))timer=setTimeout(settle,50);
+      else take();
+    };
+    const wait=limit=>{
+      changed=performance.now();
+      until=Math.max(until,changed+limit);
+      observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
+      clearTimeout(timer);
+      timer=setTimeout(settle,220);
+    };
+    const press=event=>{if(event.isTrusted)take();};
+    addEventListener("load",()=>{
+      loaded=true;
+      for(const type of ["pointerdown","keydown"])addEventListener(type,press,true);
+      wait(2500);
+    },{once:true});
+    addEventListener("message",e=>{
+      if(e.source!==parent||e.data?.type!=="artifact-data")return;
+      seen=e.data.id;
+      if(loaded)wait(1500);
+    });
+    function take(){
+      clearTimeout(timer);
+      observer.disconnect();
+      for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
       const root=document.documentElement.cloneNode(true);
       for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
       for(const node of root.querySelectorAll("*")){

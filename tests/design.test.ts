@@ -245,6 +245,22 @@ test("CSS cannot load resources through escapes or image sets on static or inter
       'p{background:image-set("other" 1x)}',
       'p{background:-webkit-image-set("other" 1x)}',
       String.raw`@font-face{src:\75rl(other)}`,
+      String.raw`p{background:\75 rl(other)}`,
+      String.raw`p{background:\000055RL(other)}`,
+      "p{background:\\75\r\nrl(other)}",
+      String.raw`p{background:url\28 other)}`,
+      String.raw`p{background:\75\72\6c("other")}`,
+      String.raw`p{background:url(java\73 cript:run)}`,
+      String.raw`p{background:url(\"#other)}`,
+      String.raw`p{background:\75 rl(\"#other)}`,
+      String.raw`p{background:\75 rl(\27 #other)}`,
+      String.raw`p{background:url(\#other)}`,
+      String.raw`p{background:image-\73 et("other" 1x)}`,
+      String.raw`\@import "outside.css"`,
+      String.raw`@impor\74 "outside.css"`,
+      String.raw`.a\"{color:red}p{background:url(other)}.b\"{color:red}`,
+      String.raw`p{content:"\"";background:url(other)}`,
+      String.raw`/*\*/p{background:url(other)}`,
     ]) {
       assert.throws(
         () =>
@@ -257,6 +273,17 @@ test("CSS cannot load resources through escapes or image sets on static or inter
         css,
       );
     }
+    for (const css of [String.raw`p{background:\7<!-- -->5 rl(other)}`, "p{background:u<!-- -->rl(other)}"])
+      assert.throws(
+        () =>
+          validateBoard(
+            page.replace("Upcoming trips", "<svg><style>" + css + "</style></svg>"),
+            undefined,
+            undefined,
+            mode,
+          ),
+        css,
+      );
     assert.throws(() =>
       validateBoard(
         page.replace("Upcoming trips", String.raw`<p style="background:u\72l(other)">X</p>`),
@@ -274,6 +301,15 @@ test("CSS cannot load resources through escapes or image sets on static or inter
       ),
     );
   }
+});
+
+test("escaped class names, as Tailwind writes them, pass on both kinds of board", async () => {
+  const { validateBoard } = await import("../server/board");
+  const css = String.raw`.py-2\.5{padding:10px}.w-1\/2{width:50%}.hover\:bg-\[\#fff\]:hover{background:#fff}
+    .h-\[calc\(100\%-1px\)\]{height:calc(100% - 1px)}.\32xl\:p-4{padding:1rem}.\!m-0{margin:0!important}
+    .before\:content-\[\'\'\]::before{content:'\201C'}.fill{fill:url(#paint)}`;
+  for (const mode of ["static", "interactive"] as const)
+    validateBoard(page.replace("Upcoming trips", "<style>" + css + "</style>"), undefined, undefined, mode);
 });
 
 test("Inspect edits only source-backed elements and preserves inline logic", async (t) => {

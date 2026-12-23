@@ -69,6 +69,7 @@ export function liveBoard(
   let seen = 0;
   let pending = 0;
   let saving = 0;
+  let unsaved = false;
 
   async function ask(request: DataRequest | undefined, writes = false) {
     const turn = (queues.get(design) ?? Promise.resolve()).then(async (): Promise<DataReply> => {
@@ -95,8 +96,10 @@ export function liveBoard(
     const state = remembers ? shown : undefined;
     await save({ workspaceId, key, board, sourceRevision: page.sourceRevision, state, ...capture });
   }
-  // A change or its still is on the way.
-  const busy = () => pending > 0 || saving > 0 || (remembers && !!shown && snapshot.due(seen));
+  // A change or its still is on the way. Opening a board isn't a change, so leaving during its
+  // opening animation doesn't wait.
+  const busy = () =>
+    saving > 0 || (remembers && unsaved && shown !== null && (pending > 0 || snapshot.due(seen)));
   return {
     instance,
     remembers,
@@ -111,8 +114,10 @@ export function liveBoard(
       const parsed = envelope.safeParse(message);
       if (parsed.success) {
         const { type, id, ...body } = parsed.data;
+        const writes = body.op === "set" || body.op === "delete";
+        unsaved ||= writes;
         pending++;
-        void ask(dataRequest.safeParse(body).data, body.op === "set" || body.op === "delete").then((reply) => {
+        void ask(dataRequest.safeParse(body).data, writes).then((reply) => {
           pending--;
           seen = id;
           answer({ type, id, ...reply });
@@ -122,6 +127,7 @@ export function liveBoard(
       // A board still waiting for its data would leave an empty still. Its reply takes another.
       const capture = snapshot(message, active && !pending, seen);
       if (!capture) return;
+      unsaved = false;
       saving++;
       // Invalid or late captures leave the last valid still in place.
       void keep(capture)

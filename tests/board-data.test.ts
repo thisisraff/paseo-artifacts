@@ -345,7 +345,13 @@ test("a still names the data its run showed, and a run that missed a change save
     await leaving;
     assert.equal(live.busy(), false);
   };
-  await ask(get("done"), { value: "null", before: a, after: a });
+  // Opening a board only reads, so leaving it then doesn't wait.
+  replies.push({ value: "null", before: a, after: a });
+  live.receive({ type: "artifact-data", id: ++id, ...get("done") }, true, () => {});
+  assert.equal(live.busy(), false);
+  await settle();
+  live.receive(shot(live.instance, id), true, () => {});
+  await settle();
   await ask(set("done", 1), { value: "null", before: a, after: b });
   assert.deepEqual([saved, changes], [[a, b], 1]);
   // Another window saved in between.

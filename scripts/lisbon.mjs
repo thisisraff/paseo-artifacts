@@ -690,7 +690,7 @@ export async function lisbon(url, studio) {
       await choose("motion");
       await ready();
       await child("h1").filter({ hasText: "Arrivals" }).waitFor();
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(1700);
       await click("Stop");
       const title = still.locator("h1");
       await title.waitFor();
@@ -733,7 +733,7 @@ export async function lisbon(url, studio) {
       const motionFile = join(dir, "motion/test.html");
       await writeFile(motionFile, motion("Departures"));
       await child("h1").filter({ hasText: "Departures" }).waitFor();
-      await page.waitForTimeout(750);
+      await page.waitForTimeout(1700);
       await click("Stop");
       await title.filter({ hasText: "Departures" }).waitFor();
       for (const label of ["Arrivals", "Departures"]) {
