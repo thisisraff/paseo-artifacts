@@ -7,13 +7,14 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import type { Snapshot } from "../shared/poster";
 import type { LiveBoard } from "./board-data";
 import { dataBridge, useLiveBoard } from "./live-board.web";
 import type { CanvasProps, Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
-import { BoardView } from "./board-view";
+import { BoardView, type SlideStatus } from "./board-view";
 import { contained, interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
@@ -268,26 +269,72 @@ function display(
     if (key) move(key);
   };
   return (
-    <Session key={id}>
-      <HoldLoad key={source}>
-        {(ready) => (
-          <BoardView
-            slide={{ width, height, html: source }}
-            onMessage={onMessage}
-            onReady={ready}
-            onRunning={onRunning}
-          />
-        )}
-      </HoldLoad>
+    <Session key={id} onRunning={onRunning}>
+      {(onStatus) => (
+        <HoldLoad key={source}>
+          {(ready) => (
+            <BoardView
+              slide={{ width, height, html: source }}
+              onMessage={onMessage}
+              onReady={ready}
+              onStatus={onStatus}
+            />
+          )}
+        </HoldLoad>
+      )}
     </Session>
   );
 }
 
-function Session({ children }: { children: React.ReactNode }) {
-  const [failure, stop] = useState<string>();
-  return failure ? (
-    <div role="alert">Slide stopped. Go back and return to retry.</div>
-  ) : (
-    <LiveSlot stop={stop}>{children}</LiveSlot>
+function Session({
+  children,
+  onRunning,
+}: {
+  children: (onStatus: (status: SlideStatus) => void) => ReactNode;
+  onRunning: (running: boolean) => void;
+}) {
+  const [phase, set] = useState<"starting" | "running" | "stopped">("starting");
+  const onStatus = useCallback(
+    (status: SlideStatus) => {
+      onRunning(status === "ready");
+      if (status === "ready") set("running");
+      if (status === "failed") set("stopped");
+    },
+    [onRunning],
+  );
+  if (phase === "stopped")
+    return (
+      <div role="alert" style={{ ...cover, position: "static", flex: 1 }}>
+        <span>Slide stopped.</span>
+        <button
+          style={control}
+          onClick={(event) => {
+            event.stopPropagation();
+            set("starting");
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  return (
+    <LiveSlot stop={set}>
+      {children(onStatus)}
+      {phase === "starting" && (
+        <div role="status" style={cover}>
+          Starting…
+        </div>
+      )}
+    </LiveSlot>
   );
 }
+
+const cover: CSSProperties = {
+  position: "absolute",
+  inset: 0,
+  display: "grid",
+  placeContent: "center",
+  justifyItems: "center",
+  gap: 12,
+  background: "white",
+};
