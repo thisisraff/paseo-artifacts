@@ -425,6 +425,19 @@ test("a save beside a refused artifact says which one is still missing, until it
   assert.equal((await c.call(create, budget("seven"))).missing, undefined);
 });
 
+test("a save doesn't wait long for another create from the chat that hangs", async (t) => {
+  const c = await chat(t);
+  const tool = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === create)!;
+  const stalled = { workspaces: { ref: () => ({ refresh: () => new Promise(() => {}) }) }, agents: { ref: () => c.agent } };
+  void tool.execute(tool.input.parse({ request: "stuck", format, title: "Stuck", screens: [screen("home")] }), { agent: c.agent, paseo: stalled } as never);
+  const budget = (request: string) => ({ request, format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [["A", 1]] }] });
+  const started = Date.now();
+  assert.equal((await c.call(create, budget("one"))).status, "saved");
+  // The same call again, as after a timeout, isn't held up either.
+  assert.equal((await c.call(create, budget("one"))).status, "saved");
+  assert.ok(Date.now() - started < 6000, "replied without waiting for the stalled create");
+});
+
 test("a long list of problems is cut short and says so", async (t) => {
   const c = await chat(t);
   const bad = page("x", '<img src="photo.png">'.repeat(20));
