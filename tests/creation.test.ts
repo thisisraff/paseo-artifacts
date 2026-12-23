@@ -861,7 +861,7 @@ test("a reloaded chat revises only its newest design and refuses stale writes in
   assert.equal((await render("stale")).isError, true);
   await f.finish("completed");
   const view = await f.view(key);
-  assert.match(view.error, /changed/i);
+  assert.match(view.error, /Couldn’t apply the edit.*reread the board/);
   assert.equal(view.boards[0].html, page("External"));
 });
 
@@ -4440,4 +4440,82 @@ test("an Ask chat can’t write over slide notes, a slide order or a document it
   assert.equal((await doc.readDocument(doc.key)).markdown, theirs);
   await run("read_document", { request });
   assert.ok(!(await write()).isError);
+});
+
+test("a save by any tool clears the refusal of that screen, and only of that one", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start("agent");
+  const tools = (await f.open())!;
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), f.context);
+  };
+  const html = (text: string) => `<html><body><h1 data-art-id="title">${text}</h1></body></html>`;
+  for (const id of ["one", "two"])
+    assert.ok(!(await call("render", { html: html(id), title: "Trip", screen: { id, title: id, width: 900, height: 600 } })).isError);
+  await f.finish("completed");
+  const board = async (id: string) => (await f.view(key)).boards.find((item: { id: string }) => item.id === id);
+  const person = async (id: string, text: string) => {
+    const { revision } = await f.view(key);
+    const base = (await board(id)).sourceRevision;
+    assert.equal((await f.edit(key, revision, { kind: "text", board: id, element: "title", text, base })).status, "saved");
+  };
+  const refuse = async (id: string) => {
+    const result = await call("patch", {
+      design: key, id, baseRevision: (await board(id)).sourceRevision, ops: [{ element: "title", outerHTML: '<h1 data-art-id="title">Agent</h1>' }],
+    });
+    assert.match(result.text!, /read-first/);
+  };
+  const revise = async (id: string, text: string) => {
+    await call("inspect", { artifact: formatSchema.enum.design + "/" + key, screen: id });
+    const { revision } = await f.view(key);
+    const saved = await call("revise", { artifact: formatSchema.enum.design + "/" + key, revision, changes: [{ op: "element", screen: id, element: "title", outerHTML: `<h1 data-art-id="title">${text}</h1>` }] });
+    assert.ok(!saved.isError, saved.text);
+  };
+  const { id: request } = await f.ask(key, { board: "one", element: "title" });
+  await call("read", { request, id: "one", summary: true });
+  await person("one", "Mine");
+  await person("two", "Mine too");
+  await refuse("one");
+  await refuse("two");
+  await revise("one", "Agent");
+  // The other screen's change is still missing. The user gets that in words meant for them.
+  const { error } = await f.view(key);
+  assert.match(error, /Couldn’t apply the edit to Board 2/);
+  assert.doesNotMatch(error, /read-first|paseo_artifacts_/);
+  await f.finish("completed");
+  assert.ok((await f.view(key)).error);
+  // Also in a later turn, without a new Ask.
+  await revise("two", "Agent");
+  await f.finish("completed");
+  const { status, error: none } = await f.view(key);
+  assert.deepEqual([status, none], ["ready", null]);
+
+  // A render without a screen, sent again with one.
+  assert.ok((await call("render", { html: html("New") })).isError);
+  await call("read", { id: "one" });
+  const again = await call("render", { html: html("New"), baseRevision: (await board("one")).sourceRevision, screen: { id: "one", title: "one", width: 900, height: 600 } });
+  assert.ok(!again.isError, again.text);
+  await f.finish("completed");
+  assert.equal((await f.view(key)).error, null);
+});
+
+test("a render names the revision that a check takes, and a check says when it got the other one", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start("agent");
+  const tools = (await f.open())!;
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return (await tool.execute(tool.input.parse(input), f.context)).text!;
+  };
+  const text = await call("render", { html: tripBoard, title: "Trip" });
+  const { revision, boards: [{ sourceRevision }] } = await f.view(key);
+  assert.ok(text.includes(`artifactRevision ${revision}`), text);
+  assert.ok(text.includes(`sourceRevision ${sourceRevision}`), text);
+  const artifact = formatSchema.enum.design + "/" + key;
+  for (const [name, input] of [["check", {}], ["revise", { changes: [{ op: "replace", screen: "first", find: "Harbor", replace: "Tide" }] }]] as const) {
+    const wrong = JSON.parse(await call(name, { artifact, revision: sourceRevision, ...input }));
+    assert.deepEqual([wrong.status, wrong.problems[0].code], ["rejected", "screen-revision"], name);
+    assert.ok(wrong.problems[0].fix.includes(revision), name);
+  }
 });

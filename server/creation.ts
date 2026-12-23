@@ -43,7 +43,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { editDesign } from "../shared/edit";
-import { guidance as formatGuidance, slideGuide, targetGuide } from "./guidance";
+import { guidance as formatGuidance, slideGuide, targetGuide, tellRemoved } from "./guidance";
 import { renderScreen } from "./render-screen";
 import { controlsSchema, slugSchema, screenSchema } from "../shared/design";
 import {
@@ -132,10 +132,12 @@ const briefsSchema = z
   .catch([]);
 const rootId = (root: string) => createHash("sha256").update(root).digest("hex");
 const [toolName, readName, resolveName, patchName] = operations.design.tools;
+const checkTool = "paseo_artifacts_check";
 const [documentTool, documentRead] = operations.document.tools;
 const docTarget = binding.extend({ request: z.string().uuid() });
 const writingInstructions =
-  "A new Document brief in any language calls paseo_artifacts_write_document on the first turn with complete plain Markdown in markdown. For an attached document revision instead FIRST call paseo_artifacts_read_document with its request, then paseo_artifacts_write_document with that request, the exact revision as base and the complete revised markdown. Preserve other edits. No front matter, wrapper fence, plugin markers or HTML. Never use shell or file tools. Refer to the title in the Artifacts tab without a file link. If denied or unavailable stop. Answer unrelated questions normally.";
+  "A new Document brief in any language calls paseo_artifacts_write_document on the first turn with complete plain Markdown in markdown. For an attached document revision instead FIRST call paseo_artifacts_read_document with its request, then paseo_artifacts_write_document with that request, the exact revision as base and the complete revised markdown. Preserve other edits. No front matter, wrapper fence, plugin markers or HTML. Never use shell or file tools. Refer to the title in the Artifacts tab without a file link. If denied or unavailable stop. Answer unrelated questions normally. " +
+  tellRemoved;
 const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Adds only to the design this chat’s brief or Ask attached. For a separate new design use paseo_artifacts_create. Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
@@ -421,7 +423,18 @@ async function otherArtifact(
   return (await archived()).some(item => item.title === requested);
 }
 
-export function registerCreation(server: PluginServerContext, active = new Map<string, Job>()) {
+// The last job of each artifact, by jobAt. Its errors show in the studio, also after the turn.
+export type Jobs = Map<string, Job>;
+export const jobAt = (workspaceId: string | null | undefined, key: string) => JSON.stringify([workspaceId, key]);
+// A refused render that named no screen, when that could mean more than one.
+const unnamed = ":screen";
+// Whichever tool saved a screen, its earlier refusal is settled.
+export function screenSaved(job: Job | undefined, id: string) {
+  job?.failedScreens.delete(id);
+  job?.failedScreens.delete(unnamed);
+}
+
+export function registerCreation(server: PluginServerContext, active = new Map<string, Job>(), jobs: Jobs = new Map()) {
   async function checkName(
     paseo: AgentToolContext["paseo"], root: string, key: string, title: string, requested?: string,
   ) {
@@ -456,7 +469,6 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       : resolveWorkspace(paseo, input.workspaceId));
     return artifactModels(paseo, root, input.format);
   });
-  const jobs = new Map<string, Job>();
   const starting = new Set<string>();
   // Metadata describes the next launch. It can outlive a failed reload or be
   // changed on a plain chat whose current provider session has no tools.
@@ -506,7 +518,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       permissions: new Map(),
       failedScreens: new Map(),
     };
-    jobs.set(JSON.stringify([job.workspaceId, job.key]), job);
+    jobs.set(jobAt(job.workspaceId, job.key), job);
     active.set(job.agentId, job);
     return job;
   }
@@ -523,7 +535,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
     await updatePins(root, key, project, action, revision);
     if (action.kind === "reopen" || action.kind === "amend" || action.kind === "delete")
-      jobs.get(JSON.stringify([workspaceId, key]))?.failedScreens.delete(":pin:" + action.pin);
+      jobs.get(jobAt(workspaceId, key))?.failedScreens.delete(":pin:" + action.pin);
     return { saved: true };
   });
   // One at a time per chat, so an update never rewrites a request the agent just read.
@@ -934,6 +946,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     }
     job.writing = true;
     let patchRoot: string | undefined;
+    let failed = id ?? unnamed;
     try {
       const { root, project, workspace } = await resolveWorkspace(paseo, job.workspaceId);
       if (rootId(root) !== job.rootId || signal?.aborted || !job.working)
@@ -968,18 +981,20 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         guarded(agent.id, { root, project }, storedFormat("design"), job.key, undefined, changes, () => withSummary(input.summary, save));
       if ("ops" in input && "op" in input.ops[0]) {
         const change = input.ops[0];
-        const { title: name } = await write(
+        const { title: name, revision } = await write(
           [change.op === "notes" ? { op: "notes", screen: input.id, text: change.text } : { op: "move", screen: input.id, to: change.to }],
           () => edit(root, job.key, input.baseRevision, { kind: "slide", board: input.id, change },
             project, { design: job.key, batch: job.batch }),
         );
-        job.failedScreens.delete(input.id);
+        screenSaved(job, input.id);
         job.published = true;
-        return { text: saved(name) + "Slide saved. Read again for the current deckRevision." };
+        return { text: saved(name) + `Slide saved. deckRevision ${revision}. ${checkTool} takes that one too.` };
       }
       const ops = "ops" in input ? patchInput.shape.ops.parse(input.ops) : [];
       // Without a screen a render means the only one there is.
-      const target = id ?? (await preview(root, job.key, project)).boards[0].id;
+      const { boards } = await preview(root, job.key, project);
+      const target = id ?? boards[0].id;
+      if (current !== undefined && boards.length === 1) failed = target;
       const changes: Change[] = "ops" in input
         ? ops.map((op) => ("find" in op ? { op: "replace", screen: target, ...op } : { op: "element", screen: target, ...op }))
         : [{ op: "screen", ...screen, id: target, title: screen?.title ?? target, html: input.html }];
@@ -988,6 +1003,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         missing,
         warnings,
         sourceRevision: next,
+        revision,
       } = await write(changes, () =>
         publish(
           root,
@@ -1003,7 +1019,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           rename,
         ),
       );
-      job.failedScreens.delete(id ?? "first");
+      screenSaved(job, target);
       job.published = true;
       if (!title && current === undefined) job.untitled = savedTitle;
       else if (title) job.untitled = undefined;
@@ -1017,6 +1033,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               JSON.stringify(missing) +
               ". Restore these exact IDs on their elements in this turn. Read this board again before rendering."
             : ". Verify the edit and resolve any handled pins.") +
+          ` artifactRevision ${revision}, which is the one for ${checkTool}.` +
           (warnings.length ? " Layout warning: " + warnings.join(" ") : ""),
       };
     } catch (error) {
@@ -1039,13 +1056,12 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       // same-turn retry (including a full render) bypass the refusal.
       if (error instanceof DesignMismatch) job.wrongDesign = message;
       // Reinsert retries so the latest unresolved write is last in the map.
-      const board = id ?? "first";
-      job.failedScreens.delete(board);
+      job.failedScreens.delete(failed);
       // Keep operation diagnostics in chat. Ask starts a new request, not a replay of stale ops.
       job.failedScreens.set(
-        board,
-        "ops" in input && error instanceof BoardValidationError && !(error instanceof DesignMismatch)
-          ? { edit: input.id }
+        failed,
+        error instanceof InvalidChanges || ("ops" in input && error instanceof BoardValidationError && !(error instanceof DesignMismatch))
+          ? { edit: failed }
           : message,
       );
       return { isError: true, text: message };
@@ -1063,7 +1079,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     name: patchName,
     description:
       targetGuide +
-      " Preferred for EVERY edit to an existing board. First read the element or text you change. A revision alone isn’t enough. Pass design (the exact requested design name or, if unnamed, the attached key), id, baseRevision and ops in order, saved together or not at all. Each op is {element: source data-art-id, outerHTML: complete replacement preserving that id} OR {find: unique exact source snippet, replace: replacement string}. For generated text use find to change the script or data, not the rendered DOM. Preserve unrelated edits. Re-read before retrying a stale revision. Keep arguments under 101376 JSON bytes. " + slideGuide,
+      " Preferred for EVERY edit to an existing board. First read the element or text you change. A revision alone isn’t enough. Pass design (the exact requested design name or, if unnamed, the attached key), id, baseRevision and ops in order, saved together or not at all. Each op is {element: source data-art-id, outerHTML: complete replacement preserving that id} OR {find: unique exact source snippet, replace: replacement string}. For generated text use find to change the script or data, not the rendered DOM. Preserve unrelated edits. " + tellRemoved + " Re-read before retrying a stale revision. Keep arguments under 101376 JSON bytes. " + slideGuide,
     input: patchToolInput,
     execute: saveBoard,
   });
@@ -1217,7 +1233,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         const { key, title } = await withSummary(summary, () => writeBriefDocument(job, root, project, markdown, request, base));
         await noteCreated(agent.id, { root, project }, "document", key, sourceRevision(markdown));
         job.documentKey = key;
-        jobs.set(JSON.stringify([job.workspaceId, key]), job);
+        jobs.set(jobAt(job.workspaceId, key), job);
         job.published = true;
         job.error = null;
         return {
@@ -1293,7 +1309,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
   );
   server.handle(readDocument, async ({ workspaceId, key }, { paseo }) => {
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
-    const job = jobs.get(JSON.stringify([workspaceId, key]));
+    const job = jobs.get(jobAt(workspaceId, key));
     if (job && job.rootId !== rootId(root)) throw Error("Workspace changed.");
     await settle(paseo, job);
     const name = job?.documentKey ?? key;
@@ -1739,7 +1755,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         stopWorking(agent.id);
         job.error = reason;
         active.delete(agent.id);
-        jobs.delete(JSON.stringify([workspaceId, key]));
+        jobs.delete(jobAt(workspaceId, key));
         // Paseo is stopping and may deliver the brief when it's back. Retry finds out.
         if (left === "unknown") return { status: "failed" as const, reason };
         // The brief never arrived: remove only what this request made and relink the chat.
@@ -1803,7 +1819,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
   });
   server.handle(readDesign, async ({ workspaceId, key }, { paseo }) => {
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
-    const job = jobs.get(JSON.stringify([workspaceId, key]));
+    const job = jobs.get(jobAt(workspaceId, key));
     await settle(paseo, job);
     const failure = job?.error ?? (job && [...job.failedScreens.values()].at(-1));
     const {

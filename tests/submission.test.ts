@@ -606,6 +606,13 @@ test("a picture has to decode, and its pixels are limited for each picture and e
     const cut = await bring("cut-" + name, bytes.subarray(0, bytes.length - (name === "good" ? 24 : 4)));
     assert.match(cut.problems?.[0].fix ?? "", /damaged/, name);
   }
+  // A browser grows a GIF to its first frame, whatever size the header gives. Later frames count too.
+  const wide = Buffer.from(gif);
+  wide.writeUInt16LE(16000, gif.indexOf(0x2c) + 5);
+  assert.match((await bring("wide", wide)).problems[0].fix, /larger than it says/);
+  const frames = (second: Buffer) => Buffer.concat([gif.subarray(0, -1), second.subarray(gif.indexOf(0x21))]);
+  assert.equal((await bring("animated", frames(gif))).status, "imported");
+  assert.match((await bring("wide-later", frames(wide))).problems[0].fix, /larger than it says/);
   const flipped = Buffer.from(good);
   flipped[60] ^= 1;
   assert.match((await bring("flipped", flipped)).problems[0].fix, /damaged/);

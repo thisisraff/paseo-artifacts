@@ -16,17 +16,18 @@ import { BoardValidationError } from "./board";
 import { argumentBudget, argumentBytes } from "./board-patch";
 import { opensHint, withSummary } from "./change-summary";
 import type { Consent } from "./consent";
-import type { Job } from "./creation";
+import { jobAt, screenSaved, type Job, type Jobs } from "./creation";
 import { ChangedDesign, DocumentError, serialize } from "./files";
 import { operations } from "./formats";
 import { guarded, noteCreated, noteRead } from "./guarded";
 import { ImageError, importImage, importName } from "./images";
+import { tellRemoved } from "./guidance";
 import { drawScreens, mostScreens } from "./previews";
 import { SheetHistoryError } from "./sheet-history";
 import { IncompleteFormula, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
-import { InvalidChanges, preview } from "./store";
+import { InvalidChanges, preview, type DesignChange } from "./store";
 import { adapters, createInput, guides, inspectInput, inspectName, reject, reviseInput, reviseName, type Problem } from "./submission-formats";
 
 export const createName = "paseo_artifacts_create";
@@ -150,7 +151,19 @@ const unchecked: Record<StoredFormat, string> = {
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
 
-export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, batchOf: (agentId: string) => string) {
+// A brief or an Ask gives its chat a screen's own revision too. That's another mistake than an old one.
+async function requireArtifactRevision({ root, project }: Place, type: StoredFormat, key: string, sent: string) {
+  if (type !== "design") return;
+  const { revision, boards } = await preview(root, key, project);
+  const board = boards.find(({ sourceRevision }) => sourceRevision === sent);
+  if (board)
+    throw reject(
+      "screen-revision", `This is the sourceRevision of screen ${JSON.stringify(board.id)}. This tool needs the revision of the whole artifact.`,
+      `Send ${revision}. That’s the current one, and the screen hasn’t changed since the one you sent.`, { screen: board.id },
+    );
+}
+
+export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, jobs: Jobs, batchOf: (agentId: string) => string) {
   // Revisions saved lately, to recognize one whose reply never arrived. After a restart it's a conflict.
   const applied = new Map<string, string>();
 
@@ -235,7 +248,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const revise = defineAgentTool({
     name: reviseName,
-    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again.`,
+    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again. ${tellRemoved}`,
     input: reviseInput,
     execute: (input, context) =>
       answer(async () => {
@@ -259,10 +272,15 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           const call = digest([agent.id, at.root, artifact, revision, changes, planned]);
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
+          await requireArtifactRevision(at, type, key, revision);
+          // Work on the design of this chat's Ask is part of that Ask, whichever tool does it.
+          const asked = active.get(agent.id);
+          const own = type === "design" && asked?.key === key && asked.workspaceId === agent.workspaceId ? asked : undefined;
+          const batch = own?.revising ? own.batch : batchOf(agent.id);
           let saved: string;
           try {
             ({ revision: saved } = await guarded(agent.id, at, type, key, revision, changes, async () => ({
-              revision: await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch: batchOf(agent.id), planned })),
+              revision: await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch, planned })),
             })));
           } catch (error) {
             const now = await describe(at, type, key);
@@ -288,6 +306,10 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               next: `Read each part you want to change with ${inspectName}, keep the other edits, then send your changes with the revision it returns. If an earlier call of yours timed out, check first whether it was saved.`,
             };
           }
+          if (own) own.published = true;
+          if (type === "design")
+            for (const change of changes as DesignChange[])
+              screenSaved(jobs.get(jobAt(agent.workspaceId, key)), change.op === "screen" ? change.id : change.screen);
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
           await show(context, at, type, key);
@@ -362,6 +384,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           problem: "This artifact changed after the revision you sent. That check says nothing about the current one.",
           next: `Read what changed with ${inspectName}, then check the current revision.`,
         });
+        await requireArtifactRevision(at, type, key, revision);
         const state = await adapter.describe(at, key);
         if (state.revision !== revision) return stale();
         const validated = { status: "validated", artifact, format, title: state.title, revision };
@@ -425,11 +448,11 @@ type Open = (
   context: PluginHookContext,
 ) => Promise<PluginHookResult<"agent.open.before">>;
 // Rides on the one Artifacts open hook, so these tools are there before anyone chooses an artifact.
-export function withSubmissionTools(server: PluginServerContext, consent: Consent, active: ReadonlyMap<string, Job>) {
+export function withSubmissionTools(server: PluginServerContext, consent: Consent, active: ReadonlyMap<string, Job>, jobs: Jobs) {
   // One agent turn's design edits undo together.
   const batches = new Map<string, string>();
   const batchOf = (id: string) => batches.get(id) ?? batches.set(id, randomUUID()).get(id)!;
-  const tools: AgentToolDefinition[] = submissionTools(consent, active, batchOf);
+  const tools: AgentToolDefinition[] = submissionTools(consent, active, jobs, batchOf);
   const addHook = (name: string, handler: Open) =>
     server.addHook(
       name as "agent.open.before",

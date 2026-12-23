@@ -44,7 +44,8 @@ function pngBytes(head: Buffer) {
   }, 0);
 }
 // Whether all of the picture is there. A size in the header says nothing about the rest.
-// shortcut: only a PNG is really decoded, the others are checked for a cut-off end; a check in the browser finds the rest
+// shortcut: only a PNG is really decoded, the others are checked for a cut-off end. Chrome shows damage in the
+// middle of one as if it were fine, so only looking at the picture finds that. Decode them if that isn’t enough.
 const complete: Record<keyof typeof signatures, (bytes: Buffer) => boolean | Promise<boolean>> = {
   async png(bytes) {
     const data: Buffer[] = [];
@@ -72,9 +73,24 @@ const complete: Record<keyof typeof signatures, (bytes: Buffer) => boolean | Pro
     return false;
   },
   gif(bytes) {
-    let end = bytes.length;
-    while (!bytes[end - 1]) end--; // Some files end in empty space.
-    return bytes[end - 1] === 0x3b;
+    // Past the header and a color table, whose size is in the three low bits of its flags.
+    const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+    let at = 13 + table(bytes[10]);
+    for (let frames = 0; at < bytes.length; at++) {
+      if (bytes[at] === 0x3b) return frames > 0;
+      if (bytes[at] === 0x2c) {
+        if (at + 10 > bytes.length) return false;
+        // A browser grows the picture to its first frame, whatever size the header gives.
+        const [left, top, width, height] = [1, 3, 5, 7].map((offset) => bytes.readUInt16LE(at + offset));
+        if (left + width > bytes.readUInt16LE(6) || top + height > bytes.readUInt16LE(8))
+          throw new ImageError("This GIF is larger than it says. Save it again with an image editor, then import that.");
+        frames++;
+        at += 11 + table(bytes[at + 9]);
+      } else if (bytes[at] === 0x21) at += 2;
+      else return false;
+      while (bytes[at]) at += bytes[at] + 1;
+    }
+    return false;
   },
   webp: (bytes) => bytes.length >= 8 + bytes.readUInt32LE(4),
 };

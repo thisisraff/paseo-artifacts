@@ -8,7 +8,7 @@ import { imagePart } from "./server/images";
 import { readImage } from "./shared/images";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
-import { registerCreation, type Job } from "./server/creation";
+import { registerCreation, type Job, type Jobs } from "./server/creation";
 import { withSubmissionTools } from "./server/submission";
 import { consent } from "./server/consent";
 import { creating } from "./shared/settings";
@@ -49,8 +49,9 @@ export default function contribute(server: PluginServerContext) {
     return readBoard(workspace.directory, key, index);
   });
   const active = new Map<string, Job>();
+  const jobs: Jobs = new Map();
   const permission = consent(server.registerSettings(creating));
-  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server), permission, active), active);
+  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server), permission, active, jobs), active, jobs);
   registerSpreadsheets(server);
   const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
     // Paseo 0.22 sends null for a workspace without a project, which the 0.21 types don't have.
