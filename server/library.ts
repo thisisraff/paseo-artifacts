@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { rmdir } from "node:fs/promises";
 import { designFile } from "./storage-format";
 import type { Format, ArchiveItem } from "../shared/library";
+import { requireApp } from "./app";
 import { validateBoard } from "./board";
 import { documentContent } from "./documents";
 import { ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
@@ -116,7 +117,8 @@ export function continueIn(
     for (const board of design.boards) {
       const html = files[board.file];
       if (!html) throw new ChangedDesign();
-      validateBoard(html, undefined, undefined, board.mode);
+      if (board.mode === "component") await requireApp(html);
+      else validateBoard(html, undefined, undefined, board.mode);
       copy[board.file] = html;
     }
     for (let i = 1; i <= 1000; i++) {

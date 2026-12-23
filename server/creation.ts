@@ -64,7 +64,7 @@ import {
   patchInput,
   sizeAdvice,
 } from "./board-patch";
-import { appProblem } from "./app";
+import { checkApp } from "./app";
 import { BoardValidationError } from "./board";
 import {
   briefChoice,
@@ -825,7 +825,7 @@ export function registerCreation(server: PluginServerContext) {
         if (!board || !content) throw new ChangedDesign();
         const { sourceRevision } = board;
         const bytes = Buffer.byteLength(content);
-        const problem = app && appProblem(app);
+        const problem = app && (await checkApp(app)).problem;
         const renderBytes = argumentBytes({
           screen: screenSchema.parse({ ...board, title: board.title ?? id }),
           [app ? "source" : "html"]: content,

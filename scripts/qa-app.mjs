@@ -1,5 +1,5 @@
 // Runs Apps in the studio of a disposable Paseo, in a headless browser.
-// node --import tsx scripts/qa-app.mjs
+// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";

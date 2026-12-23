@@ -4254,6 +4254,15 @@ export default function App() {
   assert.equal(await readFile(f.file(key, "sales.tsx"), "utf8"), source);
   assert.ok(!(await change('"North"', '"West"')).isError);
   assert.match(await readFile(f.file(key, "sales.tsx"), "utf8"), /"West"/);
+  // A file only its owner could have written still reaches the agent, with what to repair.
+  const deep = `export default function App() { return ${"<b>".repeat(3000) + "</b>".repeat(3000)}; }`;
+  assert.match((await render.execute({ screen: { ...screen, id: "deep" }, source: deep }, f.context)).text!, /nested too deep/);
+  const good = await readFile(f.file(key, "sales.tsx"), "utf8");
+  await writeFile(f.file(key, "sales.tsx"), deep);
+  const broken = JSON.parse((await read.execute({ id: "sales" }, f.context)).text!);
+  assert.match(broken.problem, /nested too deep/);
+  assert.equal(broken.source, deep);
+  await writeFile(f.file(key, "sales.tsx"), good);
   // With no error and no html it must not look like an empty design.
   assert.equal(JSON.parse((await read.execute({}, f.context)).text!).screens.length, 1);
 });

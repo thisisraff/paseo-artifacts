@@ -1,4 +1,5 @@
 // Builds the one file every App runs on: React, Recharts and Tailwind's browser build.
+// Also builds the worker that checks an App before it is saved or opened.
 // Run node scripts/app-runtime.mjs after npm ci, then node scripts/notices.mjs.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { build } from "esbuild";
 const root = join(import.meta.dirname, "..");
 // Paseo only bundles plugin files from client/, server/ and shared/.
 export const runtimeFile = join(root, "server/app-runtime/runtime.js.gz");
+export const checkFile = join(root, "server/app-runtime/check.js.gz");
 export const exportsFile = join(root, "server/app-runtime/exports.json");
 
 // What an App can import by name. Saving checks an App's imports against it.
@@ -18,6 +20,23 @@ async function exportNames() {
     names[name] = Object.keys(module.default ?? module).filter((key) => !key.startsWith("__")).sort();
   }
   return JSON.stringify(names, null, 2) + "\n";
+}
+
+export async function buildCheck() {
+  const { outputFiles } = await build({
+    absWorkingDir: root,
+    entryPoints: ["server/app-check.ts"],
+    bundle: true,
+    minify: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    target: "node20",
+    charset: "ascii",
+    // THIRD-PARTY-NOTICES.txt carries the licenses.
+    legalComments: "none",
+  });
+  return outputFiles[0].text;
 }
 
 export async function buildRuntime() {
@@ -49,6 +68,8 @@ export async function buildRuntime() {
 if (import.meta.main) {
   const { code, packages, exports } = await buildRuntime();
   await writeFile(runtimeFile, gzipSync(code, { level: 9 }));
+  // The check bundles the export list, so it comes second.
   await writeFile(exportsFile, exports);
+  await writeFile(checkFile, gzipSync(await buildCheck(), { level: 9 }));
   console.log(`${code.length} bytes, ${gzipSync(code).length} gzipped\n${packages.join("\n")}`);
 }

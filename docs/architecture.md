@@ -110,24 +110,25 @@ An App is one React component that runs in an interactive board’s frame. It op
 
 An App is a design board with `mode: "component"`. Its TypeScript source is `<id>.tsx` beside `design.json`. History, Undo, archives and **Continue in…** treat that file like a board’s HTML.
 
-Agents pass `source` instead of `html` to the render tool and change it with exact find and replace. `appProblem` in `server/app.ts` checks the source before anything is written, and a refused save leaves the last version in place. It refuses:
+Agents pass `source` instead of `html` to the render tool and change it with exact find and replace. `checkApp` in `server/app.ts` checks the source before anything is written, and a refused save leaves the last version in place. It refuses:
 
 - syntax errors, with line and column
 - imports other than `react` and `recharts`
 - names that `react` or `recharts` don’t export, with the list of names they do
 - a missing default export
 - source over 100,000 characters, about what one tool call can carry
+- code nested so deep that the parser runs out of stack, or that takes over 2 seconds to check
 
-It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored. Compiling takes a few milliseconds, so nothing caches the result.
+It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored.
 
 A board can’t switch between HTML and App, because Undo restores contents but never adds or removes a file. Apps have no slides, controls or element edits.
 
 ### Runtime
 
-`server/app-runtime/runtime.js.gz` holds React, Recharts and Tailwind’s browser build, 1.2 MB unpacked. `scripts/app-runtime.mjs` builds it and `exports.json`, the names an App may import, from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if either file is out of date.
+`server/app-runtime/runtime.js.gz` holds React, Recharts and Tailwind’s browser build, 1.2 MB unpacked. `scripts/app-runtime.mjs` builds it and `exports.json`, the names an App may import, from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if a built file is out of date.
 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
-- Sucrase compiles the component on the server.
+- Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
 - The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none runs while its tab is hidden.
 - A still needs two changes first. The capture runs 220 ms after load, before Recharts’ entry animations end (0.4 s for bars, 1.5 s for lines, 1.9 s for pies). Board validation also refuses the backslashes in Tailwind class rules such as `.py-2\.5`.
 
@@ -148,7 +149,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 
 The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed or doesn’t compile.
 
-Run `node --import tsx scripts/qa-app.mjs` for a headless check on a disposable Paseo. It takes about a minute and writes screenshots to `.qa/app/`.
+Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It takes about a minute and writes screenshots to `.qa/app/`.
 
 ## Format boundary
 

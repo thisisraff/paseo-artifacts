@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appProblem } from "../server/app";
+import { checkApp } from "../server/app";
 import { appReports } from "../shared/app-error";
 // @ts-expect-error Plain JS bundled into the App runtime.
 import { describeError } from "../scripts/app-error.mjs";
@@ -78,12 +78,13 @@ test("Paseo's own script errors count only until the runtime is there to report"
   assert.equal(running.script("Uncaught Error: click"), undefined);
 });
 
-test("a name that recharts or react doesn't export is refused with the ones they do", () => {
+test("a name that recharts or react doesn't export is refused with the ones they do", async () => {
+  const appProblem = async (source: string) => (await checkApp(source)).problem;
   const app = (use: string, imports: string) => `${imports}\nexport default function App() {\n  return ${use};\n}`;
-  const problem = appProblem(app("<PieGraph />", 'import { PieGraph } from "recharts";'))!;
-  assert.match(problem, /^Line 3 uses PieGraph, which recharts doesn't export\. It exports: .*\bPieChart\b.*\bTooltip\b/);
+  const problem = await appProblem(app("<PieGraph />", 'import { PieGraph } from "recharts";'));
+  assert.match(problem!, /^Line 3 uses PieGraph, which recharts doesn't export\. It exports: .*\bPieChart\b.*\bTooltip\b/);
   assert.match(
-    appProblem(app("<p>{useSignal(1)}</p>", 'import { useSignal } from "react";'))!,
+    (await appProblem(app("<p>{useSignal(1)}</p>", 'import { useSignal } from "react";')))!,
     /^Line 3 uses useSignal, which react doesn't export\. It exports: .*\buseState\b/,
   );
   for (const [use, imports] of [
@@ -92,5 +93,5 @@ test("a name that recharts or react doesn't export is refused with the ones they
     ["<R.BarChart />", 'import * as R from "recharts";'],
     ["<React.Fragment />", 'import React, { useState } from "react";'],
   ])
-    assert.equal(appProblem(app(use, imports)), undefined, imports);
+    assert.equal(await appProblem(app(use, imports)), undefined, imports);
 });

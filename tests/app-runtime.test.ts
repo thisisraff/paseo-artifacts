@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import contribute from "../index.server";
-import { compileApp } from "../server/app";
+import { checkApp } from "../server/app";
 import { appRuntime } from "../server/app-runtime";
 import { appPage, readAppRuntime } from "../shared/app-runtime";
 // @ts-expect-error Plain JS build script.
-import { buildRuntime, exportsFile, runtimeFile } from "../scripts/app-runtime.mjs";
+import { buildCheck, buildRuntime, checkFile, exportsFile, runtimeFile } from "../scripts/app-runtime.mjs";
 
 const root = join(import.meta.dirname, "..");
 const built = buildRuntime() as Promise<{ code: string; packages: string[]; exports: string }>;
@@ -26,6 +26,11 @@ test("the committed App runtime matches its script and lockfile", async () => {
     "The App runtime is stale. Run node scripts/app-runtime.mjs",
   );
   assert.equal(await readFile(exportsFile, "utf8"), exports, "The export list is stale. Run node scripts/app-runtime.mjs");
+});
+
+test("the committed App check matches its source", async () => {
+  const code = gunzipSync(await readFile(checkFile)).toString();
+  assert.ok(code === (await buildCheck()), "The App check is stale. Run node scripts/app-runtime.mjs");
 });
 
 test("the notices credit every package inside the runtime", async () => {
@@ -64,13 +69,14 @@ test("the plugin serves the runtime by hash", async () => {
   assert.throws(() => read({ hash: "0".repeat(64) }), /Reopen this App/);
 });
 
-test("Sucrase compiles an App to code that can't end its script element", () => {
-  const code = compileApp(`import { useState } from "react";
+test("Sucrase compiles an App to code that can't end its script element", async () => {
+  const { code } = await checkApp(`import { useState } from "react";
     type Props = { title?: string };
     export default function App({ title = "</script>" }: Props) {
       const [n] = useState<number>(1);
       return <p className="p-4">{title}{n}</p>;
     }`);
+  assert.ok(code);
   const exports = {} as { default(props: object): unknown };
   new Function("require", "exports", code)(
     (name: string) =>
@@ -81,5 +87,5 @@ test("Sucrase compiles an App to code that can't end its script element", () => 
     "p", { className: "p-4", children: ["</script>", 1] },
   ]);
   assert.equal(appPage("", code).match(/<\/script/g)!.length, 2);
-  assert.throws(() => compileApp("export default () => <p>"), /\(1:\d+\)/);
+  assert.match((await checkApp("export default () => <p>")).problem!, /^Syntax error at line 1, column \d+/);
 });

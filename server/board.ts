@@ -1,6 +1,5 @@
 import { linkSchema, type Artboard } from "../shared/design";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
-import { appProblem } from "./app";
 import { BoardValidationError } from "./files";
 export { BoardValidationError };
 
@@ -12,7 +11,7 @@ function inlineOnly(css: string) {
   }
 }
 
-// Each artboard is self-contained. The host frame also enforces its own CSP.
+// HTML only. server/app.ts checks Apps. Each artboard is self-contained. The host frame also enforces its own CSP.
 export function validateBoard(
   html: string,
   ids = new Set<string>(),
@@ -20,11 +19,6 @@ export function validateBoard(
   mode: Artboard["mode"] = "static",
   onScript?: (node: DefaultTreeAdapterTypes.Element) => void,
 ) {
-  if (mode === "component") {
-    const problem = appProblem(html);
-    if (problem) throw new BoardValidationError(problem);
-    return [];
-  }
   if (!/<\/body>\s*<\/html>\s*$/i.test(html.trim()) || html.length > 512_000)
     throw new BoardValidationError("Send a complete HTML document under 512,000 characters.");
   const links: { element: string; to: string }[] = [];

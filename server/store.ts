@@ -11,7 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
-import { appProblem, compileApp } from "./app";
+import { checkApp, requireApp } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
@@ -236,7 +236,8 @@ export function publish(
         "A screen can't switch between HTML and an App. Render it with a new screen.id.",
       );
     const ids = new Set<string>();
-    const links = validateBoard(html, ids, undefined, mode);
+    if (app) await requireApp(html);
+    const links = app ? [] : validateBoard(html, ids, undefined, mode);
     const extension = app ? ".tsx" : ".html";
     const candidate = details.id + extension;
     const file = previous?.file.endsWith(extension)
@@ -386,7 +387,7 @@ export async function edit(
 export async function preview(root: string, key: string, project = root) {
   const { design, revision, files } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  const boards = design.boards.map((board) => {
+  const boards = await Promise.all(design.boards.map(async (board) => {
     try {
       const html = files[board.file];
       if (board.mode === "component") {
@@ -396,7 +397,7 @@ export async function preview(root: string, key: string, project = root) {
           source,
           sourceRevision: sourceRevision(source),
           html: null,
-          error: source ? (appProblem(source) ?? null) : `${board.file} is missing or empty.`,
+          error: source ? ((await checkApp(source)).problem ?? null) : `${board.file} is missing or empty.`,
         };
       }
       if (!html) throw Error();
@@ -427,7 +428,7 @@ export async function preview(root: string, key: string, project = root) {
               : "Check " + board.file + " for missing or invalid HTML.",
       };
     }
-  });
+  }));
   return {
     kind: design.kind,
     title: design.title,
@@ -458,7 +459,8 @@ export async function openApp(root: string, key: string, id: string, expected: s
   if (board?.mode !== "component") throw new ChangedDesign();
   const source = files[board.file] ?? "";
   if (sourceRevision(source) !== expected) throw new ChangedDesign();
-  if (!appProblem(source)) return { code: compileApp(source), revision: expected, savedAt: undefined };
+  const { code } = await checkApp(source);
+  if (code !== undefined) return { code, revision: expected, savedAt: undefined };
   const history = design.artifactId
     ? await previewHistory(project, design.artifactId, sourceRevision(root))
     : undefined;
@@ -467,8 +469,9 @@ export async function openApp(root: string, key: string, id: string, expected: s
     const older = (await history!.files(entry.after))[board.file];
     if (!older || seen.has(older)) continue;
     seen.add(older);
-    if (!appProblem(older))
-      return { code: compileApp(older), revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
+    const { code } = await checkApp(older);
+    if (code !== undefined)
+      return { code, revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
   }
   return { code: null, revision: undefined, savedAt: undefined };
 }

@@ -3,7 +3,7 @@ import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
 import { snapshot, type Poster, type Snapshot } from "../shared/poster";
-import { appProblem } from "./app";
+import { checkApp } from "./app";
 import { validateBoard } from "./board";
 import { atomic, folder, read, sourceRevision, serialize, ChangedDesign } from "./files";
 import { posterDirectory } from "./revisions";
@@ -77,7 +77,7 @@ export async function appPoster(workspace: string, key: string, board: string, s
     const dir = await posterDirectory(workspace, false);
     const { crashed, entries } = await stills(dir, sourceRevision(JSON.stringify([key, board])) + ".json");
     const { revision: _revision, ...data } = entries.find((entry) => entry.revision === hash) ?? entries[0];
-    return { ...validate(data), ...(crashed === hash || appProblem(source) ? { needsFix: true } : {}) };
+    return { ...validate(data), ...(crashed === hash || (await checkApp(source)).problem ? { needsFix: true } : {}) };
   } catch {
     return null;
   }
