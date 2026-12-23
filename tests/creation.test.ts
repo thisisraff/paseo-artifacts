@@ -61,6 +61,12 @@ async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent"
       return agent.metadata;
     },
     waitForFinish: async () => ({ status: agent.status === "running" ? "timeout" : "idle" }),
+    timeline: { refetch: async () => ({ entries: [], hasOlder: false, startCursor: null }) },
+    // The agent takes every message at once.
+    queue: {
+      list: async () => ({ held: false, items: [] }),
+      withdraw: async () => ({ withdrawn: false, reason: "not_found" }),
+    },
     send: async (text: string, opts: { attachments?: (typeof attachments)[number] }) => {
       attachments.push(opts.attachments ?? []);
       messages.push(text);

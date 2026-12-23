@@ -3,7 +3,8 @@ import { NewerArtifacts } from "./storage-format";
 import { slideChange } from "../shared/slides";
 import { opensHint, summaryField, withSummary } from "./change-summary";
 import { gallery } from "./gallery";
-import { archived } from "./revisions";
+import { workingFiles } from "./library";
+import { archived, version } from "./revisions";
 import { rememberBrief } from "./gallery-metadata";
 import { readPoster, savePoster, posterChanged } from "../shared/poster";
 import { loadPoster, storePoster, watchPoster } from "./posters";
@@ -36,6 +37,8 @@ import { attachment, designScope, pinLines, prepareAsk, feedback, lookup } from 
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { editDesign } from "../shared/edit";
 import { guidance as formatGuidance, slideGuide, targetGuide } from "./guidance";
 import { renderScreen } from "./render-screen";
@@ -103,11 +106,17 @@ const requestSchema = binding.extend({
 // Requests this chat has read. An agent can repeat an ID from its history in a later turn.
 const delivered = "paseo-artifacts.delivered";
 const deliveredSchema = z.array(binding.extend({ id: z.string() })).catch([]);
-// Briefs sent to this chat from New artifact. A repeated one finds its artifact here, and a later
-// message than the one before it shows that it arrived.
+// Briefs sent to this chat from New artifact. A repeated one finds its artifact here. A copy also
+// names the one it made and its content, so a failure removes only that and never someone's edits.
 const briefs = "paseo-artifacts.briefs";
 const briefsSchema = z
-  .array(z.object({ id: z.string(), key: z.string(), after: z.string().nullable() }))
+  .array(
+    z.object({
+      id: z.string(),
+      key: z.string(),
+      copy: z.object({ id: z.string(), revision: z.string() }).optional(),
+    }),
+  )
   .catch([]);
 const rootId = (root: string) => createHash("sha256").update(root).digest("hex");
 const [toolName, readName, resolveName, patchName] = operations.design.tools;
@@ -122,6 +131,10 @@ Pass title, screen {id: lowercase slug, title, width, height, group?: variants o
 Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. No dependencies, links, navigation, frames, storage, network or messaging. If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
+// Paseo can hang while it opens a chat whose agent died, and then never pauses the brief.
+const hangLimit = 180_000;
+// Paseo drops a plugin request after 30 seconds. By then the form needs its answer.
+const answerLimit = 20_000;
 type Job = z.infer<typeof binding> & {
   revising: boolean;
   batch: string;
@@ -139,6 +152,8 @@ type Job = z.infer<typeof binding> & {
   delivering?: boolean;
   // The brief hasn't been sent yet, so a turn that ends now belongs to another message.
   unsent?: boolean;
+  // The brief's message, to look it up in the chat's queue.
+  messageId?: string;
   // Set from send until its turn is seen to start. Jobs created inside a turn never have it.
   startBy?: number;
   permissions: Map<string, string>;
@@ -166,6 +181,40 @@ type AgentHandle = ReturnType<PluginHandlerContext["paseo"]["agents"]["ref"]>;
 type WorkspaceHandle = ReturnType<PluginHandlerContext["paseo"]["workspaces"]["ref"]>;
 type NewChat = Parameters<WorkspaceHandle["agents"]["create"]>[0];
 const lastMessage = (agent: AgentHandle) => agent.current()?.lastUserMessageAt ?? null;
+const inQueue = async (agent: AgentHandle, messageId: string) =>
+  (await agent.queue.list()).items.find(({ id }) => id === messageId);
+// Paseo accepts a brief before the agent takes it. One it can't deliver stays in the chat's queue,
+// paused. A slow start isn't a failure: after `until` the artifact's own page keeps watching.
+async function handedOver(agent: AgentHandle, messageId: string, until: number) {
+  for (;;) {
+    const brief = await inQueue(agent, messageId);
+    if (!brief) return;
+    if (brief.held) throw new Error("The agent didn’t take the brief.");
+    await agent.refresh();
+    // Another message's turn is running, and the brief follows it.
+    if (brief.state === "queued" && agent.status === "running") return;
+    if (Date.now() >= until) return;
+    await pause(100);
+  }
+}
+// Any other message can be newer than the brief, so look for the brief itself.
+async function inChat(agent: AgentHandle, messageId: string) {
+  let page = await agent.timeline.refetch({ limit: 200 });
+  for (;;) {
+    if (page.entries.some(({ item }) => item.type === "user_message" && item.clientMessageId === messageId))
+      return true;
+    if (!page.hasOlder || !page.startCursor) return false;
+    page = await agent.timeline.refetch({ direction: "before", cursor: page.startCursor, limit: 200 });
+  }
+}
+// A brief left in the queue would arrive later, next to the one Retry sends.
+async function takeBack(agent: AgentHandle, messageId: string) {
+  const result = await agent.queue.withdraw(messageId);
+  await agent.refresh();
+  if (result.withdrawn) return "none";
+  if (result.reason === "already_dispatching") return "delivering";
+  return (await inChat(agent, messageId)) ? "arrived" : "none";
+}
 async function sendFailure(agent: AgentHandle, provider?: string, existing = false) {
   const live = await agent.refresh().then(
     (found) => (found ? agent : null),
@@ -1404,6 +1453,11 @@ export function registerCreation(server: PluginServerContext) {
     if (!job?.working || job.delivering || active.get(job.agentId) !== job) return;
     const { startBy } = job;
     const agent = paseo.agents.ref(job.agentId);
+    // Before the chat's own state, which would be older than a turn that starts in between.
+    // A failed lookup says nothing about the brief, so it counts as still waiting.
+    const brief = startBy !== undefined && job.messageId
+      ? await inQueue(agent, job.messageId).catch(() => ({ held: false }))
+      : undefined;
     let found;
     try {
       found = await agent.refresh();
@@ -1414,11 +1468,16 @@ export function registerCreation(server: PluginServerContext) {
     const ended = agent.status === "idle" || agent.status === "error";
     if (agent.status === "running" || agent.activeTurn) job.startBy = undefined;
     if (!gone && (!ended || agent.activeTurn || agent.current()?.nextTurnPending)) return;
-    if (!gone && startBy !== undefined && Date.now() < startBy) return;
+    // Paseo is still handing over the brief, and loads a closed chat for it.
+    const hung = startBy !== undefined && Date.now() >= startBy - startLimit + hangLimit;
+    if (brief && !brief.held && found && !agent.archivedAt && !hung) return;
+    if (!gone && !brief && startBy !== undefined && Date.now() < startBy) return;
     await serialize("agent-turn", job.agentId, async () => {
       if (active.get(job.agentId) !== job) return;
       const outcome: PluginTurnOutcome = gone
         ? { kind: "canceled", reason: "The chat closed." }
+        : brief
+        ? { kind: "canceled", reason: "The agent didn’t take the brief." }
         : agent.status === "error"
           ? { kind: "failed", error: { message: "The agent reported an error." } }
           : { kind: "completed" };
@@ -1436,9 +1495,10 @@ export function registerCreation(server: PluginServerContext) {
   }
 
   server.handle(createArtifact, async (input, context) => {
+    const until = Date.now() + answerLimit;
     const made: { workspaceId?: string } = {};
     const run = () =>
-      create(input, context, made).catch((error) => {
+      create(input, context, made, until).catch((error) => {
         // Once there is a new workspace, the reply has to name it.
         if (!(error instanceof Refusal) && !made.workspaceId) throw error;
         const reason = error instanceof Refusal
@@ -1454,6 +1514,7 @@ export function registerCreation(server: PluginServerContext) {
     input: z.infer<typeof createArtifact.input>,
     { paseo }: PluginHandlerContext,
     made: { workspaceId?: string },
+    until: number,
   ) {
     const { newWorkspace, agentId, brief, model: selection, format = "design" } = input;
     // Names this exact request, so its chat and message are made once. An edited one gets its own.
@@ -1474,9 +1535,37 @@ export function registerCreation(server: PluginServerContext) {
       const line = brief.replace(/\s+/g, " ");
       const title = line.length > 64 ? line.slice(0, 63).trimEnd() + "…" : line;
       const existing = agentId ? paseo.agents.ref(agentId) : null;
-      let begun: { key: string; after?: string | null } | undefined;
-      const here = (agent: AgentHandle) =>
-        lastMessage(agent) !== (begun?.after ?? null) || active.has(agent.id);
+      let begun: z.infer<typeof briefsSchema>[number] | undefined;
+      // Follows from the artifact too: Paseo delivers an ID once, and a new artifact needs its own brief.
+      const sentAs = (key: string) => createHash("sha256").update(messageId + key).digest("hex");
+      const copied = async (key: string, artifactId: string) =>
+        version(await workingFiles({ root: place.root, project: place.project, type: storedFormat(format), key, artifactId }));
+      const intact = async ({ key, copy }: NonNullable<typeof begun>) => {
+        try {
+          if (scope?.start.mode === "copy") return !!copy && !!(await copied(key, copy.id));
+          // A new document has no file until the agent writes it.
+          if (format !== "document") await stat(join(await operation.root(place.root, false), key));
+          return true;
+        } catch (error) {
+          if (error instanceof ChangedDesign || (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+          throw error;
+        }
+      };
+      // What an earlier try of this request made, if its brief arrived. Otherwise this one continues
+      // with that artifact, or with a new one when a restart removed it.
+      const earlier = async (agent: AgentHandle) => {
+        begun = messageId
+          ? briefsSchema.parse(agent.metadata?.[briefs]).find((sent) => sent.id === messageId)
+          : undefined;
+        if (!begun) return;
+        const { key } = begun;
+        const done = { status: "created" as const, key, agentId: agent.id };
+        const usable = await intact(begun);
+        if (usable && active.get(agent.id)?.key === key) return done;
+        const left = await takeBack(agent, sentAs(key));
+        if (!usable) begun = undefined;
+        else if (left !== "none") return done;
+      };
       if (existing) {
         await existing.refresh();
         if (
@@ -1485,11 +1574,8 @@ export function registerCreation(server: PluginServerContext) {
           existing.current()?.background
         )
           throw new Refusal("Choose an interactive chat in this workspace, then retry.");
-        begun = messageId
-          ? briefsSchema.parse(existing.metadata?.[briefs]).find((sent) => sent.id === messageId)
-          : undefined;
-        if (begun && here(existing))
-          return { status: "created" as const, key: begun.key, agentId: existing.id };
+        const done = await earlier(existing);
+        if (done) return done;
         if (existing.activeTurn || existing.status === "running" || active.has(existing.id))
           throw new Refusal(busy);
       }
@@ -1533,19 +1619,19 @@ export function registerCreation(server: PluginServerContext) {
           throw new Refusal(unavailable(model.provider));
         });
         // A repeated request picks up where the first one stopped.
-        begun = messageId ? binding.safeParse(agent.metadata?.[linked]).data : undefined;
-        if (begun && here(agent))
-          return { status: "created" as const, key: begun.key, agentId: agent.id };
+        const done = await earlier(agent);
+        if (done) return done;
       }
       const { root, project } = place;
       const workspaceId = made.workspaceId ?? input.workspaceId!;
       const previous = existing?.metadata?.[linked];
       const opened = { [enabled]: existing?.metadata?.[enabled] ?? null, [selectedFormat]: existing?.metadata?.[selectedFormat] ?? null };
-      const after = lastMessage(agent);
-      const sent = briefsSchema.parse(existing?.metadata?.[briefs]).filter(({ id }) => id !== messageId);
+      const sent = briefsSchema.parse(agent.metadata?.[briefs]).filter(({ id }) => id !== messageId);
       const key = begun?.key ?? (scope?.start.mode === "copy"
         ? await forkSource(paseo, scope, { root, project })
         : await operation.initialize(root, title, project, agent.id, format === "slides" ? "deck" : undefined));
+      if (scope && begun?.copy) scope.copyId = begun.copy.id;
+      const copy = begun?.copy ?? (scope?.copyId ? { id: scope.copyId, revision: await copied(key, scope.copyId) } : undefined);
       const target = { format: storedFormat(format), agentId: agent.id, workspaceId, key, rootId: rootId(root) };
       const job = startJob(target, false);
       job.delivering = job.unsent = true;
@@ -1556,7 +1642,7 @@ export function registerCreation(server: PluginServerContext) {
           [enabled]: true,
           [selectedFormat]: format,
           [linked]: target,
-          ...(existing && messageId && { [briefs]: [...sent, { id: messageId, key, after }].slice(-10) }),
+          ...(messageId && { [briefs]: [...sent, { id: messageId, key, ...(copy && { copy }) }].slice(-10) }),
         });
         if (existing) {
           await ensureTools(existing, format);
@@ -1567,16 +1653,21 @@ export function registerCreation(server: PluginServerContext) {
         context.text = sourceInstructions(job, scope, format, context.text);
         if (format === "spreadsheet") touch(agent, key);
         job.unsent = false;
+        job.startBy = Date.now() + startLimit;
+        job.messageId = messageId && sentAs(key);
         await agent.send(brief, {
-          messageId,
+          messageId: job.messageId,
           activeTurnBehavior: "queue",
           attachments: [context],
         });
-        job.startBy = Date.now() + startLimit;
+        if (job.messageId) await handedOver(agent, job.messageId, until);
         job.delivering = false;
       } catch (error) {
+        const sentId = job.unsent ? undefined : job.messageId;
+        const left = sentId && (await takeBack(agent, sentId).catch(() => "unknown"));
         const reason = error instanceof Refusal ? busy : await sendFailure(agent, selection?.provider, !!existing);
-        if (!job.unsent && messageId && lastMessage(agent) !== after && agent.status !== "error" && agent.status !== "closed") {
+        const failed = agent.status === "error" || agent.status === "closed";
+        if (left === "delivering" || (left === "arrived" && !failed)) {
           // Only the reply was lost. Sending again would start a second turn.
           job.startBy = Date.now() + startLimit;
           job.delivering = false;
@@ -1587,12 +1678,15 @@ export function registerCreation(server: PluginServerContext) {
         job.error = reason;
         active.delete(agent.id);
         jobs.delete(JSON.stringify([workspaceId, key]));
+        // Paseo is stopping and may deliver the brief when it's back. Retry finds out.
+        if (left === "unknown") return { status: "failed" as const, reason };
         // The brief never arrived: remove only what this request made and relink the chat.
-        if (scope?.copyId) {
-          const copy = { root, project, type: target.format, key, artifactId: scope.copyId };
-          await prepareDelete(copy)
-            .then((ticket) => confirmDelete(ticket, true, async () => true))
-            .catch(() => {});
+        if (copy) {
+          const revision = await copied(key, copy.id).catch(() => undefined);
+          if (revision === copy.revision)
+            await prepareDelete({ root, project, type: target.format, key, artifactId: copy.id })
+              .then((ticket) => confirmDelete(ticket, true, async () => true))
+              .catch(() => {});
         } else if (target.format === "design")
           await discardInitialized(root, key, project, agent.id).catch(() => false);
         else if (format === "spreadsheet") await discardSpreadsheet(root, key, project).catch(() => false);
@@ -1601,7 +1695,7 @@ export function registerCreation(server: PluginServerContext) {
             .setMetadata({
               [linked]: previous ?? null,
               ...(existing && job.unsent && opened),
-              ...(existing && messageId && { [briefs]: sent }),
+              ...(messageId && { [briefs]: sent }),
             })
             .catch(() => {});
         // A chat this request started, still without a message, would pile up on each retry.
