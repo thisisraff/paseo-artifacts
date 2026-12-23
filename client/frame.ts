@@ -54,10 +54,11 @@ const guard = `<script>(() => {
 })();</script>`;
 
 // Paseo's policy doesn't cover link hints (prerender, preconnect, dns-prefetch), and a child
-// frame has its own, unlocked WebRTC. So no link or frame element can be made in a live board.
-// They have no use here: the policy blocks stylesheets, icons and framed pages.
+// frame has its own, unlocked WebRTC. So no link, or element that can hold a frame, can be made in a
+// live board. They have no use here: the policy blocks stylesheets, icons, plugins and framed pages.
 // Trusted Types sends every string that becomes HTML through one function, in browsers that
 // have it. Everything used later is captured now, because the page can replace any built-in.
+const banned = "link|iframe|frame|object|embed|fencedframe";
 const elements = `<script>(() => {
   "use strict";
   const lock = (object, key, value) => Object.defineProperty(object, key, {
@@ -68,21 +69,24 @@ const elements = `<script>(() => {
     for (const key of ["exec","flags"]) lock(regexp, key, regexp[key]);
     return regexp;
   };
-  const tag = pattern(/<(?:[^\\s<>/]*:)?(?:link|iframe|frame)(?=[\\s/>]|$)|<!ENTITY/gi);
+  const tag = pattern(/<(?:[^\\s<>/]*:)?(?:${banned})(?=[\\s/>]|$)|<!ENTITY/gi);
   const swap = RegExp.prototype[Symbol.replace].bind(tag);
   const clean = (html) => swap(html, "<param ");
   const slice = String.prototype.slice;
-  // A tag can be split over several writes.
-  let tail = "";
+  // The parser never gets an unfinished tag name, which another write or the page's own markup
+  // could finish. It waits for the next write instead.
+  const start = RegExp.prototype[Symbol.search].bind(pattern(/<[^\\s<>/]*$/));
+  let held = "";
   const written = (html) => {
-    if (clean(tail + html) !== tail + clean(html)) return "";
-    html = clean(html);
-    tail = apply(slice, tail + html, [-7]);
-    return html;
+    html = held + html;
+    const at = start(html);
+    held = at < 0 ? "" : apply(slice, html, [at]);
+    return clean(at < 0 ? html : apply(slice, html, [0, at]));
   };
   globalThis.trustedTypes?.createPolicy("default", {
     createHTML: (html, type, sink) =>
-      sink === "Document write" || sink === "Document writeln" ? written(html) : clean(html),
+      // writeln adds a line break after this, which finishes a name.
+      sink === "Document write" ? written(html) : sink === "Document writeln" ? apply(slice, written(html + "\\n"), [0, -1]) : clean(html),
     createScript: (code) => code,
     createScriptURL: (url) => url
   });
@@ -104,8 +108,8 @@ const elements = `<script>(() => {
         });
     }
   }
-  const banned = pattern(/^(?:[^]*:)?(?:link|iframe|frame)$/i);
-  const isBanned = RegExp.prototype.test.bind(banned);
+  const name = pattern(/^(?:[^]*:)?(?:${banned})$/i);
+  const isBanned = RegExp.prototype.test.bind(name);
   for (const [object, key, at] of [
     [Document.prototype, "createElement", 0],
     [Document.prototype, "createElementNS", 1],
@@ -120,8 +124,10 @@ const elements = `<script>(() => {
   wrap(CustomElementRegistry.prototype, "define", (original, self, [name, type, options]) => {
     const base = options?.extends;
     if (base === undefined) return apply(original, self, [name, type]);
-    if (isBanned("" + base)) throw new TypeError("Not available in a live board");
-    return apply(original, self, [name, type, { extends: "" + base }]);
+    // Asked for once, because it can answer differently the next time.
+    const local = "" + base;
+    if (isBanned(local)) throw new TypeError("Not available in a live board");
+    return apply(original, self, [name, type, { extends: local }]);
   });
 })();</script><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types 'none'">`;
 

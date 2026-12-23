@@ -46,7 +46,7 @@ async function lab(t: TestContext) {
       const peer=\`const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udp.address().port}"}]});
         p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))\`;
       const calls="<script>"+peer+"</"+"script>";`;
-    const html = `<html><body><h1>Board</h1><script>${setup}${script}</script></body></html>`;
+    const html = `<html><body><h1>Board</h1><script>${setup}${script.replace("URL/", url)}</script></body></html>`;
     const page = await browser.newPage();
     try {
       await page.goto(url + "host");
@@ -123,6 +123,68 @@ test("a live board can't open a child frame, which would have its own WebRTC", a
     say(typeof RTCPeerConnection+" "+length)})`, "page: undefined 0");
   assert.ok(heard.includes("page: undefined 0"), heard.join());
   assert.equal(packets, 0);
+});
+
+for (const tag of ["object", "embed", "fencedframe"])
+  test(`a live board can't make ${tag}, which can hold a frame`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { heard } = await run(`
+      const tag=${JSON.stringify(tag)}, html="<"+tag+' data="about:blank" src="about:blank">';
+      document.write(html);
+      addEventListener("load",()=>{
+        const made=document.createElement(tag);
+        for(const name of ["data","src"])made.setAttribute(name,"about:blank");
+        document.body.append(made);
+        document.body.insertAdjacentHTML("beforeend",html);
+        setTimeout(()=>say(document.querySelectorAll(tag).length+" elements, "+length+" frames"),300)})`, "ready secret");
+    assert.ok(heard.includes("page: 0 elements, 0 frames"), heard.join());
+  });
+
+test("a custom element can't say it extends one thing and then be a link", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard, requests } = await run(`addEventListener("load",()=>{
+    let asked=0;
+    class L extends HTMLLinkElement{}
+    try{
+      customElements.define("x-l",L,{extends:{toString(){return asked++?"link":"b"}}});
+      const l=new L();l.rel="prerender";l.href=url+"custom?"+"s".repeat(3000);document.head.append(l);say("made");
+    }catch{}
+    // An element a board can extend still can be.
+    class B extends HTMLButtonElement{}
+    customElements.define("x-b",B,{extends:"button"});
+    say(asked+" "+new B().localName)})`, "page: 1 button");
+  assert.deepEqual(requests, []);
+  assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: 1 button"]);
+});
+
+test("a tag split over writes in any order never becomes a link", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const rest = (name: string) => `"nk rel='prerender' href='"+url+"${name}'>"`;
+  const ways = {
+    nested: `document.write("<script>document.write('<li')</"+"script>"+${rest("nested")});`,
+    // The page's own markup finishes the tag.
+    markup: `document.write("<li")</script>nk rel="prerender" href="URL/markup"><script>`,
+    other: `const o=document.implementation.createHTMLDocument("");document.write("<li");try{o.write("xxxxxxxxx")}catch{}document.write(${rest("other")});`,
+    long: `document.write("<");document.write("l");document.writeln("ink");document.write(${rest("long").replace("nk", "")});`,
+  };
+  for (const [name, code] of Object.entries(ways)) {
+    const { heard, requests } = await run(`${code}
+      addEventListener("load",()=>{if(document.querySelector("link"))say("made");say("done")})`, "page: done");
+    assert.deepEqual([requests, heard.filter((x) => x.startsWith("page"))], [[], ["page: done"]], name);
+  }
+});
+
+test("a page can still write its markup in pieces", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard } = await run(`
+    for(const piece of "<ul id=list><li class='a'>1 < 2</li><li>two</li></ul>")document.write(piece);
+    document.writeln("<p");document.write("id=last>end</p><pre>");document.writeln("a");document.writeln("b");document.write("</pre>");
+    say(document.querySelector("#list").outerHTML+document.querySelector("#last").textContent+JSON.stringify(document.querySelector("pre").textContent))`, "ready secret");
+  assert.ok(heard.includes('page: <ul id="list"><li class="a">1 &lt; 2</li><li>two</li></ul>end"a\\nb\\n"'), heard.join());
 });
 
 test("a live board that navigates itself is stopped before a request or a call leaves", async (t) => {
