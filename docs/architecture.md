@@ -122,7 +122,7 @@ Every call returns a promise. Values are JSON, and a missing key reads as `null`
 - **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run that missed a change from another window, or whose own write failed, saves no still. **Stop** and leaving a slide in Present wait up to two seconds for a change that was just made. Leaving before a board has changed any data doesn’t wait. A second **Stop** doesn’t wait. Stills leave out typed text.
 - **Delete** removes `state.json` and the stored copy with the design.
 
-A page can’t send requests, but it can still make the browser look up and connect to an address, and the host name could carry a little saved data. The [limits on what to open](#boundaries-to-test) apply.
+A page can’t send requests, but it can still send saved data out in DNS lookups and connection attempts to host names it makes up. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
