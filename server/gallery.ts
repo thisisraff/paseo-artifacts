@@ -1,5 +1,5 @@
 import { runs } from "../shared/design";
-import { documentText } from "./gallery-text";
+import { documentExcerpt, documentText } from "./gallery-text";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -41,11 +41,11 @@ export async function cachedSheets(workspace: string) {
 async function metadata(root: string, type: Format, key: string, path: string, edited: number) {
   if (type === "document") {
     const { title, markdown } = await documentContent(root, key);
-    const text = documentText(markdown);
+    const excerpt = documentExcerpt(markdown);
     return {
-      item: { type, key, title, edited, excerpt: text.slice(0, 300).trim() },
+      item: { type, key, title, edited, excerpt },
       files: [],
-      completeExcerpt: text.length <= 300,
+      completeExcerpt: documentText(markdown) === excerpt,
     };
   }
   if (type === "spreadsheet") {

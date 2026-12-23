@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Markdown } from "@getpaseo/plugin/client/ui";
+import { DocumentMarkdown } from "./document-markdown";
 import { Still as SheetStill } from "./sheet-still";
 import { copySource, deleteNotice, deletedNotice, removalRequest } from "./workspace";
 import { BoardView } from "./board-view";
@@ -78,7 +78,7 @@ export function ArchivePreview({
     );
   if (!data) return <Text style={muted}>Loading preview…</Text>;
   if (data.still?.length) return <SheetStill rows={data.still} theme={theme} />;
-  if (data.markdown !== undefined) return <Markdown>{data.markdown}</Markdown>;
+  if (data.markdown !== undefined) return <DocumentMarkdown theme={theme}>{data.markdown}</DocumentMarkdown>;
   if (!cover && Platform.OS !== "web")
     return (
       <BoardView

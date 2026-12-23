@@ -742,6 +742,23 @@ export async function smoke(url, manifest, sample) {
     assert.ok(await pinCard.evaluate((el) => el.contains(document.activeElement)));
     await button("Ask about 1 pin").waitFor();
     await button("Pins, 1").waitFor();
+    // Syntax Paseo's own Mermaid can't draw, and an SVG that repeats itself a million times.
+    const repeats = Array.from({ length: 10 }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(4)}</g>`);
+    const folder = join(dirname(dirname(dirname(manifest))), "documents");
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      join(folder, "pictures.md"),
+      "# Pictures\n\n```mermaid\nflowchart TD\n A@{ shape: cyl, label: \"Store\" } --> B\n```\n\n```svg\n" +
+        `<svg viewBox="0 0 90 40"><g id="a0"><rect width="9" height="9"/></g>${repeats.join("")}</svg>` +
+        "\n```\n",
+    );
+    await button("Artifacts").first().click();
+    await page.getByRole("button", { name: /^Document Pictures/ }).first().click();
+    await page.getByTestId("document-scroll").getByRole("img").first().waitFor();
+    await page.getByText(/takes too long to draw/).waitFor();
+    await button("Export").click();
+    await page.getByText(/Exported artifacts.*couldn’t be drawn/).waitFor();
+    await capture("pictures");
   } finally {
     await browser.close();
   }

@@ -159,7 +159,9 @@ const requests = [];
 let hits = 0;
 const listener = createServer((_, res) => { hits++; res.end(); });
 await new Promise((done) => listener.listen(0, "127.0.0.1", done));
-const received = [];
+let runtimes = 0;
+let stillsSent = 0;
+let dataSent = 0;
 let loads = 0;
 
 try {
@@ -169,7 +171,11 @@ try {
     addEventListener("securitypolicyviolation", (e) => window.refused.push(e.effectiveDirective));
   });
   page.on("request", (r) => r.frame() !== page.mainFrame() && requests.push(r.url().slice(0, 100)));
-  page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => { if (payload.length > 100_000) received.push(payload.length); }));
+  page.on("websocket", (ws) => {
+    // The runtime is the only reply over 512 KB. It arrives in chunks, and the first one names the reply.
+    ws.on("framereceived", ({ payload }) => { if (payload.length === 512 * 1024 && payload.toString("latin1", 0, 200).includes("plugin.rpc.invoke.response")) runtimes++; });
+    ws.on("framesent", ({ payload }) => { if (payload.includes("artifacts.poster.save")) stillsSent++; if (payload.includes("artifacts.board.data")) dataSent++; });
+  });
   await mkdir(studio);
   studio = await realpath(studio);
   await host.cli("workspace", "create", "--isolation", "local", "--path", studio, "--title", "Studio");
@@ -570,10 +576,14 @@ try {
   });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {
-    // It arrives as two full 512 KB chunks and a rest.
-    const chunks = received.filter((size) => size === 512 * 1024).length;
-    assert.equal(chunks, 2 * loads, received.join());
+    assert.equal(runtimes, loads);
     return "sent once per page load, for every App and every restart";
+  });
+  await check("an App saves its stills without asking for saved data", async () => {
+    // Nearly every App in the errors part is broken, so it may send none.
+    assert.ok(stillsSent > 0 || part === "errors", "no still was sent");
+    assert.equal(dataSent, 0);
+    return `${stillsSent} stills sent, 0 requests for saved data`;
   });
   finish();
 } finally {
