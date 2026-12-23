@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { HtmlFrame, Icon } from "@getpaseo/plugin/client/ui";
+import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { appSignal } from "../shared/app-error";
 import { savePoster } from "../shared/poster";
@@ -24,6 +24,9 @@ import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 const startLimit = 6000;
+// How often a running App is asked for a sign of life, and how long it may stay silent.
+const beat = 2000;
+const silence = 3500;
 type Theme = CanvasProps["theme"];
 type PreviewProps = {
   page: Page;
@@ -31,7 +34,7 @@ type PreviewProps = {
   theme: Theme;
   exit?: () => void;
   // An App reports its own start and errors, and an error in a click handler doesn't end the run.
-  app?: { message: (data: unknown) => void; script: (message: string) => void };
+  app?: { message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
 };
 export type Phase =
   | "checking"
@@ -39,11 +42,13 @@ export type Phase =
   | "running"
   | "stopped"
   | "timeout"
+  | "hang"
   | "script"
   | "navigation"
   | "load"
   | "csp";
 const reasons = {
+  hang: "Preview stopped responding.",
   script: "A script failed. Check the saved source.",
   navigation: "Navigation detected. A request may have left the preview.",
   load: "Preview failed to load.",
@@ -268,6 +273,27 @@ export function Running({
     return () => clearTimeout(timer);
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
+  // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
+  const frame = useRef<HtmlFrameHandle>(null);
+  const heard = useRef(0);
+  const hung = useRef(app?.hung);
+  hung.current = app?.hung;
+  const watched = !!app && (phase === "running" || phase === "script");
+  useEffect(() => {
+    if (!watched) return;
+    const ask = () => frame.current?.postMessage({ type: "app-ping" });
+    let last = (heard.current = performance.now());
+    ask();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      // This page was held up itself, such as after sleep, so answers may be waiting too.
+      if (now - last > beat + 1000) heard.current = now;
+      last = now;
+      if (now - heard.current > silence) hung.current?.();
+      else ask();
+    }, beat);
+    return () => clearInterval(timer);
+  }, [watched]);
   const run = () =>
     set((current) =>
       current !== "starting"
@@ -295,11 +321,13 @@ export function Running({
       )}
 
       <HtmlFrame
+        ref={frame}
         testID="interactive-preview"
         html={interactiveDocument(page.html!, instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (mounted.current && app) {
+            heard.current = performance.now();
             if (appSignal(message) === "app-started") run();
             app.message(message);
           }

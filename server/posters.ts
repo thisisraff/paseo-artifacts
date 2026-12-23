@@ -11,7 +11,8 @@ import { designFile } from "./storage-format";
 
 function validate(value: unknown) {
   const data = snapshot.parse(value);
-  validateBoard(data.html);
+  // Only an agent's own HTML needs a data-art-id. An empty one, which no page can have, stands in.
+  validateBoard(data.html, new Set([""]));
   return data;
 }
 

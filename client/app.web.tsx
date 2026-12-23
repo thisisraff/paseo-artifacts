@@ -86,7 +86,7 @@ function AppView(props: Props & { page: Page }) {
   const [empty, setEmpty] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [version, setVersion] = useState(opened?.revision);
-  const [updated, setUpdated] = useState(false);
+  const [updated, setUpdated] = useState("");
   const [code, showCode] = useState(false);
   const [details, showDetails] = useState(false);
   const restart = useCallback(() => {
@@ -96,13 +96,13 @@ function AppView(props: Props & { page: Page }) {
     setEmpty(false);
   }, []);
   if (opened && opened.revision !== version) {
-    setUpdated(!!version);
+    setUpdated(version ? "Updated" : "");
     setVersion(opened.revision);
     restart();
   }
   useEffect(() => {
     if (!updated) return;
-    const timer = setTimeout(() => setUpdated(false), 2400);
+    const timer = setTimeout(() => setUpdated(""), 2400);
     return () => clearTimeout(timer);
   }, [updated, version]);
 
@@ -112,13 +112,17 @@ function AppView(props: Props & { page: Page }) {
   const [shown, setShown] = useState(false);
   const [begun, begin] = useState("");
   if (shown && begun !== run) begin(run);
-  // Another preview took over while this one was hidden.
+  // Another preview took over while this one was hidden, or it froze there.
+  const seen = useRef(false);
   const paused = useRef(false);
   paused.current = phase === "stopped";
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => {
+      seen.current = entry.isIntersecting;
       setShown(entry.isIntersecting);
-      if (entry.isIntersecting && paused.current) restart();
+      if (!entry.isIntersecting || !paused.current) return;
+      restart();
+      setUpdated("Restarted");
     });
     observer.observe(root.current!);
     return () => observer.disconnect();
@@ -136,8 +140,8 @@ function AppView(props: Props & { page: Page }) {
     fail(next);
     if (next.kind === "crash") mark();
   }
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- Once per run that never started.
-  useEffect(() => void (phase === "timeout" && mark()), [phase]);
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- Once per run that never started or froze.
+  useEffect(() => void ((phase === "timeout" || phase === "hang") && mark()), [phase]);
   const crashed = failure?.kind === "crash";
   const playing = phase === "starting" || phase === "running";
   const screen = appScreen({
@@ -238,7 +242,7 @@ function AppView(props: Props & { page: Page }) {
           {tab("Code", code)}
         </div>
         <span role="status" style={{ color: c.foregroundMuted, fontSize: 12, whiteSpace: "nowrap" }}>
-          {updated ? "Updated" : copied}
+          {updated || copied}
         </span>
         <span style={{ flex: 1 }} />
         {history("undo", props.undoAgent)}
@@ -344,6 +348,8 @@ function AppView(props: Props & { page: Page }) {
                     problem(reports.receive(data));
                   },
                   script: (text) => problem(reports.script(text)),
+                  // Nobody watches a hidden one, so it only starts again when it's back.
+                  hung: () => set(seen.current ? "hang" : "stopped"),
                 }}
               />
             </LiveSlot>
@@ -374,7 +380,7 @@ function LastStill({ place, colors: c, failed }: { place: ReturnType<typeof addr
       )}
     </div>
   );
-  if (!data) return empty;
+  if (!data?.html) return empty;
   return (
     <div aria-label="Last working version" role="img" style={{ flex: 1, minWidth: 0, opacity: 0.45 }}>
       <StillImage height="100%" capture={{ ...data, needsFix: undefined }}>{empty}</StillImage>

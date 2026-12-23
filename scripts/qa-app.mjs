@@ -1,5 +1,5 @@
 // Runs Apps in the studio of a disposable Paseo, in a headless browser.
-// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs]
+// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs|freezes]
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -72,6 +72,12 @@ export default function App() {
 }
 `;
 
+const freezer = (button, effect = "") => `import { useEffect } from "react";
+export default function App() {
+  useEffect(() => { ${effect} }, []);
+  return <main data-art-id="app"><h1 data-art-id="title">Still fine</h1><button data-art-id="go" ${button}>Go</button></main>;
+}
+`;
 const loop = `export default function App() { let i = 0; while (true) { i++; } return <p>{i}</p>; }
 `;
 
@@ -94,7 +100,7 @@ const { hosts: [host], page, url, close } = await openHosts([{ name: "A", label:
 } } }]);
 process.on("SIGINT", () => void close().then(() => process.exit(130)));
 const { check: every, finish } = checks(page);
-// Each part has its own Paseo, so all three can run at once.
+// Each part has its own Paseo, so they can run at once.
 const part = process.argv[2];
 let group = "";
 const check = (name, run) => (!part || !group || part === group) && every(name, run);
@@ -149,11 +155,17 @@ try {
   await host.cli("workspace", "create", "--isolation", "local", "--path", studio, "--title", "Studio");
   const [workspace] = JSON.parse(await host.cli("workspace", "ls", "--json"));
   [{ projectId: project }] = JSON.parse(await host.cli("project", "ls", "--json"));
+  const second = join(await realpath(host.dir), "Second");
+  await mkdir(second);
+  await host.cli("workspace", "create", "--isolation", "local", "--path", second, "--title", "Second");
+  await publish(second, await initialize(second, "Flat page", second), "<!doctype html><html><body><h1 data-art-id=\"title\">Flat and fine</h1></body></html>", "Flat page", { id: "flat", title: "Flat page", width: 800, height: 500 }, undefined, second);
   await save("Ferry app", chart);
   await save("Budget app", budget("Trip budget"));
   await save("Broken app", broken);
   await save("Hostile app", hostile);
   await save("Loop app", budget("Before the loop"));
+  await save("Click loop app", freezer("onClick={() => { while (true); }}"));
+  await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
   const exported = { Text: '"hello"', Number: "42", Element: "<p>Hi</p>" };
   const blank = {
@@ -422,18 +434,22 @@ try {
     await shot("attach-failed");
     return (await reason.innerText()).replace(/\s+/g, " ");
   });
-  await check("switching tabs keeps the App where it was", async () => {
-    await open("Budget app");
-    await frame.getByRole("button", { name: /Count/ }).click();
-    await frame.getByText("Count 1").waitFor();
+  // Opens another tab beside the studio, then comes back.
+  const away = async (meanwhile = () => page.waitForTimeout(1000)) => {
     const studioTab = page.getByTestId(/^workspace-tab-/).getByText("Artifacts", { exact: true }).last();
     const bar = await studioTab.boundingBox();
     await page.getByRole("button", { name: "New tab" }).last().click();
     await page.getByRole("menuitem", { name: /^Agent/ }).or(page.getByText("Agent", { exact: true })).last().click();
     await until("another tab", async () => !(await page.locator(".artifacts-app").isVisible()));
-    await page.waitForTimeout(1000);
+    await meanwhile();
     await page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
     await page.locator(".artifacts-app").waitFor();
+  };
+  await check("switching tabs keeps the App where it was", async () => {
+    await open("Budget app");
+    await frame.getByRole("button", { name: /Count/ }).click();
+    await frame.getByText("Count 1").waitFor();
+    await away();
     await frame.getByText("Count 1").waitFor();
     return "Count 1 before and after";
   });
@@ -472,6 +488,39 @@ try {
     await frame.getByText("After the loop").waitFor({ timeout: 30000 });
     await alert.waitFor({ state: "detached" });
     return "banner, still, Needs a fix in the Library, and a fixed version runs";
+  });
+  group = "freezes";
+  await check("an App that freezes on a click says so", async () => {
+    await open("Click loop app");
+    await frame.getByText("Still fine").waitFor();
+    await page.waitForTimeout(1500);
+    // The click never returns, so don't wait for it.
+    void frame.getByRole("button", { name: "Go" }).click({ timeout: 2000 }).catch(() => {});
+    await alert.getByText("The App stopped responding").waitFor({ timeout: 9000 });
+    await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    await shot("froze");
+    await button("Restart").click();
+    await frame.getByText("Still fine").waitFor({ timeout: 25000 });
+    await alert.waitFor({ state: "detached" });
+    return "banner over the last still, and Restart runs it again";
+  });
+  await check("an App that freezes behind a tab stops quietly, and others still open", async () => {
+    await open("Later loop app");
+    await frame.getByText("Still fine").waitFor();
+    await away(() => page.waitForTimeout(11500));
+    await page.getByText("Restarted", { exact: true }).waitFor();
+    assert.equal(await alert.count(), 0);
+    await frame.getByText("Still fine").waitFor({ timeout: 25000 });
+    // Freeze it again, now behind the Library and another workspace.
+    await library();
+    await page.waitForTimeout(6500);
+    const started = Date.now();
+    await page.getByRole("button", { name: /^Design Flat page/ }).first().click();
+    const shown = () => Promise.all(page.frames().map((f) => Promise.race([f.getByText("Flat and fine").isVisible().catch(() => false), new Promise((done) => setTimeout(done, 500, false))])));
+    await until("the static design in the other workspace", async () => (await shown()).includes(true), 30000);
+    await shot("flat-after-freeze");
+    return `restarted with a note, and a static design elsewhere showed after ${((Date.now() - started) / 1000).toFixed(1)} s`;
   });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {

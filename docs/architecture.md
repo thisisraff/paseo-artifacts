@@ -135,6 +135,8 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 
 The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.
 
+Previews share a browser process, so one frozen App would block all others, even from a hidden tab. The studio sends a running App `app-ping` every 2 seconds and removes it after about 4 seconds without an answer. The next preview then waits in `client/recovery.web.tsx` until the process is free.
+
 The frame reports a problem as `{type: "app-error"}`. App code can forge that message, so `shared/app-error.ts` checks its shape and size and accepts one report of each kind per run.
 
 | What failed | What the studio shows |
@@ -144,6 +146,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 | The first version | An empty state that points to **Fix with agent** and **Code** |
 | A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |
 | Nothing: it runs but its screen is empty | A quiet note, until something is drawn |
+| Freezing later, such as an endless loop in a click handler | The last good still under a banner. A hidden App stops quietly and restarts when its tab is back |
 | Compiling, after an edit on disk | The newest version in History that compiles, with a note saying so |
 
 `scripts/app-error.mjs` turns the error into a message, line and component. React’s production build reports numbered codes, so `scripts/react-errors.json` holds the text for the 85 it can throw. The table adds about 12 KB.
@@ -152,7 +155,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 
 The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed, never started or doesn’t compile. The tag shows without a still too.
 
-Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors` or `tabs` to run one part. All three can run at once, in about a minute.
+Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors`, `tabs` or `freezes` to run one part. All four can run at once, in about a minute.
 
 ## Format boundary
 

@@ -19,6 +19,10 @@ function load(name) {
 }
 
 const send = parent.postMessage.bind(parent);
+// The studio asks now and then, and stops an App that can't answer.
+addEventListener("message", ({ data, source }) => {
+  if (source === parent && data?.type === "app-ping") send({ type: "app-pong" }, "*");
+});
 const root = () => document.getElementById("root");
 const report = (kind, error, drawn, componentStack) =>
   send({ type: "app-error", kind, drawn, ...describeError(error, componentStack) }, "*");

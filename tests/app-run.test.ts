@@ -110,6 +110,13 @@ test("an App whose first version can't compile needs a fix, without a still", as
   assert.deepEqual(await readStill(root, key, "sales"), neverWorked);
 });
 
+test("an App without a single data-art-id gets a still too", async () => {
+  const { root, key } = await studio("export default function App() { return <p>bare</p>; }");
+  const revision = sourceRevision("export default function App() { return <p>bare</p>; }");
+  await storePoster(root, key, "sales", revision, { ...shot(""), html: "<html><body><p>bare</p></body></html>" });
+  assert.match((await loadPoster(root, key, "sales"))!.html, /bare/);
+});
+
 test("Quick look and archives show the last good still, never the source", async () => {
   const { root, key } = await studio(app("One"), app("Two"));
   await storePoster(root, key, "sales", sourceRevision(app("Two")), shot("Two"));

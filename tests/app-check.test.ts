@@ -2,7 +2,10 @@ import { home } from "./home";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
+import threads from "node:worker_threads";
+import { checkApp } from "../server/app";
 import { listDesigns } from "../server/designs";
 import { initialize, preview, publish } from "../server/store";
 
@@ -18,6 +21,28 @@ async function studio() {
   const file = join(root, "artifacts/designs", key, "x.tsx");
   return { root, key, file, sourceRevision };
 }
+
+// First, while no worker is waiting for reuse.
+test("a worker that couldn't start is tried again for the same App", async () => {
+  const { Worker } = threads;
+  threads.Worker = class { constructor() { throw Error("No threads left"); } } as never;
+  syncBuiltinESMExports();
+  const source = app("<p>Threads</p>");
+  try {
+    await assert.rejects(checkApp(source), /No threads left/);
+  } finally {
+    threads.Worker = Worker;
+    syncBuiltinESMExports();
+  }
+  assert.ok((await checkApp(source)).code);
+});
+
+test("a busy plugin still takes an answer that arrived in time", async () => {
+  const answer = checkApp(app("<p>Busy</p>"));
+  const until = Date.now() + 2300;
+  while (Date.now() < until);
+  assert.equal((await answer).problem, undefined);
+});
 
 test("an App that takes too long to check is refused while other work stays fast", async () => {
   const [annex, other] = await Promise.all([studio(), studio()]);

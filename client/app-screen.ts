@@ -5,9 +5,10 @@ import { source } from "../shared/feedback";
 import { ago } from "./artifact-labels";
 
 // Why Paseo isn't running the frame. "stopped" means another preview took over.
-export type Stopped = "stopped" | "timeout" | "navigation" | "load" | "csp";
+export type Stopped = "stopped" | "timeout" | "hang" | "navigation" | "load" | "csp";
 const reasons = {
   timeout: "It took too long to start.",
+  hang: "It was busy for too long, as in an endless loop.",
   navigation: "It tried to open another page. A request may have left the preview.",
   load: "Its preview didn’t load.",
   csp: "Its preview was blocked.",
@@ -53,7 +54,8 @@ export function appScreen({
     failure: { board: page.id, sourceRevision: page.sourceRevision ?? "", ...error },
   });
   const crashed = failure?.kind === "crash";
-  const stage = crashed ? (failure.drawn ? "dim" : "still") : stopped ? "still" : "app";
+  const stage = stopped ? "still" : crashed ? (failure.drawn ? "dim" : "still") : "app";
+  const ended = stopped && stopped !== "stopped" ? reasons[stopped] : undefined;
   if (page.error) {
     const message = page.error.slice(0, 2000);
     const line = Number(/\bline (\d+)/i.exec(message)?.[1]) || undefined;
@@ -73,7 +75,7 @@ export function appScreen({
     };
   }
   if (!opened) return { stage: "loading" };
-  if (failure) {
+  if (failure && (crashed || !ended)) {
     const { message, line, component, details } = failure;
     const where = [component && "in " + component, line && "line " + line].filter(Boolean).join(", ");
     return {
@@ -92,12 +94,10 @@ export function appScreen({
   }
   if (stopped === "stopped")
     return { stage, note: "Paused while another preview runs. Choose Restart to run it here." };
-  if (stopped)
-    return {
-      stage,
-      banner: { title: "The App stopped", text: reasons[stopped], details: reasons[stopped] },
-      ...describe({ message: "The App stopped. " + reasons[stopped] }),
-    };
+  if (ended) {
+    const title = stopped === "hang" ? "The App stopped responding" : "The App stopped";
+    return { stage, banner: { title, text: ended, details: ended }, ...describe({ message: title + ". " + ended }) };
+  }
   return empty ? { stage, note: "Nothing was drawn. The App runs, but its screen is empty." } : { stage };
 }
 

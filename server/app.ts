@@ -33,10 +33,13 @@ function start() {
 function run(source: string) {
   const worker = idle.pop() ?? start();
   return new Promise<CheckedApp & { unsure?: true }>((resolve) => {
-    const timer = setTimeout(() => stop(tooComplex), timeLimit);
+    let finished = false;
+    // A busy plugin can reach the limit before it reads an answer that is already here.
+    const timer = setTimeout(() => setImmediate(() => finished || stop(tooComplex)), timeLimit);
     const failed = (error: Error & { code?: string }) =>
       stop(error.code === "ERR_WORKER_OUT_OF_MEMORY" ? tooComplex : "Artifacts couldn't check this App: " + error.message);
     function done(result: CheckedApp) {
+      finished = true;
       clearTimeout(timer);
       worker.off("error", failed);
       idle.push(worker);
@@ -87,6 +90,8 @@ export function checkApp(source: string): Promise<CheckedApp> {
     return answer;
   });
   checked.set(hash, result);
+  // A worker that couldn't start says nothing about the App.
+  result.catch(() => checked.delete(hash));
   if (checked.size > 100) checked.delete(checked.keys().next().value!);
   return result;
 }

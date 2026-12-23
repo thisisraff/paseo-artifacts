@@ -74,6 +74,17 @@ test("a preview Paseo stopped says why", () => {
   assert.match(paused.note!, /Restart/);
 });
 
+test("an App that froze is taken down with the reason, also after an earlier error", () => {
+  for (const failure of [undefined, { ...crash, kind: "error" as const }]) {
+    const { stage, banner, failure: sent } = appScreen({ page, opened, failure, stopped: "hang", now });
+    assert.deepEqual([stage, banner?.title], ["still", "The App stopped responding"]);
+    assert.match(sent!.message, /^The App stopped responding/);
+  }
+  // A crash explains more, but its frame can't stay either.
+  const both = appScreen({ page, opened, failure: crash, stopped: "hang", now });
+  assert.deepEqual([both.stage, both.banner?.title], ["still", "The App stopped with an error"]);
+});
+
 function chat(prompt = "") {
   const box = {
     prompt,
