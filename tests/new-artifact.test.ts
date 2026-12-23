@@ -22,6 +22,27 @@ test("each registered format supplies its own Auto hints and a manual choice alw
   assert.equal(suggestFormat("Create a landing page"), formatSchema.enum.design);
 });
 
+test("Auto picks App for something that works, unless the brief names another kind", () => {
+  const expected: Record<string, string[]> = {
+    app: [
+      "A sales dashboard with three charts", "Loan calculator with a table of payments",
+      "habit tracker", "A budget tracker with charts", "unit converter for cooking",
+      "An interactive tool to compare ferry prices", "A dashboard with a list of notes",
+      "a React component for a price picker", "un tableau de bord des ventes",
+    ],
+    design: [
+      "A mockup of a sales dashboard", "Wireframe for a loan calculator", "Design a habit tracker",
+      "An interactive prototype of our landing page", "Onboarding screens for a travel app",
+      "A page about our Q3 numbers", "A project timeline",
+    ],
+    document: ["A report on our sales dashboard", "Write a guide to the booking app"],
+    slides: ["Slides about our new dashboard"],
+    spreadsheet: ["Invoice tracker with client, date and amount", "A spreadsheet for our loan calculator"],
+  };
+  for (const [format, briefs] of Object.entries(expected))
+    for (const brief of briefs) assert.equal(suggestFormat(brief), format, brief);
+});
+
 test("only Create sends, destination switches preserve input and clear incompatible chat, failed requests can retry", async () => {
   const initial: BriefState = {
     key: "press-0123456789",

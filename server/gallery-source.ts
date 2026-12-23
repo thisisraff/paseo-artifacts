@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/server";
-import { storedFormat, type Format, type StartingPoint } from "../shared/library";
+import { displayFormat, opensApp, storedFormat, type Format, type StartingPoint } from "../shared/library";
 import { designFile } from "./storage-format";
 import { continueIn, workingFiles, type Workspace } from "./library";
 import { resolve } from "./library-rpc";
@@ -61,7 +61,9 @@ export async function prepareSource(
     throw Error("Start a spreadsheet from a brief. Spreadsheets can't use or become a starting point yet.");
   const { files, item } = await load(paseo, start);
   const content = describe(files, item.type);
-  const original = "kind" in content && content.kind === "deck" ? "slides" : item.type;
+  const original = "boards" in content
+    ? displayFormat({ type: item.type, kind: content.kind, ...opensApp(content.boards) })
+    : item.type;
   if (start.mode === "copy" && original !== format)
     throw Error("Choose the original format to make a copy.");
   const { title } = content;

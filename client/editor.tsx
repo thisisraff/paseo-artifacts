@@ -89,6 +89,7 @@ export function Brief({
       <View
         style={{
           flexDirection: "row",
+          flexWrap: "wrap",
           alignSelf: "flex-start",
           gap: 2,
           padding: 3,

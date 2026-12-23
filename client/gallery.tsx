@@ -59,7 +59,8 @@ export function GalleryCard({
   // Star, Quick look and Manage work on this computer's files only, while it is on.
   const tools = web && !remote && !away;
   const design = item.type === "design";
-  const icon = design ? "Layers" : item.type === "spreadsheet" ? "Table" : "FileText";
+  const app = displayFormat(item) === "app";
+  const icon = app ? "AppWindow" : design ? "Layers" : item.type === "spreadsheet" ? "Table" : "FileText";
   const multiple = (item.boards ?? 0) > 1;
   const height = Math.round((width * 9) / 16);
   const small = width < 235;
@@ -95,12 +96,13 @@ export function GalleryCard({
     >
       <Icon name={icon} color={c.foregroundMuted} size={22} />
       <Text style={muted}>
-        {item.interactive ? "Interactive" : web ? "No preview" : formats[item.type]}
+        {app ? "App" : item.interactive ? "Interactive" : web ? "No preview" : formats[item.type]}
       </Text>
     </View>
   );
   const meta = [
-    design && item.boards ? item.boards + (item.kind ? " slide" : " board") + (multiple ? "s" : "") : null,
+    app && formats.app,
+    design && item.boards && (!app || multiple) ? item.boards + (item.kind ? " slide" : " board") + (multiple ? "s" : "") : null,
     detail ?? ago(item.edited, now),
   ]
     .filter(Boolean)

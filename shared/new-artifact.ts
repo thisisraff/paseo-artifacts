@@ -108,15 +108,30 @@ export function output(state: BriefState) {
     : suggestFormat(state.brief, state.choice);
 }
 
+// Naming one of these says what to make, even when the brief mentions a dashboard or an app.
+const otherKinds = [
+  "design", "mockup", "mockups", "mock up", "wireframe", "wireframes", "prototype", "screen", "screens",
+  "website", "landing page", "poster", "illustration", "draw", "dessine", "maquette",
+  ...formatTable.slides.hints,
+  "document", "memo", "report", "proposal", "letter", "essay", "article", "guide", "rapport",
+  "spreadsheet", "excel", "xlsx", "csv", "tableur",
+];
+
+// Auto picks an App when the brief names something that works, such as a dashboard, calculator or
+// tracker, and no other kind. Otherwise the type with the most hints wins, and Design without any.
 export function suggestFormat(brief: string, choice?: Format): Format {
   if (choice) return choice;
   const words = " " + brief.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
+  const found = (hints: readonly string[]) => hints.filter((hint) => words.includes(" " + hint + " "));
+  const works = found(formatTable.app.hints);
+  // An invoice or budget tracker is rows and totals, unless it wants charts too.
+  const rows = works.join() === "tracker" && found(formatTable.spreadsheet.hints).length;
+  if (works.length && !rows && !found(otherKinds).length) return "app";
   let best = formatKeys[0],
     score = 0;
   for (const key of formatKeys) {
-    const matches = formatTable[key].hints.filter((hint) =>
-      words.includes(" " + hint + " "),
-    ).length;
+    if (key === "app") continue;
+    const matches = found(formatTable[key].hints).length;
     if (matches > score) {
       score = matches;
       best = key;

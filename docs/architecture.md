@@ -106,6 +106,12 @@ Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can 
 
 An App is one React component that runs in an interactive board’s frame. It opens running and fills the studio’s tab, with a read-only Code view beside the preview.
 
+### When an artifact is an App
+
+**App** is a type in New artifact, stored as a design. **Auto** picks it when the description names something that works: dashboard, calculator, converter, tracker, simulator, estimator, charts, tool or interactive. A word for another kind wins, such as mockup, wireframe, poster, prototype, slides or spreadsheet. “Tracker” beside spreadsheet words such as budget or CSV stays a spreadsheet unless the description asks for charts. Everything else follows the older rules, with Design as the default. `suggestFormat` in `shared/new-artifact.ts` holds the rule and its tests list the examples.
+
+The chosen type decides what the agent makes first. In later requests the agent may add an App to a design when the request needs one. The Library labels a design **App** when its first screen is one, since that screen is also the card’s picture.
+
 ### Source and saving
 
 An App is a design board with `mode: "component"`. Its TypeScript source is `<id>.tsx` beside `design.json`. History, Undo, archives and **Continue in…** treat that file like a board’s HTML.

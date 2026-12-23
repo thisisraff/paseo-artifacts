@@ -231,7 +231,7 @@ test("an interrupted generation opens the generating chat over a stale tab or fe
 test("all registry entries use one tab with separate document scroll and source state", async () => {
   const { formats } = await import("../shared/library");
   const { operations } = await import("../server/formats");
-  assert.deepEqual(Object.keys(formats), [formatSchema.enum.design, "document", "slides", "spreadsheet"]);
+  assert.deepEqual(Object.keys(formats), [formatSchema.enum.design, "document", "slides", "spreadsheet", "app"]);
   assert.deepEqual(Object.keys(operations), [formatSchema.enum.design, "document", "spreadsheet"]);
   const target = panel.params.parse({ document: "Weekend notes.md" });
   assert.equal(panel.identity(target), panel.identity({ design: "weekend" }));

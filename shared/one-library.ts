@@ -33,6 +33,7 @@ const remoteCard = z.object({
   starred: shape.starred.catch(undefined),
   updated: shape.updated.catch(undefined),
   kind: shape.kind.catch(undefined),
+  app: shape.app.catch(undefined),
   boards: shape.boards.catch(undefined),
   poster: shape.poster.catch(undefined),
   interactive: shape.interactive.catch(undefined),

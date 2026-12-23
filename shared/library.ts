@@ -45,7 +45,6 @@ export const formatTable = {
       "layout",
       "screen",
       "website",
-      "dashboard",
       "interface",
       "design",
       "poster",
@@ -195,6 +194,56 @@ export const formatTable = {
       "dépenses",
     ],
   },
+  app: {
+    label: "App",
+    placeholder: "What should it do, and with which data?",
+    examples: [
+      {
+        title: "Sales dashboard",
+        art: "chart",
+        prompt:
+          "Make a sales dashboard for a small ferry company, with three totals, bookings per weekday and a weekend filter. Use made-up numbers.",
+      },
+      {
+        title: "Loan calculator",
+        art: "letter",
+        prompt:
+          "Make a loan calculator with amount, interest rate and years, showing the monthly payment and a chart of the balance.",
+      },
+      {
+        title: "Habit tracker",
+        art: "garden",
+        prompt:
+          "Make a habit tracker for one week with four habits to tick off, a streak for each and a progress chart.",
+      },
+      {
+        title: "Kitchen converter",
+        art: "list",
+        prompt:
+          "Make a unit converter for cooking, with grams, cups, spoons, ounces and oven temperatures.",
+      },
+    ],
+    // Auto reads these differently. See suggestFormat.
+    hints: [
+      "dashboard",
+      "dashboards",
+      "calculator",
+      "converter",
+      "tracker",
+      "simulator",
+      "estimator",
+      "interactive",
+      "charts",
+      "tool",
+      "app",
+      "react",
+      "recharts",
+      "tableau de bord",
+      "calculatrice",
+      "convertisseur",
+      "simulateur",
+    ],
+  },
 } as const;
 export type Format = keyof typeof formatTable;
 export const formatKeys = Object.keys(formatTable) as Format[];
@@ -204,12 +253,15 @@ export const formats = Object.fromEntries(
 export const formatSchema = z.enum(formatKeys);
 
 // Creation choices can share one file format, scanner and workspace editor.
-export const storedFormat = (format: Format) => (format === "slides" ? "design" : format);
+export const storedFormat = (format: Format) => (format === "slides" || format === "app" ? "design" : format);
 export type StoredFormat = ReturnType<typeof storedFormat>;
 export const storageKeys = [...new Set(formatKeys.map(storedFormat))];
 export const storageSchema = z.enum(storageKeys);
-export const displayFormat = (item: { type: Format; kind?: "deck" }) =>
-  item.kind === "deck" ? "slides" : item.type;
+// A design is named after its first board, which is also its picture.
+export const opensApp = (boards?: readonly { mode?: string }[]) =>
+  boards?.[0]?.mode === "component" ? { app: true as const } : {};
+export const displayFormat = (item: { type: Format; kind?: "deck"; app?: true }) =>
+  item.kind === "deck" ? "slides" : item.app ? "app" : item.type;
 
 export const listArtifacts = defineRpc({
   name: "artifacts.list",
@@ -219,6 +271,8 @@ export const listArtifacts = defineRpc({
       key: z.string(),
       type: storageSchema,
       kind: z.literal("deck").optional(),
+      // Its own field, because an older Artifacts refuses a kind it doesn't know.
+      app: z.literal(true).optional(),
       title: z.string().trim().min(1),
       poster: z.string().optional(),
       // A spreadsheet's first rows and totals as displayed, for its Library card.
@@ -246,6 +300,7 @@ export const archivedItem = z.object({
   snapshot: z.string().regex(/^[a-f0-9]{64}$/),
   edited: z.number(),
   kind: z.literal("deck").optional(),
+  app: z.literal(true).optional(),
   boards: z.number().optional(),
   excerpt: z.string().max(300).optional(),
 });

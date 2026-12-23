@@ -36,7 +36,7 @@ To install a later release, replace `<tag>` in `paseo plugin update paseo-artifa
 ## Create your first artifact
 
 1. Open **Artifacts** in the sidebar. If your Library is empty and Paseo has only one computer, the creation form opens automatically. Otherwise, choose **New artifact**.
-2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides** or **Spreadsheet** yourself.
+2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides**, **Spreadsheet** or **App** yourself. An App is something that works, such as a dashboard or a calculator.
 3. Choose a **Project** and a **Workspace**. **New workspace** makes one in the project’s folder, named after your description. In an open workspace, **Chat** lets you start a new chat or use one you have.
 4. For a new chat, click **Choose agent** on first use, then pick a **Provider**. Paseo selects that provider’s default model, and you can change it. An open chat keeps its own agent. Then click **Create**.
 

@@ -4,7 +4,7 @@ import { matchesSheetFile, packSheet, SheetHistoryError, unpackSheet } from "./s
 import { documentPrefix, inventory, problem, rememberFailure } from "./archive-health";
 import { saved } from "./personal";
 import { submitted } from "./gallery-metadata";
-import type { ArchiveItem } from "../shared/library";
+import { opensApp, type ArchiveItem } from "../shared/library";
 import { documentName } from "../shared/document";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
@@ -589,7 +589,7 @@ async function snapshotDetails(objects: string, index: unknown, id: string) {
   }
   const design = designFile.read(raw);
   if (design.artifactId === id)
-    return { type: "design", title: design.title, kind: design.kind, boards: design.boards.length } as const;
+    return { type: "design", title: design.title, kind: design.kind, ...opensApp(design.boards), boards: design.boards.length } as const;
 }
 
 // With no readable log, bound title recovery to recent small objects.

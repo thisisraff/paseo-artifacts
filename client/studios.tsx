@@ -143,7 +143,7 @@ function ChatCard({
       }}
     >
       <Icon
-        name={file.type === "document" ? "FileText" : file.type === "spreadsheet" ? "Table" : "Layers"}
+        name={file.type === "document" ? "FileText" : file.type === "spreadsheet" ? "Table" : file.app ? "AppWindow" : "Layers"}
         size={22}
         color={c.foregroundMuted}
       />

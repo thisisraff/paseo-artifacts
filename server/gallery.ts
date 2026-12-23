@@ -9,7 +9,7 @@ import { documentName } from "../shared/document";
 import { sheetFile } from "../shared/spreadsheet";
 import { slideLimit } from "../shared/slides";
 import { galleryItem, type GalleryItem } from "../shared/gallery";
-import { storageKeys, type StoredFormat as Format } from "../shared/library";
+import { opensApp, storageKeys, type StoredFormat as Format } from "../shared/library";
 import { documentContent } from "./documents";
 import { atomic, folder, read, safe, sourceRevision } from "./files";
 import { operations } from "./formats";
@@ -64,6 +64,7 @@ async function metadata(root: string, type: Format, key: string, path: string, e
       edited,
       artifactId: design?.artifactId,
       kind: design?.kind,
+      ...opensApp(boards),
       boards: boards.length,
       poster: boards[0]?.id,
       interactive: runs(boards[0]?.mode),
@@ -92,7 +93,7 @@ async function inspect(
     const path = nested ? join(base, manifestFile) : base;
     const stat = await lstat(await safe(path));
     edited = stat.mtimeMs;
-    const schema = type === "design" ? "v5" : "v7";
+    const schema = type === "design" ? "v6" : "v7";
     const stamp = [schema, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
     let cached =
       previous?.stamp === stamp ? previous : await metadata(root, type, key, path, edited);

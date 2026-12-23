@@ -10,7 +10,7 @@ import { readPoster, savePoster, posterChanged } from "../shared/poster";
 import { crashPoster, loadPoster, readStill, storePoster, watchPoster } from "./posters";
 import { appRuntime } from "./app-runtime";
 import { appCrashed, openApp as openAppRpc } from "../shared/app-runtime";
-import { formatSchema, formats, storedFormat, type Format } from "../shared/library";
+import { displayFormat, formatSchema, formats, opensApp, storedFormat, type Format } from "../shared/library";
 import {
   askDocument,
   documentRequest,
@@ -384,7 +384,7 @@ function briefContext(key: string, format: Format) {
         : "The accompanying message is the complete brief for a new Artifacts design (" +
           key +
           "). Create it on this first turn. Call paseo_artifacts_render directly for the first screen without baseRevision. Follow the tool guide. Do not write files directly. " +
-          (format === "slides" ? deckBrief : ""),
+          (format === "slides" ? deckBrief : format === "app" ? "Make it one App: screen.mode component with source." : ""),
   };
 }
 
@@ -593,7 +593,7 @@ export function registerCreation(server: PluginServerContext) {
       ...(selected ? { selectedBoard: selected.id } : {}),
       pins: pins.map(({ pin, generation }) => ({ pin, generation })),
     };
-    await ensureTools(agent, current.kind === "deck" ? "slides" : "design");
+    await ensureTools(agent, displayFormat({ type: "design", kind: current.kind, ...opensApp(current.boards) }));
     await agent.setMetadata({ [prepared]: request });
     if (failed) return failureAttachment(id, current.title, key, failed.file, failure);
     return attachment(
@@ -898,7 +898,7 @@ export function registerCreation(server: PluginServerContext) {
       .string()
       .max(argumentBudget, sizeAdvice)
       .optional()
-      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. Draw its charts with recharts components, not by hand."),
+      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. The default export is a component that imports only from react and recharts."),
     controls: controlsSchema
       .optional()
       .describe(
@@ -1332,7 +1332,9 @@ export function registerCreation(server: PluginServerContext) {
         );
     const format = document
       ? "document"
-      : request.metadata[selectedFormat] === "slides" ? "slides" : "design";
+      : request.metadata[selectedFormat] === "slides" || request.metadata[selectedFormat] === "app"
+        ? request.metadata[selectedFormat]
+        : "design";
     // Decks use design tools, but switching the instructions requires a fresh session.
     const required = operations[storedFormat(format)].tools;
     if (required.every((name) => tools.some((tool) => tool.name === name)))
@@ -1344,11 +1346,14 @@ export function registerCreation(server: PluginServerContext) {
       : "This chat is linked to an Artifacts design" +
         (current ? " (" + current.key + ")" : "") +
         ". A new brief attachment selects the new design for subsequent work. " +
-        drawingInstructions +
+        (format === "app" ? "" : drawingInstructions) +
         " Follow the render guide. Never write files directly.";
+    const writer = tools.findIndex((tool) => tool.name === (document ? documentTool : toolName));
+    // The rest of the render guide is about HTML.
+    if (format === "app" && tools[writer])
+      tools[writer] = { ...tools[writer], description: tools[writer].description.replace(guide, guide.split("\n")[0]) };
     // Some providers only accept instructions in tool descriptions.
     if (!request.capabilities.appendSystemPrompt) {
-      const writer = tools.findIndex((tool) => tool.name === (document ? documentTool : toolName));
       const tool = tools[writer];
       if (tool) tools[writer] = { ...tool, description: tool.description + "\n" + direction };
     }

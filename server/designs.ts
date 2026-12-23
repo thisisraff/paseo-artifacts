@@ -1,4 +1,5 @@
 import { runs } from "../shared/design";
+import { opensApp } from "../shared/library";
 import { artifactsFolder } from "./files";
 import { designListing, NewerArtifacts } from "./storage-format";
 import { read } from "./store";
@@ -34,6 +35,7 @@ export async function listDesigns(workspace: string) {
         items.push({
           key, type: "design" as const, title,
           ...(manifest?.kind ? { kind: manifest.kind } : {}),
+          ...opensApp(manifest?.boards),
           ...(poster ? { poster } : {}),
         });
       } catch (error) {

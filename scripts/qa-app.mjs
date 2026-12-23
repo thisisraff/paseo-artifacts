@@ -117,7 +117,7 @@ const shot = async (name) => {
 const library = () => button("Artifacts").first().click();
 const open = async (title) => {
   await library();
-  await page.getByRole("button", { name: new RegExp(`^Design ${title}`) }).first().click();
+  await page.getByRole("button", { name: new RegExp(`^App ${title}`) }).first().click();
   await page.locator(".artifacts-app").waitFor();
 };
 
@@ -273,7 +273,7 @@ try {
   });
   await check("its Library card and Quick look keep the last good still, marked", async () => {
     await library();
-    const card = page.getByRole("button", { name: /^Design Budget app/ });
+    const card = page.getByRole("button", { name: /^App Budget app/ });
     await card.getByText("Needs a fix").waitFor();
     assert.ok(await card.getByTestId("artifact-snapshot").count());
     // The studio's own App waits in its hidden tab.
@@ -292,7 +292,7 @@ try {
     await frame.getByText("Lisbon budget").waitFor();
     await page.waitForTimeout(1500);
     await library();
-    const card = page.getByRole("button", { name: /^Design Budget app/ });
+    const card = page.getByRole("button", { name: /^App Budget app/ });
     await card.getByTestId("artifact-snapshot").waitFor();
     assert.equal(await card.getByText("Needs a fix").count(), 0);
     return "still without the mark";
@@ -305,7 +305,7 @@ try {
     const bars = await frame.locator(".recharts-bar-rectangle path").evaluateAll((all) => all.map((bar) => bar.getAttribute("d")));
     assert.equal(bars.length, 7);
     await library();
-    const src = await page.getByRole("button", { name: /^Design Ferry app/ }).getByTestId("artifact-snapshot").getAttribute("src");
+    const src = await page.getByRole("button", { name: /^App Ferry app/ }).getByTestId("artifact-snapshot").getAttribute("src");
     // The image writes line breaks inside a path as entities.
     const flat = (text) => text.replace(/&#(10|xA);|\s/gi, "");
     const still = flat(decodeURIComponent(src));
@@ -358,7 +358,7 @@ try {
   });
   await check("an App that never worked says Needs a fix in the Library", async () => {
     await library();
-    await page.getByRole("button", { name: /^Design Broken app/ }).getByText("Needs a fix").waitFor();
+    await page.getByRole("button", { name: /^App Broken app/ }).getByText("Needs a fix").waitFor();
     await shot("library-never-worked");
     return "on a card without a still";
   });
@@ -482,7 +482,7 @@ try {
     assert.ok(await button("Fix with agent").isVisible());
     await shot("hang");
     await library();
-    await page.getByRole("button", { name: /^Design Loop app/ }).getByText("Needs a fix").waitFor();
+    await page.getByRole("button", { name: /^App Loop app/ }).getByText("Needs a fix").waitFor();
     await open("Loop app");
     await writeFile(saved["Loop app"].file, budget("After the loop"));
     await frame.getByText("After the loop").waitFor({ timeout: 30000 });

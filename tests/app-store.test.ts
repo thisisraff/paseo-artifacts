@@ -4,11 +4,12 @@ import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { manifestSchema } from "../shared/design";
-import { formatSchema } from "../shared/library";
+import { displayFormat, formatSchema } from "../shared/library";
 import { newerMessage } from "../shared/storage";
 import { appLimit } from "../server/app";
 import type { BoardPatch } from "../server/board-patch";
 import { confirmDelete, prepareDelete } from "../server/delete";
+import { listDesigns } from "../server/designs";
 import { browse } from "../server/gallery-marks";
 import { searchWorkspace } from "../server/gallery-search";
 import { continueIn, readArchive } from "../server/library";
@@ -168,11 +169,13 @@ test("element edits from the studio never reach an App's source", async () => {
 
 test("archive, search, Continue and Delete handle an App without showing its source as a page", async () => {
   const { root, key, dir, artifactId } = await saved();
-  assert.equal((await browse(root, root)).find((item) => item.key === key)?.interactive, true);
+  const card = (await browse(root, root)).find((item) => item.key === key)!;
+  assert.deepEqual([card.interactive, card.app, displayFormat(card)], [true, true, "app"]);
+  assert.equal(displayFormat((await listDesigns(root)).find((item) => item.key === key)!), "app");
   assert.deepEqual((await searchWorkspace(root, root, "usestate")).filter((hit) => hit.artifactId === artifactId), []);
   await archive(root, root, "Studio");
   const [item] = await archived(root);
-  assert.deepEqual([item.title, item.damage], ["Sales", undefined]);
+  assert.deepEqual([item.title, item.damage, displayFormat(item)], ["Sales", undefined, "app"]);
   assert.equal((await readArchive(item, 0)).capture, null);
   const dest = await mkdtemp(join(home, "dest-"));
   const copy = await continueIn({ archive: item }, { root: dest, project: dest }, async () => true);
