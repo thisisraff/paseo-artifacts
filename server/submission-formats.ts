@@ -9,7 +9,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
 import { ChangedDesign, sourceRevision } from "./files";
 import { guidance, revisionGuide, slideGuide } from "./guidance";
-import { imageProblems, importName } from "./images";
+import { imageProblems, importName, pixelProblems } from "./images";
 import type { Need, Parts, Saw } from "./seen";
 import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
 import { createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
@@ -149,6 +149,7 @@ const design: Adapter = {
         problems.push({ code: "unexpected-field", screen: id, problem: "Only slides have notes.", fix: "Leave out notes, or use format slides." });
       problems.push(...[...boardProblems(html, mode), ...(await imageProblems(html))].map((problem) => ({ ...problem, screen: id })));
     }
+    problems.push(...(await pixelProblems(screens.map(({ html }) => html))));
     return problems;
   },
   create: ({ root, project }, { format, title, screens, controls, planned }, owner, suffix) =>
@@ -161,7 +162,7 @@ const design: Adapter = {
     const ids = saved.map(({ id }) => id);
     const warnings = saved.flatMap((board) =>
       [
-        ...(board.html ? boardWarnings(board.html, board) : []),
+        ...(board.html ? boardWarnings(board.html, board, `${inspectName} with screen and find, then ${reviseName}`) : []),
         ...[...new Set(board.links.map(({ to }) => to))]
           .filter((to) => !ids.includes(to))
           .map((to) => `A link points to the screen ${JSON.stringify(to)}, which doesn’t exist. Add it or change data-art-to.`),

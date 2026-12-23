@@ -397,14 +397,18 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
             ...validated, preview: "preview unavailable: " + result.unavailable + ".",
             next: "The page loads and follows the rules, but nobody has seen it. Tell the user that you couldn’t check how it looks.",
           };
-        for (const { screen, status } of result.checked) if (status === "preview-checked") done.add(screen);
+        for (const { screen, status } of result.checked)
+          if (status === "preview-checked") done.add(screen);
+          else done.delete(screen);
         drawn.set(address, done);
         if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const notChecked = all.filter((screen) => !done.has(screen));
         return {
           ...validated, ...(!notChecked.length && { status: "preview-checked" }), screens: result.checked,
           ...(notChecked.length && { notChecked }),
-          next: "Each image is a file in this workspace, not part of this reply. Open it with your tool for viewing image files and look at it. This status only says that it was drawn from this revision, not that it looks right." +
+          next: (result.checked.some(({ image }) => image)
+            ? "Open each image at exactly that path with your image viewing tool and look at it. It isn’t part of this reply, and file searches skip its hidden folder. This status only says that it was drawn from this revision, not that it looks right."
+            : "No screen could be drawn, so nobody has seen it.") +
             (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
             (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
         };

@@ -114,6 +114,7 @@ async function open(signal?: AbortSignal) {
   const timer = setTimeout(stop, jobLimit, "drawing took too long");
   const cancel = () => stop("the call was cancelled");
   signal?.addEventListener("abort", cancel);
+  // A peak shorter than this goes unseen. The limits in images.ts keep pictures from making one.
   const watch = process.platform !== "win32" && setInterval(() => {
     if (child.pid) memory(child.pid).then((used) => used > memoryLimit && stop("drawing needed too much memory"), () => {});
   }, 500);

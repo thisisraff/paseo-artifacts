@@ -36,13 +36,19 @@ function values(html: string, controls: Controls | null) {
 
 // Short, because an agent copies the name by hand and gets a long one wrong.
 const short = (...of: string[]) => createHash("sha256").update(JSON.stringify(of)).digest("hex").slice(0, 6);
-async function keep(root: string, key: string, revision: string, pictures: { screen: string; png: Buffer }[]) {
+const pictures = async (dir: string, key: string) =>
+  (await readdir(dir)).filter((name) => name.startsWith(short(key) + "-") && name.endsWith(".png"));
+export async function forgetPreviews(root: string, key: string) {
+  const dir = await artifactRoot(root, folder).catch(() => undefined);
+  if (dir) for (const name of await pictures(dir, key)) await unlink(join(dir, name));
+}
+async function keep(root: string, key: string, revision: string, drawn: { screen: string; png: Buffer }[]) {
   const dir = await artifactRoot(root, folder, true);
   await writeFile(join(dir, ".gitignore"), "*\n", { flag: "wx" }).catch((error) => {
     if (error.code !== "EEXIST") throw error;
   });
   const names = new Map<string, string>();
-  for (const { screen, png } of pictures) {
+  for (const { screen, png } of drawn) {
     const name = `${short(key)}-${short(key, revision, screen)}.png`;
     const temp = join(dir, ".tmp-" + randomUUID());
     try {
@@ -52,9 +58,9 @@ async function keep(root: string, key: string, revision: string, pictures: { scr
       await unlink(temp).catch(() => {});
       throw error;
     }
-    names.set(screen, [artifactsFolder, folder, name].join("/"));
+    names.set(screen, join(root, artifactsFolder, folder, name));
   }
-  const own = (await readdir(dir)).filter((name) => name.startsWith(short(key) + "-") && name.endsWith(".png"));
+  const own = await pictures(dir, key);
   const dated = await Promise.all(own.map(async (name) => ({ name, at: (await stat(join(dir, name))).mtimeMs })));
   for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept)) await unlink(join(dir, name)).catch(() => {});
   return names;

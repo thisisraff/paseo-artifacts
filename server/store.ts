@@ -14,7 +14,7 @@ import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { BoardValidationError, boardProblems, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
-import { imageProblems } from "./images";
+import { imageProblems, pixelProblems } from "./images";
 import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
@@ -216,6 +216,7 @@ export function reviseDesign(
       if (deck && board.title && before && !retitled.has(id)) board.title = followHeading(board.title, before, html);
       patch[board.file] = html;
     }
+    if (Object.keys(patch).length) problems.push(...(await pixelProblems(pagesOf(boards, { ...files, ...patch }))));
     if (problems.length) throw new InvalidChanges(problems);
     const target = planned ?? design.planned;
     if (target && target > boards.length) design.planned = target;
@@ -244,6 +245,7 @@ export async function discardInitialized(root: string, key: string, project: str
   return true;
 }
 
+const pagesOf = (boards: Artboard[], files: Files) => boards.flatMap(({ file }) => files[file] ?? []);
 async function checked(root: string, key: string) {
   const dir = await folder(root, key);
   const raw = await read(join(dir, "design.json"));
@@ -392,7 +394,8 @@ export function publish(
     const mode = typeof input === "string" ? screen?.mode : details.mode;
     const ids = new Set<string>();
     const links = validateBoard(html, ids, undefined, mode);
-    const [picture] = await imageProblems(html);
+    const others = design.boards.filter((item) => item !== previous);
+    const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
     if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
     const candidate = details.id + ".html";
     const file =

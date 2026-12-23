@@ -11,7 +11,9 @@ import { validateBoard } from "../server/board";
 import { draw } from "../server/browser";
 import { withImages } from "../shared/images";
 import { drawScreens } from "../server/previews";
+import { confirmDelete, prepareDelete } from "../server/delete";
 import { createDesign, preview, publish } from "../server/store";
+import { formatSchema } from "../shared/library";
 
 const page = (body: string) => `<!doctype html><html><head><style>body{margin:0}</style></head><body data-art-id="root">${body}</body></html>`;
 
@@ -39,8 +41,9 @@ test("screens are drawn from their saved revision, offline, and kept out of Git"
   assert.match(tall.findings!.join(), /900px tall on a 300px screen/);
   assert.match(live.findings!.join(), /Script error: TypeError/);
   assert.deepEqual([leaves.status, leaves.image], ["failed", undefined]);
-  const file = join(root, fine.image!);
-  assert.match(fine.image!, /^artifacts\/\.previews\/[a-f0-9]{6}-[a-f0-9]{6}\.png$/);
+  const file = fine.image!;
+  assert.ok(file.startsWith(root));
+  assert.match(file.slice(root.length), /^\/artifacts\/\.previews\/[a-f0-9]{6}-[a-f0-9]{6}\.png$/);
   const { width, height, type } = imageSize(await readFile(file));
   assert.deepEqual([width, height, type], [400, 300, "png"]);
   const dir = join(root, "artifacts/.previews");
@@ -65,6 +68,12 @@ test("screens are drawn from their saved revision, offline, and kept out of Git"
     return now();
   });
   assert.deepEqual(late, { stale: true });
+
+  // Its pictures go when it's deleted. Another artifact's stay.
+  const { artifactId } = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8"));
+  const ticket = await prepareDelete({ root, project: root, type: formatSchema.enum.design, key, artifactId });
+  await confirmDelete(ticket, true, async () => false);
+  assert.deepEqual((await readdir(dir)).sort(), [".gitignore", "other-old.png"]);
 });
 
 test("a browser that stops ends the job at once instead of blaming the page", async () => {

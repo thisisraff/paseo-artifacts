@@ -1,9 +1,10 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { z } from "zod";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
@@ -461,7 +462,7 @@ test("a yes that interrupts the turn that asked counts, and a message before the
 });
 
 // A real 2×1 PNG, and room to make it as large as a test needs.
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8B8ABgAB/2Yb7cAAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==", "base64");
 const importImage = "paseo_artifacts_import_image";
 const check = "paseo_artifacts_check";
 
@@ -541,6 +542,86 @@ test("a check without a browser says what it didn't see, and a stale one verifie
   const next = await c.call(revise, { artifact: saved.artifact, revision: saved.revision, changes: [{ op: "screen", ...screen("two") }] });
   const stale = await c.call(check, { artifact: saved.artifact, revision: saved.revision });
   assert.deepEqual([stale.status, stale.isError, stale.revision], ["stale", true, next.revision]);
+});
+
+test("a check gives full paths to open, and forgets a screen that fails later on the same revision", async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  const c = await chat(t);
+  // Its own clock makes this page misbehave, so the saved revision stays the same.
+  const html = page("One").replace("</body>", '<script>if (new Date().getTimezoneOffset() === -540) location = "http://example.com/"</script></body>');
+  const saved = await c.call(create, { request: "a", format, title: "A", screens: [{ ...screen("one", html), mode: "interactive" }] });
+  const input = { artifact: saved.artifact, revision: saved.revision };
+  process.env.TZ = "UTC";
+  const first = await c.call(check, input);
+  assert.equal(first.status, "preview-checked", JSON.stringify(first));
+  assert.ok(first.screens[0].image.startsWith(join(c.directory, "artifacts/.previews/")), first.screens[0].image);
+  await stat(first.screens[0].image);
+  assert.match(first.next, /image viewing tool.*searches skip/);
+  process.env.TZ = "Asia/Tokyo";
+  const later = await c.call(check, input);
+  assert.deepEqual([later.status, later.notChecked, later.screens[0].status], ["validated", ["one"], "failed"]);
+  assert.doesNotMatch(later.next, /[Oo]pen each image/);
+});
+
+test("an overflow warning names tools that the chat has", async (t) => {
+  const c = await chat(t);
+  const tall = page("Tall", '<div data-art-id="tall" style="height:900px">Tall</div>');
+  const { warnings } = await c.call(create, { request: "a", format, title: "A", screens: [screen("one", tall)] });
+  const names = [...warnings[0].warning.matchAll(/paseo_artifacts_\w+/g)].map(([name]) => name);
+  assert.deepEqual(names, [inspect, revise]);
+});
+
+const chunk = (type: string, data: Buffer) => {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([size, body, sum]);
+};
+// A black picture. `seed` makes its bytes, and so its name, its own.
+function picture(width: number, height: number, seed = 0, rows = height) {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8; // 8 bits of grey
+  const pixels = Buffer.alloc((width + 1) * rows);
+  if (pixels.length > 1) pixels[1] = seed;
+  return Buffer.concat([png.subarray(0, 8), chunk("IHDR", head), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+}
+test("a picture has to decode, and its pixels are limited for each picture and each design", async (t) => {
+  const c = await chat(t);
+  const bring = async (name: string, bytes: Buffer) => {
+    await writeFile(join(c.directory, name), bytes);
+    return c.call(importImage, { path: name });
+  };
+  const good = picture(300, 300);
+  const jpeg = Buffer.from("ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffda0008010100003f00d2cf20ffd9", "hex");
+  const gif = Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64");
+  const webp = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+  for (const [name, bytes] of Object.entries({ good, jpeg, gif, webp })) {
+    assert.equal((await bring(name, bytes)).status, "imported", name);
+    const cut = await bring("cut-" + name, bytes.subarray(0, bytes.length - (name === "good" ? 24 : 4)));
+    assert.match(cut.problems?.[0].fix ?? "", /damaged/, name);
+  }
+  const flipped = Buffer.from(good);
+  flipped[60] ^= 1;
+  assert.match((await bring("flipped", flipped)).problems[0].fix, /damaged/);
+  assert.match((await bring("short", picture(300, 300, 0, 200))).problems[0].fix, /damaged/);
+
+  assert.match((await bring("big", picture(8000, 8000))).problems[0].fix, /8000×8000.*megapixels/);
+  // Each page is within the limits. Together they aren't.
+  const made = await Promise.all([1, 2, 3, 4, 5].map(async (seed) => (await bring("large" + seed, picture(6000, 4000, seed))).src as string));
+  const shows = (id: string, ...from: string[]) => screen(id, page(id, from.map((src, i) => `<img data-art-id="p${i}" src="${src}" alt="">`).join("")));
+  const all = [shows("one", ...made.slice(0, 3)), shows("two", ...made.slice(3))];
+  const refused = await c.call(create, { request: "a", format, title: "A", screens: all });
+  assert.deepEqual(codes(refused), ["too-many-pixels"]);
+  // The same picture twice counts once.
+  const saved = await c.call(create, { request: "a", format, title: "A", screens: [all[0], shows("two", made[0], made[3])] });
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+  const added = await c.call(revise, { artifact: saved.artifact, revision: saved.revision, changes: [{ op: "screen", ...shows("three", made[4]) }] });
+  assert.deepEqual(codes(added), ["too-many-pixels"]);
 });
 
 // Each of these once let an agent write over an edit it had never seen.
