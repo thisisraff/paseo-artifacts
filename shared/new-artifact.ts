@@ -115,12 +115,16 @@ const otherKinds = [
   ...formatTable.slides.hints,
   "document", "memo", "report", "proposal", "letter", "essay", "article", "guide", "rapport",
   "spreadsheet", "excel", "xlsx", "csv", "tableur",
+  // Not a quiz or a game to play.
+  "quiz night", "game night", "game day", "game plan",
 ];
 // Things people make for an app or a dashboard.
 const deliverables = [
   "icon", "logo", "banner", "page", "homepage", "form", "readme", "faq", "spec", "notes", "checklist",
 ];
-const linking = "for|of|about|with|from|that|which|where|to|on|in|using|showing";
+// A brief that starts with only these hasn't said what to make yet: "I need something with charts".
+const leadIn = /^ ((i|we|d|ll|like|want|need|please|can|could|you|help|me|us|let|s|make|build|create|do|give|something|one|a|an|the|our|my|this|have) )* *$/;
+const linking = "for|of|about|with|from|that|which|where|to|on|in|using|showing|announcing|introducing|explaining";
 // "a to-do app", "build me a small tool that ...", but not "app icon" or "our app".
 const anApp = new RegExp(
   `(^ (an? )?| (build|make|create|code|develop|want|need)( me| us)? an? )((?!(${linking}|our|the|your|my|this) )\\S+ ){0,3}(app|tool) ($|(${linking}|and) )`,
@@ -134,8 +138,17 @@ export function suggestFormat(brief: string, choice?: Format): Format {
   const plain = (text: string) =>
     (" " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ").replace(/ +/g, " ").replaceAll(" to do ", " todo ");
   const words = plain(brief);
-  const head = plain(brief.split(/[,.;:!?\n]/)[0]).split(new RegExp(` (?:${linking}) `))[0] + " ";
   const found = (hints: readonly string[], text = words) => hints.filter((hint) => text.includes(" " + hint + " "));
+  // "For our sales team, make a dashboard" asks after its comma, and "I run a bakery. Build me a dashboard" after its period.
+  const parts = brief.split(/[,.;:!?\n]/).map(plain).filter((part) => new RegExp(`^ (?!(?:${linking}) )\\S`).test(part));
+  const first = parts[0] ?? "";
+  const named = found([...formatTable.app.hints, ...otherKinds, ...deliverables], first).length;
+  const asks = (!named && parts.find((part) => / (build|make|create|code|develop|want|need)( me| us)? an? /.test(part))) || first;
+  const head = asks
+    // The "to" in "I want to build a dashboard" links nothing, and a CSV turned into one isn't what to make.
+    .replace(/ (want|need|like|love|help me|help us) to /, " $1 ")
+    .replace(/ (turn|convert|transform) .* into /, " make ")
+    .split(new RegExp(` (?:${linking}) `))[0] + " ";
   const works = found(formatTable.app.hints);
   // An invoice or budget tracker is rows and totals, unless it wants charts too.
   const rows = works.join() === "tracker" && found(formatTable.spreadsheet.hints).length;
@@ -144,7 +157,7 @@ export function suggestFormat(brief: string, choice?: Format): Format {
     ? !other
     : anApp.test(words)
       ? !other && !found(deliverables, head).length
-      : works.length && !found(otherKinds).length && !found([...deliverables, ...formatTable.document.hints, ...formatTable.spreadsheet.hints], head).length;
+      : works.length && !found(otherKinds).length && leadIn.test(head);
   if (asked && !rows) return "app";
   let best = formatKeys[0],
     score = 0;

@@ -68,6 +68,51 @@ test("Auto picks App for something that works, unless the brief names another ki
   for (const { prompt } of formatTable.app.examples) assert.equal(suggestFormat(prompt), "app", prompt);
 });
 
+test("a brief for something about an app isn't an App, whatever it asks for", () => {
+  const app = [
+    "I want to build a dashboard with a clean design",
+    "I'd like a loan calculator with a printable report",
+    "Can you make a dashboard for my running data?",
+    "Make me a mortgage calculator. It should have a design like Stripe.",
+    "For our sales team, make a dashboard with a screen per region",
+    "Help me create a savings calculator", "A small web app to split restaurant bills",
+    "Make a color contrast checker tool", "An app for tracking my reading",
+    "Build an interactive map of our ferry routes", "I need a tool for comparing phone plans",
+    "Please create a carbon footprint calculator with a guide to the numbers",
+    "Turn this CSV into a dashboard", "Dashboard: revenue, churn, signups",
+    "A weather dashboard using made-up data", "Eine interaktive Karte / an interactive quiz",
+    "Let's build a pace calculator for runners",
+    "One dashboard showing orders and a report of refunds", "A Pomodoro timer",
+    "A quiz about European capitals", "A memory game for kids", "A kanban board for our team",
+    "I'd love to have a timer for my workouts", "A trivia quiz for our game night",
+    "Turn my notes into a quiz", "Something with interactive charts",
+    "I run a bakery. Build me a dashboard of daily orders", "For kids, make a memory game",
+  ];
+  const other = [
+    "Press release for our calculator app", "Privacy policy for a habit tracker",
+    "Email announcing our new dashboard", "Newsletter about our dashboard",
+    "Test plan for the loan calculator", "Blog post on building a React app",
+    "Roadmap for our analytics dashboard", "User interview questions for a mood tracker",
+    "Job description for a React developer", "A tutorial on making charts in Excel",
+    "Requirements for a budget calculator", "How to use the new tracker",
+    "A changelog for our converter", "Flyer for our React meetup",
+    "Business card for a dashboard company", "Hero section for a habit tracker",
+    "Onboarding for a unit converter app", "Sign-up flow for our tracker",
+    "Empty state for a dashboard", "Navigation bar for a dashboard",
+    "Sidebar for our analytics dashboard", "App store screenshots for a tracker",
+    "Splash art for a tool company", "Three color palettes for a dashboard",
+    "Icons for a dashboard", "Table component for a dashboard",
+    "Slide deck pitching a loan calculator", "Budget with charts per month",
+    "Excel sheet for a loan calculator", "Poster for a quiz night", "Quiz night poster",
+    "Game night invitation", "Box art for a memory game", "Write a guide to kanban",
+    "For our dashboard launch, a press release", "Turn this dashboard into a poster",
+    "I want to write a report about our dashboard",
+    "Flyer for our dashboard. I need a version with charts", "Game plan for Q3",
+  ];
+  const wrong = (briefs: string[], isApp: boolean) => briefs.filter((brief) => (suggestFormat(brief) === "app") !== isApp);
+  assert.deepEqual([wrong(app, true), wrong(other, false)], [[], []]);
+});
+
 test("only Create sends, destination switches preserve input and clear incompatible chat, failed requests can retry", async () => {
   const initial: BriefState = {
     key: "press-0123456789",
