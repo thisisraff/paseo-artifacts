@@ -2,6 +2,7 @@ import { runs } from "../shared/design";
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
+import { parse, serialize as toHtml, type DefaultTreeAdapterTypes } from "parse5";
 import { usesData } from "../shared/board-data";
 import { snapshot, type Poster, type Snapshot } from "../shared/poster";
 import { checkApp } from "./app";
@@ -16,6 +17,29 @@ function validate(value: unknown) {
   // Only an agent's own HTML needs a data-art-id. An empty one, which no page can have, stands in.
   validateBoard(data.html, new Set([""]));
   return data;
+}
+
+// An App may draw what a board can't have, such as a form, an outside link or an ID used twice.
+// None of it does anything in a still, so leave it out instead of refusing the picture.
+function inert(html: string) {
+  const document = parse(html);
+  const ids = new Set<string>();
+  function visit(node: DefaultTreeAdapterTypes.Node) {
+    if ("tagName" in node) {
+      if (node.tagName === "form") node.tagName = node.nodeName = "div";
+      node.attrs = node.attrs.filter(({ name, value }) => {
+        if (name === "data-art-id") return value.trim() && value.length <= 120 && !ids.has(value) && ids.add(value);
+        if (name === "href") return value.startsWith("#");
+        if (name === "src") return value.startsWith("data:image/");
+        return !/^(on.*|srcdoc|srcset|action|formaction|ping|poster|background|target|data-art-to)$/i.test(name);
+      });
+    }
+    if (!("childNodes" in node)) return;
+    node.childNodes = node.childNodes.filter((child) => !/^(animate.*|set)$/i.test(child.nodeName));
+    node.childNodes.forEach(visit);
+  }
+  visit(document);
+  return toHtml(document);
 }
 
 // One bounded cache file per board. Preserve recent source versions
@@ -191,9 +215,9 @@ export async function storePoster(
   state?: string,
   handEdit = false,
 ) {
-  const checked = validate(data);
   return serialize(root, key, async () => {
-    const { path, file } = await boardSource(root, key, id);
+    const { path, file, app } = await boardSource(root, key, id);
+    const checked = validate(app ? { ...data, html: inert(data.html) } : data);
     if (sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
     const { dir, name } = await location(root, key, id, true);
     const current = { ...checked, revision, state };

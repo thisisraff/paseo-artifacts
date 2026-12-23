@@ -132,3 +132,19 @@ test("Quick look and archives show the last good still, never the source", async
   assert.equal(kept.capture?.width, 1000);
   assert.doesNotMatch(JSON.stringify([look, kept]), /export default/);
 });
+
+test("an App's still leaves out what only works while it runs", async () => {
+  const { root, key, board } = await studio(app("Trip"));
+  const html = `<html><body><form action="javascript:throw 1" class="flex"><input name="city" checked=""><button formaction="/x">Add</button></form>
+<a href="https://example.com/x" target="_blank">Map</a><a href="#top">Top</a><img src="https://example.com/a.png" alt="Pier">
+<p data-art-id="row">One</p><p data-art-id="row">Two</p><svg><circle r="4"><animate attributeName="r"></animate></circle></svg></body></html>`;
+  const revision = (await board()).sourceRevision!;
+  await storePoster(root, key, "sales", revision, { html, width: 800, height: 600 });
+  const still = (await loadPoster(root, key, "sales"))!.html;
+  assert.match(still, /<div class="flex"><input name="city" checked=""><button>Add<\/button><\/div>/);
+  assert.match(still, /<a>Map<\/a><a href="#top">Top<\/a><img alt="Pier">/);
+  assert.match(still, /<p data-art-id="row">One<\/p><p>Two<\/p><svg><circle r="4"><\/circle><\/svg>/);
+  // Anything that could still load or run is refused, as on boards.
+  await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body><script>1</script></body></html>" }), /scripts/);
+  await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body style='background:url(https://a.b)'></body></html>" }), /inline styles/);
+});

@@ -5,6 +5,7 @@ import * as jsx from "react/jsx-runtime";
 import { createRoot } from "react-dom/client";
 import * as Recharts from "recharts";
 import { describeError } from "./app-error.mjs";
+import { sendForms } from "./app-forms.mjs";
 import { loadApp } from "./app-load.mjs";
 
 // Everything an App can import. Compiled JSX adds react/jsx-runtime by itself.
@@ -19,6 +20,7 @@ function load(name) {
 }
 
 const send = parent.postMessage.bind(parent);
+sendForms();
 // The studio asks now and then, and stops an App that can't answer.
 addEventListener("message", ({ data, source }) => {
   if (source === parent && data?.type === "app-ping") send({ type: "app-pong" }, "*");

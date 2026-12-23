@@ -162,6 +162,8 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
 - Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
+- The sandbox has no `allow-forms`, so the browser drops a submission before the page hears of it. `scripts/app-forms.mjs` sends the `submit` event itself, after the usual validity check, so `onSubmit` and form actions work. Nothing is navigated.
+- A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
 - The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
 ### Errors
