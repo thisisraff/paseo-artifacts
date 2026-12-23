@@ -70,9 +70,9 @@ flowchart LR
 ```
 ````
 
-Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws the diagram with its bundled Mermaid, and nothing is fetched. Each picture is an image in an isolated frame, where scripts, event handlers and external files do nothing. Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own Mermaid renderer shows the diagram. A document with more than 100 pictures is left to Paseo entirely.
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws the diagram with its bundled Mermaid, and nothing is fetched. On desktop and web, each picture is drawn to a PNG in an isolated frame, where scripts, event handlers and external files do nothing. A picture gets 3 seconds and a document 15. One that takes longer stays as code, and the page stays responsive in Chrome and the desktop app. Safari and Firefox don’t give the frame its own process, so a hostile picture can hold them up. On the phone, each picture is an image in its own web view, with no time limit. Break either block. Its source appears with a short reason below it. If the server can’t be reached, Paseo’s own Mermaid renderer shows the diagram. A document with more than 100 pictures is left to Paseo entirely.
 
-Choose **Export**. The `.docx` contains a PNG of each block. A block that can’t be drawn stays as code, and the export message says so. That includes an SVG that repeats its shapes thousands of times through references, or stacks many filters, because drawing it would hold up the page. All pictures in one export share that limit.
+Choose **Export**. The `.docx` contains the same PNGs that Preview shows. A block that Preview leaves as code stays as code in Word, and the export message says so.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
 

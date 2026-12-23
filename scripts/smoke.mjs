@@ -754,8 +754,8 @@ export async function smoke(url, manifest, sample) {
     );
     await button("Artifacts").first().click();
     await page.getByRole("button", { name: /^Document Pictures/ }).first().click();
-    await page.frameLocator("iframe").getByRole("img").first().waitFor();
-    await page.getByText(/repeats too many shapes/).waitFor();
+    await page.getByTestId("document-scroll").getByRole("img").first().waitFor();
+    await page.getByText(/takes too long to draw/).waitFor();
     await button("Export").click();
     await page.getByText(/Exported artifacts.*couldn’t be drawn/).waitFor();
     await capture("pictures");

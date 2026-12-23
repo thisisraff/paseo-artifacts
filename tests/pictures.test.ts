@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drawDiagram } from "../server/diagrams";
 import { documentExcerpt, documentText } from "../server/gallery-text";
-import { documentParts, drawingCost, drawingLimit, pictureBlocks, svgImage } from "../shared/pictures";
+import { documentParts, pictureBlocks, svgImage } from "../shared/pictures";
 
 test("a document without pictures stays one untouched piece", () => {
   const markdown = "# Plan\r\n\n```js\nconst svg = 1;\n```\n\n[a]: https://example.org\n";
@@ -37,39 +37,68 @@ test("a document asking for too many pictures leaves them to Paseo", () => {
   assert.deepEqual(documentParts(many(101)), [{ text: many(101) }]);
 });
 
-// Ten levels of four: a few lines that ask a browser for over a million shapes.
-const levels = (first: string, next: (i: number) => string) =>
-  `<svg viewBox="0 0 100 40">${first}${Array.from({ length: 10 }, (_, i) => next(i + 1)).join("")}</svg>`;
-const rects = (attributes: string) => `<rect ${attributes} width="9" height="9"/>`.repeat(4);
-
-test("Export refuses an SVG whose references multiply, however they are written", () => {
-  const bombs = {
-    use: levels('<g id="a0"><rect/></g>', (i) => `<g id="a${i}">${`<use href="#a${i - 1}"/>`.repeat(4)}</g>`),
-    pattern: levels('<pattern id="a0"><rect/></pattern>', (i) => `<pattern id="a${i}">${rects(`fill="url(#a${i - 1})"`)}</pattern>`),
-    inherited: levels('<pattern id="a0"><rect/></pattern>', (i) => `<pattern id="a${i}"><g style="fill:url('#a${i - 1}')">${rects("")}</g></pattern>`),
-    stylesheet: levels('<pattern id="a0"><rect/></pattern>', (i) => `<style><![CDATA[.c${i}{fill:url(#a${i - 1})}]]></style><pattern id="a${i}">${rects(`class="c${i}"`)}</pattern>`),
-    nestedSheet: levels('<pattern id="a0"><rect/></pattern>', (i) => `<style>@media all{*{}.c${i}:not(b){fill:url(#a${i - 1})}}</style><pattern id="a${i}">${rects(`class="c${i}"`)}</pattern>`),
-    variable: levels('<pattern id="a0"><rect/></pattern>', (i) => `<pattern id="a${i}" style="--p${i}:url(#a${i - 1})">${rects(`fill="var(--p${i})"`)}</pattern>`),
-    escaped: levels('<pattern id="a0"><rect/></pattern>', (i) => `<pattern id="a${i}">${rects(`style="fill:url(\\23 a${i - 1})"`)}</pattern>`),
-    disguised: levels('<g id="a0"><rect/></g>', (i) => `<g id="&#97;${i}"><!-- </g> -->${`<s:use xlink:href="&#x23;a${i - 1}"/>`.repeat(4)}</g>`),
-    animated: levels('<g id="a0"><rect/></g>', (i) => `<g id="a${i}">${`<use><set attributeName="href" to="#a${i - 1}"/></use>`.repeat(4)}</g>`),
-    image: '<svg><image href="data:image/svg+xml,%3Csvg/%3E"/></svg>',
-    deep: "<svg>" + "<g>".repeat(5000) + "</svg>",
-    filters: "<svg>" + "<filter><feTurbulence/></filter>".repeat(500) + "</svg>",
-  };
-  for (const [name, source] of Object.entries(bombs)) assert.ok(drawingCost(source) > drawingLimit, name);
+test("reading a hostile document stays quick, because Paseo's page does it", () => {
+  const long = 300_000;
+  const start = performance.now();
+  for (const source of [
+    "<svg ".repeat(long), "<svg>" + "<title ".repeat(long), "<svg>" + "<title>".repeat(long), "<svg>" + "<!--".repeat(long),
+    "<svg><style>" + "a".repeat(long) + "</style></svg>", "<svg " + "a='".repeat(long), "<svg" + " width".repeat(long), "<svg" + " ".repeat(long),
+  ]) {
+    documentParts("```svg\n" + source + "\n```\n");
+    svgImage(source);
+  }
+  // Anything that rereads the text at each step would take minutes.
+  assert.ok(performance.now() - start < 5000);
 });
 
-test("ordinary drawings cost about their size, and a loop ends", async () => {
-  const icons = `<svg><defs><linearGradient id="g"><stop/><stop/></linearGradient><g id="icon"><path/><path/></g><clipPath id="c"><rect/></clipPath></defs>${'<g fill="url(#g)"><g fill="url(#g)" clip-path="url(#c)"><use href="#icon" stroke="#fff"/></g></g>'.repeat(200)}</svg>`;
-  assert.ok(drawingCost(icons) < 5000, String(drawingCost(icons)));
-  // As drawing apps export it: a class for each clip path.
-  const clips = Array.from({ length: 60 }, (_, i) => `<clipPath id="k${i}"><rect class="r"/></clipPath><g class="c${i}"><g class="c${i}"><path/></g></g>`).join("");
-  const sheet = Array.from({ length: 60 }, (_, i) => `.c${i}{clip-path:url(#k${i});}`).join("");
-  assert.ok(drawingCost(`<svg><style>.r{fill:red}${sheet}</style>${clips}</svg>`) < 1000);
-  assert.ok(drawingCost('<svg><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></svg>') < 20);
-  const drawn = await drawDiagram("flowchart TD\n" + Array.from({ length: 200 }, (_, i) => `N${i} --> N${i + 1}`).join("\n"));
-  assert.ok("svg" in drawn && drawingCost(drawn.svg) < drawingLimit / 4);
+test("a picture that never finishes is left as code, and the page and the next picture carry on", async (t) => {
+  const { build } = await import("esbuild");
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  const { outputFiles } = await build({
+    entryPoints: ["client/pictures.web.tsx"], bundle: true, write: false, format: "iife", globalName: "pictures", jsx: "automatic",
+    plugins: [{
+      name: "stubs",
+      setup(b) {
+        b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin)$/ }, ({ path }) => ({ path, namespace: "stub" }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: "export const useEffect = 0, useState = 0, jsx = 0, jsxs = 0, defineRpc = (rpc) => rpc;",
+        }));
+      },
+    }],
+  });
+  const page = await browser.newPage();
+  await page.route("http://pictures.test/", (route) => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto("http://pictures.test/");
+  await page.addScriptTag({ content: outputFiles[0].text });
+  // Ten levels of four ask for a million shapes. The empty twin of each ID hides that from a count.
+  const levels = Array.from({ length: 10 }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(4)}</g>`).join("");
+  const twins = Array.from({ length: 11 }, (_, i) => `<g id="a${i}"/>`).join("");
+  const cards = '<filter id="s"><feDropShadow dy="2" stdDeviation="3"/></filter>' + '<rect width="60" height="50" filter="url(#s)"/>'.repeat(70);
+  const blocks = [
+    '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="red"/></svg>',
+    `<svg viewBox="0 0 90 40"><g id="a0"><rect width="9" height="9"/></g>${levels}${twins}</svg>`,
+    "<svg><g></svg>",
+    `<svg viewBox="0 0 800 640">${cards}</svg>`,
+  ];
+  const markdown = blocks.map((b) => "```svg\n" + b + "\n```\n").join("\n");
+  const result = await page.evaluate<{ drawn: number[]; again: number; held: number }>(`(async () => {
+    const markdown = ${JSON.stringify(markdown)}, blocks = ${JSON.stringify(blocks)};
+    let held = 0, last = performance.now();
+    setInterval(() => { const now = performance.now(); held = Math.max(held, now - last); last = now; }, 10);
+    const drawn = (await pictures.drawPictures(markdown)).map((p) => blocks.indexOf(p.source));
+    const start = performance.now();
+    await pictures.drawPictures(markdown);
+    return { drawn, again: performance.now() - start, held };
+  })()`);
+  assert.deepEqual(result.drawn, [0, 3]);
+  assert.ok(result.held < 1500, `the page was held up for ${result.held} ms`);
+  assert.ok(result.again < 1000, "the second export reuses what the first found");
 });
 
 test("Export finds nested blocks once each", () => {

@@ -515,7 +515,6 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
   const picture = show("Before\n\n```svg\n<svg viewBox='0 0 9 9'><script>x</script></svg>\n```\n\nAfter");
   assert.match(picture, /Before.*HtmlFrame.*After/);
   assert.match(show("```svg\nnot one\n```"), /not one.*Picture not drawn/);
-  assert.match(show("```svg\n<svg><image href='data:image/svg+xml,x'/></svg>\n```"), /too many shapes/);
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.
