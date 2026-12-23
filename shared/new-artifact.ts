@@ -108,25 +108,44 @@ export function output(state: BriefState) {
     : suggestFormat(state.brief, state.choice);
 }
 
-// Naming one of these says what to make, even when the brief mentions a dashboard or an app.
+// Naming one of these says what to make, even together with a dashboard or an app.
 const otherKinds = [
-  "design", "mockup", "mockups", "mock up", "wireframe", "wireframes", "prototype", "screen", "screens",
+  "design", "redesign", "mockup", "mockups", "mock up", "wireframe", "wireframes", "prototype", "screen", "screens",
   "website", "landing page", "poster", "illustration", "draw", "dessine", "maquette",
   ...formatTable.slides.hints,
   "document", "memo", "report", "proposal", "letter", "essay", "article", "guide", "rapport",
   "spreadsheet", "excel", "xlsx", "csv", "tableur",
 ];
+// Things people make for an app or a dashboard.
+const deliverables = [
+  "icon", "logo", "banner", "page", "homepage", "form", "readme", "faq", "spec", "notes", "checklist",
+];
+const linking = "for|of|about|with|from|that|which|where|to|on|in|using|showing";
+// "a to-do app", "build me a small tool that ...", but not "app icon" or "our app".
+const anApp = new RegExp(
+  `(^ (an? )?| (build|make|create|code|develop|want|need)( me| us)? an? )((?!(${linking}|our|the|your|my|this) )\\S+ ){0,3}(app|tool) ($|(${linking}|and) )`,
+);
 
-// Auto picks an App when the brief names something that works, such as a dashboard, calculator or
-// tracker, and no other kind. Otherwise the type with the most hints wins, and Design without any.
+// What a brief asks for comes before its first "for", "with" or "about". Auto picks an App when
+// that names something that works, such as a dashboard, calculator or to-do app, and no other
+// kind. Otherwise the type with the most hints wins, and Design without any.
 export function suggestFormat(brief: string, choice?: Format): Format {
   if (choice) return choice;
-  const words = " " + brief.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
-  const found = (hints: readonly string[]) => hints.filter((hint) => words.includes(" " + hint + " "));
+  const plain = (text: string) =>
+    (" " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ").replace(/ +/g, " ").replaceAll(" to do ", " todo ");
+  const words = plain(brief);
+  const head = plain(brief.split(/[,.;:!?\n]/)[0]).split(new RegExp(` (?:${linking}) `))[0] + " ";
+  const found = (hints: readonly string[], text = words) => hints.filter((hint) => text.includes(" " + hint + " "));
   const works = found(formatTable.app.hints);
   // An invoice or budget tracker is rows and totals, unless it wants charts too.
   const rows = works.join() === "tracker" && found(formatTable.spreadsheet.hints).length;
-  if (works.length && !rows && !found(otherKinds).length) return "app";
+  const other = found(otherKinds, head).length;
+  const asked = found(formatTable.app.hints, head).length
+    ? !other
+    : anApp.test(words)
+      ? !other && !found(deliverables, head).length
+      : works.length && !found(otherKinds).length && !found([...deliverables, ...formatTable.document.hints, ...formatTable.spreadsheet.hints], head).length;
+  if (asked && !rows) return "app";
   let best = formatKeys[0],
     score = 0;
   for (const key of formatKeys) {

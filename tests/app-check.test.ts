@@ -155,6 +155,7 @@ export default function App({ row = "x" as string }: Partial<Props<string>>) {
     <Chart data={[]} /><R.Tooltip content={({ payload, label }) => <b>{label}{payload?.length}</b>} />
     {[1, 2].map((item, i) => <li key={i} onClick={(event) => { event.preventDefault(); outer(item); grab({}); }}>{item}</li>)}
     {helper()}{again(1)}{String(Named)}{[...steps()]}{new Box().area}{row}{new Intl.NumberFormat("en").format(NaN)}{localStorage && crypto.randomUUID()}
+    {new SpeechRecognition().lang}{Temporal.Now.plainDateISO().toString()}{String(scheduler.yield())}
   </main>;
 }`;
   assert.equal((await checkApp(source)).problem, undefined);

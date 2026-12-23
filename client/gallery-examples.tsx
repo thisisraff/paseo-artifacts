@@ -172,7 +172,7 @@ export function Examples({
     >
       <Illustration art={art} />
       <Text
-        numberOfLines={1}
+        numberOfLines={2}
         style={{ color: c.foreground, fontWeight: "600", fontSize: sm, marginTop: 5 }}
       >
         {title}

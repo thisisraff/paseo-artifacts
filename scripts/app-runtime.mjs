@@ -22,11 +22,11 @@ async function exportNames() {
   names.globals = await globalNames();
   return JSON.stringify(names, null, 2) + "\n";
 }
-// What a browser defines by itself, from TypeScript's own list.
+// What a browser defines by itself, from TypeScript's own list and a few newer names it lacks.
 async function globalNames() {
   const lib = join(root, "node_modules/typescript/lib");
   const files = (await readdir(lib)).filter((file) => /^lib\.(dom|es\d+)(\..*)?\.d\.ts$/.test(file));
-  const found = new Set(["Iterator", "arguments", "async", "exports", "globalThis", "module", "require", "undefined"]);
+  const found = new Set(["Iterator", "SpeechRecognition", "Temporal", "scheduler", "webkitSpeechRecognition", "arguments", "async", "exports", "globalThis", "module", "require", "undefined"]);
   for (const file of files)
     for (const [, name] of (await readFile(join(lib, file), "utf8")).matchAll(/^declare (?:var|let|const|function|class|namespace) (\w+)/gm))
       found.add(name);

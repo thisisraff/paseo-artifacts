@@ -738,6 +738,7 @@
     "SharedWorker",
     "SourceBuffer",
     "SourceBufferList",
+    "SpeechRecognition",
     "SpeechRecognitionAlternative",
     "SpeechRecognitionResult",
     "SpeechRecognitionResultList",
@@ -760,6 +761,7 @@
     "SubtleCrypto",
     "Symbol",
     "SyntaxError",
+    "Temporal",
     "Text",
     "TextDecoder",
     "TextDecoderStream",
@@ -1058,6 +1060,7 @@
     "require",
     "resizeBy",
     "resizeTo",
+    "scheduler",
     "screen",
     "screenLeft",
     "screenTop",
@@ -1084,6 +1087,7 @@
     "undefined",
     "unescape",
     "visualViewport",
+    "webkitSpeechRecognition",
     "webkitURL",
     "window"
   ]
