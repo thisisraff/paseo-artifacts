@@ -23,7 +23,7 @@ Artifacts needs Paseo 0.21.5 or later on desktop or web. To create and revise wi
 ## Limitations
 
 - Workspaces without a project, added in Paseo 0.22.0, aren’t supported, because Paseo doesn’t share them with plugins yet.
-- You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each one. The Library shows one computer at a time, and exports are saved there.
+- You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each one. The Library lists artifacts from every connected computer. Each one opens on its own computer, and exports are saved there.
 - The phone app is view-only and experimental: designs, slides and documents, but not spreadsheets.
 - PowerPoint exports contain one image per slide, with speaker notes. Edit the deck in Artifacts.
 - Only open interactive designs you trust. Opening one may run it, and a running page can send a network request by navigating away.

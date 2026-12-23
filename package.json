@@ -7,7 +7,9 @@
     "test": "node --import tsx --import ./tests/bytes.mjs --test",
     "lint": "oxlint --deny-warnings .",
     "check": "npm run typecheck && npm run lint && npm test",
-    "qa": "node scripts/qa.mjs"
+    "qa": "node scripts/qa.mjs",
+    "qa:hosts": "node scripts/qa-hosts.mjs",
+    "qa:library-hosts": "node scripts/qa-library-hosts.mjs"
   },
   "devDependencies": {
     "@getpaseo/client": "0.21.6",

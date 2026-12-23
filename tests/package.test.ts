@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(path, "utf8");
 test("public documentation omits personal attributions and internal team terms", () => {
   // Keep the name out of the exported test source as well.
   const internal = /\b(?:Raf{2}|leads?|reviewers?|engineers?|lanes?)\b/i;
-  const docs = ["README.md", "CHANGELOG.md", "docs/architecture.md", "docs/qa.md"];
+  const docs = ["README.md", "CHANGELOG.md", "docs/architecture.md", "docs/one-library.md", "docs/qa.md"];
   for (const entry of readdirSync("fixtures", { recursive: true, withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith(".md")) docs.push(join(entry.parentPath, entry.name));
   }

@@ -35,7 +35,7 @@ To install a later release, replace `<tag>` in `paseo plugin update paseo-artifa
 
 ## Create your first artifact
 
-1. Open **Artifacts** in the sidebar. If your Library is empty, the creation form opens automatically. Otherwise, choose **New artifact**.
+1. Open **Artifacts** in the sidebar. If your Library is empty and Paseo has only one computer, the creation form opens automatically. Otherwise, choose **New artifact**.
 2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides** or **Spreadsheet** yourself.
 3. Choose a **Project** and a **Workspace**. **New workspace** makes one in the project’s folder, named after your description. In an open workspace, **Chat** lets you start a new chat or use one you have.
 4. For a new chat, click **Choose agent** on first use, then pick a **Provider**. Paseo selects that provider’s default model, and you can change it. An open chat keeps its own agent. Then click **Create**.
@@ -82,14 +82,14 @@ Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for s
 
 ## Where your files live
 
-Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. The daemon keeps revision history, archived copies and stars in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately.
+Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. The daemon keeps revision history, archived copies and stars in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately. With more than one computer in Paseo, the titles, workspace names and edit times of the other computers’ artifacts stay in this app’s storage on this device until you remove that computer from Paseo and next open the Library.
 
 ## Known limitations
 
 - Workspaces without a project, added in Paseo 0.22.0, aren’t supported, because Paseo doesn’t share them with plugins yet.
-- You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each computer. The Library shows one computer at a time, large files may be slow, and exports are saved on the computer running the daemon.
+- You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each computer. The Library lists artifacts from every connected computer, and each one opens on its own computer. Large files may be slow, and exports are saved on the computer running the daemon.
 - Word, Excel and PowerPoint exports require desktop or web. PowerPoint slides are images, so edit the source deck in Artifacts.
-- The Paseo phone app is [view-only and experimental](docs/qa.md#read-on-android). It shows designs, slides and documents. Spreadsheets, creating, editing and feedback need desktop or web.
+- The Paseo phone app is [view-only and experimental](docs/qa.md#read-on-android). It shows designs, slides and documents from one computer at a time. Spreadsheets, creating, editing and feedback need desktop or web.
 - Only open interactive designs you trust. A board without a saved still may run immediately, and [page navigation can send a network request](docs/qa.md#run-the-lisbon-interactive-preview).
 
 See [current storage and preview limits](docs/architecture.md#current-limitations) for details on archives, file sizes and temporary changes.
