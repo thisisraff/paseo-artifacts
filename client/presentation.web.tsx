@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,14 +9,27 @@ import {
   type CSSProperties,
 } from "react";
 import type { Snapshot } from "../shared/poster";
-import type { Page } from "./canvas-types";
+import { useRpc } from "@getpaseo/plugin/client";
+import { boardData } from "../shared/board-data";
+import { dataBridge, relayData } from "./board-data";
+import type { CanvasProps, Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
 import { interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
 import { LiveSlot } from "./recovery.web";
 
-export function usePresentation(boards: Page[], at: number, style: CSSProperties) {
+type Relay = (board: string, message: unknown) => ReturnType<typeof relayData>;
+export function usePresentation(
+  { hostId, workspaceId, fileKey, boards }: CanvasProps,
+  at: number,
+  style: CSSProperties,
+) {
+  const call = useRpc(boardData);
+  const relay = useCallback<Relay>(
+    (board, message) => relayData(message, { hostId, workspaceId, key: fileKey, board }, call),
+    [hostId, workspaceId, fileKey, call],
+  );
   // Keep a fixed running order. Neither stepping nor exit changes the editor's selection.
   const [show, setShow] = useState<{ pages: Page[]; start: number }>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -30,7 +44,7 @@ export function usePresentation(boards: Page[], at: number, style: CSSProperties
         Present
       </button>
     ),
-    presentation: show && <Presentation {...show} exit={() => setShow(undefined)} />,
+    presentation: show && <Presentation {...show} relay={relay} exit={() => setShow(undefined)} />,
   };
 }
 
@@ -46,13 +60,23 @@ const control: CSSProperties = {
   cursor: "pointer",
 };
 
-function Presentation({ pages, start, exit }: { pages: Page[]; start: number; exit: () => void }) {
+function Presentation({
+  pages,
+  start,
+  relay,
+  exit,
+}: {
+  pages: Page[];
+  start: number;
+  relay: Relay;
+  exit: () => void;
+}) {
   const surface = useRef<HTMLDivElement>(null);
   const [{ index, active }, move] = useReducer(step, begin(pages.length, start));
   const [visible, setVisible] = useState(true);
   const label = "Slide " + (index + 1) + " of " + pages.length;
   const page = pages[index];
-  const slide = useMemo(() => display(page, move), [page, move]);
+  const slide = useMemo(() => display(page, move, relay), [page, move, relay]);
   const previous = index > 0;
   const next = index + 1 < pages.length;
 
@@ -211,19 +235,24 @@ const Still = (props: { capture: Snapshot; height: string }) => (
   <StillImage {...props}>{unavailable}</StillImage>
 );
 
-function display({ id, width, height, html, error, mode }: Page, move: (key: string) => void) {
+function display(
+  { id, width, height, html, error, mode }: Page,
+  move: (key: string) => void,
+  relay: Relay,
+) {
   if (!html || error) return unavailable;
   if (mode !== "interactive")
     return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
-  const onMessage = (message: unknown) => {
+  const onMessage = (message: unknown, reply: (value: unknown) => void) => {
+    void relay(id, message)?.then(reply);
     const key = receive(message);
     if (key) move(key);
   };
   return (
     <Session key={id}>
       <BoardView
-        slide={{ width, height, html: interactiveDocument(script + html) }}
+        slide={{ width, height, html: interactiveDocument(script + dataBridge + html) }}
         onMessage={onMessage}
       />
     </Session>

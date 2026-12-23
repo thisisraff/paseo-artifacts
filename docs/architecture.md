@@ -25,6 +25,7 @@ artifacts/
   designs/
     travel-planner/
       design.json
+      state.json
       trips.html
       itinerary-list.html
       itinerary-map.html
@@ -61,12 +62,13 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 The workspace is the editable copy. The daemon owns the plugin’s writes to the workspace and history. Keep the plugin ID `paseo-artifacts` stable across releases and installations. The `location` constant in `server/revisions.ts` selects `$PASEO_HOME/plugin-data/paseo-artifacts/` for the active daemon profile. Tests and QA set an isolated home.
 
-The five durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
+The six durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
 
 | File | Contents | Reader |
 | --- | --- | --- |
 | Workspace `design.json` | Design or deck metadata, board filenames and artifact ID | `designFile` |
 | Workspace `spreadsheet.json` | Workbook metadata, sheet filenames and artifact ID | `spreadsheetFile` |
+| Workspace `state.json` beside `design.json` | [Data saved by interactive boards](#board-data) | `stateFile` in `server/board-data.ts` |
 | `<project hash>/<artifact UUID>/log.json` | Revision entries, per-workspace heads and snapshot references | `logFile` in `server/revisions.ts` |
 | `<project hash>/archived/<workspace hash>` | Archive marker with project, workspace hash, display name and optional per-copy snapshot, key and ownership record | `markerFile` in `server/revisions.ts` |
 | `personal.json` | `{version, records}` with stars, seen revisions and opening times per artifact | `personalFile` in `server/personal.ts` |
@@ -96,7 +98,31 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 - Archived snapshots can miss external changes made after the last save. Deleting a worktree outside Paseo leaves no archive marker. Copies that diverge remain independent.
 - Each sheet is limited to 2 MB. The row count depends on the data.
 - Markdown stays plain. History is keyed by workspace and filename. Renaming a document can detach its history.
-- Changes made inside a running interactive preview are temporary.
+- Changes made inside a running interactive preview are temporary unless the page saves them as [board data](#board-data).
+
+## Board data
+
+A running interactive board can remember what someone enters. Before the page’s scripts run, Artifacts defines `boardData`:
+
+```js
+const done = (await boardData.get("done")) ?? [];
+await boardData.set("done", [...done, "water"]);
+await boardData.delete("done");
+const keys = await boardData.list();
+```
+
+Every call returns a promise. Values are JSON, and a missing key reads as `null`. A refused or failed call rejects with a message the page can show. Inspect removes page scripts, so `boardData` exists only while a board runs in the studio, **Preview** or **Present**.
+
+- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive.
+- **Storage:** all boards of a design share `state.json`, stored as `{"version": 1, "data": {…}}` with one line per key. Writes use the design’s lock and the last write to a key wins. A file that can’t be read is left alone and its error reaches the page. Git sees this file, so ignore it if the data shouldn’t be committed.
+- **Limits:** 128 characters per key, 1,000 keys and 256 KB for the file. A refused write changes nothing.
+- **Other windows:** a page reads when it asks. Nothing is pushed to a board that is already open.
+- **History:** saved data has no revisions and Undo never changes it. The plugin store keeps the latest copy per workspace under `state/<project hash>/`, updated on each request, so **Continue in…** can bring it back after archiving. Changes made to `state.json` outside a board reach that copy the next time a board asks for data.
+- **Read-only:** the server lets an archived copy read its data and refuses writes. The archived viewer and the phone show stills and run no page scripts.
+- **Stills:** a board takes a new still after each answered request, so a design reopens showing its latest ticks. Stills leave out typed text. Present takes none.
+- **Delete** removes `state.json` and the stored copy with the design.
+
+A page can send data out by navigating itself, and this includes saved data. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 

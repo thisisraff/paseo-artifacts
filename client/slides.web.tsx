@@ -261,7 +261,7 @@ export function Slides(studio: CanvasProps) {
     void save({ kind: "slide", board: id, change: { op: "moveSlide", to: to + 1 } });
   }
   const line = "1px solid " + c.border;
-  const { action, presentation } = usePresentation(boards, at, button);
+  const { action, presentation } = usePresentation(studio, at, button);
   const editor = (
     <div
       onKeyDown={(e) => {

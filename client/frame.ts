@@ -15,18 +15,20 @@ export function frameState(state: Frame, event: FrameEvent): Frame {
   return { ...state, phase: "failed" };
 }
 
-// The SDK checks event.source. Never accept a path, a command, or a second
-// capture from page code. A matching instance is still untrusted HTML.
+// The SDK checks event.source. Never accept a path or a command from page code.
+// Take one capture at startup and one more per answered data request, so a still
+// shows what the board saved. A matching instance is still untrusted HTML.
 export function takeSnapshot(instance: string) {
-  let taken = false;
-  return (message: unknown, active: boolean) => {
-    if (!active || taken) return;
+  let left = 1;
+  function receive(message: unknown, active: boolean) {
+    if (!active || !left) return;
     const result = captureMessage.safeParse(message);
     if (!result.success || result.data.instance !== instance) return;
-    taken = true;
+    left--;
     const { width, height, html } = result.data;
     return { width, height, html };
-  };
+  }
+  return Object.assign(receive, { again: () => void left++ });
 }
 
 // HtmlFrame installs its sandbox, CSP and host bootstrap before this string.
@@ -62,7 +64,7 @@ export function playbackPhase(preview: boolean, wasPreview: boolean, continuingL
 
 export function interactiveDocument(html: string, instance?: string, exitKey?: string) {
   if (!instance) return guard + html;
-  // Capture only the first paint after startup, never subsequent user edits.
+  // Capture the first paint after startup, then after each answered data request.
   // Strip the SDK bootstrap and policy too. The thumbnail has its own sandbox.
   // Keyboard events inside the opaque frame do not reach the host. Only
   // Preview installs this listener. Remove the key before page scripts run.
@@ -77,7 +79,11 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     : "";
   const capture = `<script>(() => {
     const send=parent.postMessage.bind(parent);
-    addEventListener("load",()=>setTimeout(()=>{
+    let timer;
+    const later=()=>{clearTimeout(timer);timer=setTimeout(capture,220)};
+    addEventListener("load",later,{once:true});
+    addEventListener("message",e=>{if(e.source===parent&&e.data?.type==="artifact-data")later()});
+    function capture(){
       const root=document.documentElement.cloneNode(true);
       for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
       for(const node of root.querySelectorAll("*")){
@@ -85,11 +91,11 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
           if(/^(on|autofocus|srcdoc|contenteditable)/i.test(a.name)) node.removeAttribute(a.name);
         }
       }
-      for(const input of root.querySelectorAll("input"))input.removeAttribute("value");
+      for(const input of root.querySelectorAll("input")){input.removeAttribute("value");input.toggleAttribute("checked",input.checked)}
       for(const input of root.querySelectorAll("textarea"))input.textContent="";
       const html=root.outerHTML;
       if(html.length<=${posterLimit})send({type:"artifact-poster",instance:${JSON.stringify(instance)},width:innerWidth,height:innerHeight,html},"*");
-    },220),{once:true});
+    }
   })();</script>`;
   return guard + escape + capture + html;
 }

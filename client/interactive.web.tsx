@@ -7,9 +7,11 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { HtmlFrame, Icon } from "@getpaseo/plugin/client/ui";
+import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { savePoster } from "../shared/poster";
+import { boardData } from "../shared/board-data";
+import { dataBridge, relayData } from "./board-data";
 import { LiveSlot } from "./recovery.web";
 
 import {
@@ -200,7 +202,8 @@ export function usePlayback(
         <div style={{ padding: "8px 12px", lineHeight: 1.5, background: c.surface1 }}>
           Use trusted code and sample data only. Self-navigation via location.* or a script-added
           meta refresh can send one GET before Paseo reports it. The public SDK has no known way to
-          block it. Switching boards or updating the running source discards in-preview changes.
+          block it. Switching boards or updating the running source discards changes the page hasn’t
+          saved.
         </div>
       )}
       {!playing && !stopped && (
@@ -247,6 +250,9 @@ function Running({
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const [receive] = useState(() => takeSnapshot(instance));
   const save = useRpc(savePoster);
+  const call = useRpc(boardData);
+  const frame = useRef<HtmlFrameHandle>(null);
+  const pending = useRef(0);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -283,11 +289,23 @@ function Running({
       )}
 
       <HtmlFrame
+        ref={frame}
         testID="interactive-preview"
-        html={interactiveDocument(page.html!, instance, exitKey)}
+        html={interactiveDocument(dataBridge + page.html!, instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
-          const data = receive(message, mounted.current && phase === "running");
+          const reply = mounted.current && relayData(message, address, call);
+          if (reply) {
+            pending.current++;
+            void reply.then((value) => {
+              pending.current--;
+              receive.again();
+              frame.current?.postMessage(value);
+            });
+            return;
+          }
+          // A board still waiting for its data would leave an empty still. Its reply takes another.
+          const data = receive(message, mounted.current && phase === "running" && !pending.current);
           if (!data) return;
           const { workspaceId, key, board } = address;
           // Invalid or late captures leave the last valid still in place.
