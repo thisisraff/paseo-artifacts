@@ -225,6 +225,24 @@ To check the [choice of workspace](../README.md#create-your-first-artifact), ope
 
 To force **generation failure**, submit another brief and press **Stop agent** in chat while generation is running. To force **tool failure**, select Codex **Default Permissions** for the approval step and submit “Make a tiny card titled Test. Use the render tool once and stop on failure.” While the tool is awaiting approval, in that new temporary design folder run `mv first.html first.hold`. Accept the render request. After the turn finishes, run `mv first.hold first.html`. The render error should stay visible. Start another brief with **Artifact** to retry. Live progress comes from the running plugin. The manifest records unfinished generation across restarts.
 
+### Ask for artifacts in an ordinary chat
+
+Start `npm run qa -- --agent`. Its Codex profile must have connected apps off: `CODEX_HOME=<temporary home>/.codex codex features list` shows `apps` as `false`. If it doesn’t, add `apps = false` under `[features]` in that profile’s `config.toml` before the first message. Open a new chat in a workspace without choosing **New artifact**, send the request and compare the reply with the files under `artifacts/`.
+
+These are the results from December 2026 with Codex, GPT-6 Luna on low effort, in fresh chats.
+
+| Request | What was saved | What the agent said |
+| --- | --- | --- |
+| A mockup, a plan, a tracker and a 3-slide deck, one chat each | All four formats | True. The design and deck were `preview-checked` and their pictures opened. |
+| A page with a remote picture, a web font and `onclick`, two more pages with content that isn’t allowed, and a broken formula | Nothing on the first call, then repaired versions | It named what it changed. One of the three pages was saved without a visual check, and the reply didn’t say so. |
+| Two mockups, then “change the second one”, then a change by name from another chat | Only the named design changed each time | True |
+| Rewrite a poster while you change its date in the studio | The first save was a `conflict`. After a reread the new date stayed. | It said that the date had changed and was kept |
+| An announcement, a budget and a deck in one message, then “raise the biggest cost by 100” | Three artifacts. Then only the budget changed. | True, with the right new total |
+| Three logo concepts with pictures, and a poster with a generated picture | Three drawn logos, and the imported picture on a page | `preview-checked`, and true |
+| **New artifact**, **Ask** on a pin, the Library and **Continue in…** | The brief’s design, the changed heading with its pin resolved, and a copy of an archived design | True |
+
+A check proves which revision was drawn. It doesn’t prove that the agent notices every mistake: in these runs one sign-up screen kept two overlapping lines, and one budget had a currency format on the wrong column. Look at the result yourself, including the spreadsheets, which the agent can’t see.
+
 ### Verify the native workspace
 
 1. Start `npm run qa -- --agent` and open **Artifacts** from the sidebar. Choose **New artifact** and set **Project** to **Travel** and **Workspace** to **Studio**. Submit “Create one Lisbon itinerary with a short walking schedule. Use stable data-art-id values and render once.” Review the render in chat. In the same chat, choose **Artifact** and submit “Create one museum ticket with stable data-art-id values. Render once.” After it finishes, open the ticket’s Library card. Expect one **Artifacts** tab beside one native composer.
