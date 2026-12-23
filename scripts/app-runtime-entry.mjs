@@ -59,7 +59,9 @@ globalThis.runApp = (code) => {
     // oxlint-disable-next-line no-eval -- The sandboxed frame exists to run this code.
     (0, eval)(source)(load, module, module.exports);
     App = module.exports.default;
-    if (!App) throw Error("An App needs one component as its default export.");
+    // React would draw text as an unknown element, which looks blank. It explains objects itself.
+    if (typeof App !== "function" && !App?.$$typeof)
+      throw Error("An App needs one component as its default export.");
   } catch (error) {
     // Report a failed load through the same boundary as a failed render.
     App = () => {

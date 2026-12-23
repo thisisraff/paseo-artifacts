@@ -295,6 +295,22 @@ try {
     await shot("first-run");
     return (await alert.innerText()).replace(/\s+/g, " ");
   });
+  await check("a default export that isn't a component is never blank", async () => {
+    const { file } = saved["Broken app"];
+    const seen = [];
+    for (const value of ['"div"', "<p>Hi</p>"]) {
+      await writeFile(file, `export default ${value};\n`);
+      const text = await until(value, async () => {
+        const banner = (await alert.innerText().catch(() => "")).replace(/\s+/g, " ");
+        return /component/.test(banner) && !seen.includes(banner) && banner;
+      });
+      await page.getByText("Nothing to show yet").waitFor();
+      seen.push(text);
+    }
+    await writeFile(file, broken);
+    await alert.getByText("Cannot read properties").waitFor();
+    return seen.join(" / ");
+  });
   await check("every control is reachable by keyboard", async () => {
     await page.getByRole("radio", { name: "Preview" }).focus();
     const names = [];
