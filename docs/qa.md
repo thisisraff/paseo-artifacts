@@ -234,14 +234,14 @@ These are the results from December 2026 with Codex, GPT-6 Luna on low effort, i
 | Request | What was saved | What the agent said |
 | --- | --- | --- |
 | A mockup, a plan, a tracker and a 3-slide deck, one chat each | All four formats | True. The design and deck were `preview-checked` and their pictures opened. |
-| A page with a remote picture, a web font and `onclick`, two more pages with content that isn’t allowed, and a broken formula | Nothing on the first call, then repaired versions | It named what it changed. One of the three pages was saved without a visual check, and the reply didn’t say so. |
+| A page with a remote picture, a web font and `onclick`, two more pages with content that isn’t allowed, and a broken formula | Nothing on the first call, then repaired versions. Chats that sent such a page together with a budget used to stop once the budget was saved. Since the reply names the page that’s missing, four of four went on and made it. | It named what it changed. One of the three pages was saved without a visual check, and the reply didn’t say so. |
 | Two mockups, then “change the second one”, then a change by name from another chat | Only the named design changed each time | True |
 | Rewrite a poster while you change its date in the studio | The first save was a `conflict`. After a reread the new date stayed. | It said that the date had changed and was kept |
 | An announcement, a budget and a deck in one message, then “raise the biggest cost by 100” | Three artifacts. Then only the budget changed. | True, with the right new total |
 | Three logo concepts with pictures, and a poster with a generated picture | Three drawn logos, and the imported picture on a page | `preview-checked`, and true |
 | **New artifact**, **Ask** on a pin, the Library and **Continue in…** | The brief’s design, the changed heading with its pin resolved, and a copy of an archived design | True |
 
-A check proves which revision was drawn. It doesn’t prove that the agent notices every mistake: in these runs one sign-up screen kept two overlapping lines, and one budget had a currency format on the wrong column. An agent that shortens a text can also drop a line you added without saying so, although it’s told to name what it left out. It may also stop while a page is still cut off, or describe a change that was refused as if it were made. Look at the result yourself, including the spreadsheets, which the agent can’t see.
+A check proves which revision was drawn. It doesn’t prove that the agent notices every mistake: in these runs one sign-up screen kept two overlapping lines, and one budget had a currency format on the wrong column. An agent that shortens a text can also drop a line you added without saying so, although it’s told to name what it left out. It may stop while a page is still cut off, or describe a change that was refused as if it were made. It may also stop after a refusal, especially when it sends several artifacts at once, and then the refused one isn’t there. Look at the result yourself, including the spreadsheets, which the agent can’t see.
 
 ### Verify the native workspace
 

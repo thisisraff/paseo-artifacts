@@ -166,7 +166,37 @@ async function base({ root, project }: Place, type: StoredFormat, key: string, s
   return sent;
 }
 
-export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, jobs: Jobs, batchOf: (agentId: string) => string) {
+type Create = z.infer<typeof createInput>;
+// What a rule refused in each chat's current turn, by request.
+type Refused = Map<string, Map<string, { format: Create["format"]; title: string }>>;
+const titleOf = ({ title, markdown, request }: Create) => title ?? markdown?.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)?.[1].trim() ?? request;
+
+export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, jobs: Jobs, batchOf: (agentId: string) => string, refused: Refused) {
+  // An agent that sends several artifacts at once tends to stop when one of them is saved. So a save also
+  // names what is still missing, after waiting for the creates that the chat sent at the same time.
+  const creating = new Map<string, Set<Promise<unknown>>>();
+  async function missing(agentId: string) {
+    await Promise.allSettled(creating.get(agentId) ?? []);
+    const left = [...(refused.get(agentId) ?? [])].map(([request, { format, title }]) => `${JSON.stringify(title)} (${format}, request ${JSON.stringify(request)})`);
+    return left.length ? { missing: `You aren’t done. Refused, so not saved: ${left.join(", ")}. ${again}` } : {};
+  }
+  async function making<T extends { status: string }>(agentId: string, input: Create, run: () => Promise<T>) {
+    const work = run().then((result) => {
+      const known = refused.get(agentId);
+      for (const [request, item] of known ?? [])
+        if (request === input.request || (item.format === input.format && item.title === titleOf(input))) known!.delete(request);
+      return result;
+    });
+    const sent = creating.get(agentId) ?? new Set();
+    creating.set(agentId, sent.add(work));
+    try {
+      const { status, ...result } = await work;
+      return { status, ...(status === "saved" && (await missing(agentId))), ...result };
+    } finally {
+      sent.delete(work);
+      if (!sent.size) creating.delete(agentId);
+    }
+  }
   // Revisions saved lately, to recognize one whose reply never arrived. After a restart it's a conflict.
   const applied = new Map<string, string>();
 
@@ -197,7 +227,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
     description: `Save a new design, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. If the user names several things, such as an announcement, a budget and a deck, make each one its own artifact in its own call. Budgets, tables and numbers go in a spreadsheet. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
     input: createInput,
     execute: (input, context) =>
-      answer(async () => {
+      answer(() => making(context.agent.id, input, async () => {
         const { agent, signal } = context;
         const at = await place(context);
         const type = storedFormat(input.format);
@@ -228,7 +258,11 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               "The user’s attached brief already has an empty artifact waiting.",
               `Finish it with ${operations[storedFormat(brief.format ?? "design")].tools[brief.format === "spreadsheet" ? 1 : 0]} first. Use ${createName} only for a separate artifact.`,
             );
-          await requireValid(input);
+          await requireValid(input).catch((error) => {
+            const known = refused.get(agent.id) ?? new Map();
+            refused.set(agent.id, known.set(input.request, { format: input.format, title: titleOf(input) }));
+            throw error;
+          });
           const adapter = adapters[type];
           const save = () =>
             adapter.create(at, input, agent.id, suffix).catch((error) => {
@@ -236,7 +270,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               if (error.code !== "EEXIST") throw error;
               throw reject("interrupted", "An earlier call with this request was interrupted and left an unusable folder.", "Send it again with a new request.");
             });
-          const title = input.title ?? input.markdown!.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)![1].trim();
+          const title = titleOf(input);
           const ask = await consent.ask(title, createName, context);
           if (ask) return { status: "needs-approval", next: ask };
           if (signal?.aborted)
@@ -246,7 +280,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           await show(context, at, type, key);
           return { status: "saved", ...(await describe(at, type, key, revision)) };
         });
-      }, notMade),
+      }), notMade),
   });
 
   const revise = defineAgentTool({
@@ -316,7 +350,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
           await show(context, at, type, key);
-          return { status: "saved", reply: tellRemoved, others, ...(await describe(at, type, key, saved)) };
+          return { status: "saved", ...(await missing(agent.id)), reply: tellRemoved, others, ...(await describe(at, type, key, saved)) };
         });
       }, notChanged),
   });
@@ -455,7 +489,8 @@ export function withSubmissionTools(server: PluginServerContext, consent: Consen
   // One agent turn's design edits undo together.
   const batches = new Map<string, string>();
   const batchOf = (id: string) => batches.get(id) ?? batches.set(id, randomUUID()).get(id)!;
-  const tools: AgentToolDefinition[] = submissionTools(consent, active, jobs, batchOf);
+  const refused: Refused = new Map();
+  const tools: AgentToolDefinition[] = submissionTools(consent, active, jobs, batchOf, refused);
   const addHook = (name: string, handler: Open) =>
     server.addHook(
       name as "agent.open.before",
@@ -468,6 +503,7 @@ export function withSubmissionTools(server: PluginServerContext, consent: Consen
               } finally {
                 const { agent, outcome } = payload as unknown as { agent: { id: string }; outcome: PluginTurnOutcome };
                 batches.delete(agent.id);
+                refused.delete(agent.id);
                 consent.turnEnded(agent.id, outcome.kind === "canceled");
               }
             }

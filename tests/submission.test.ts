@@ -396,6 +396,35 @@ test("every remote address in a page’s styles is listed at once", async (t) =>
   assert.deepEqual(await c.designs(), []);
 });
 
+test("a save beside a refused artifact says which one is still missing, until it’s made", async (t) => {
+  const c = await chat(t);
+  const landing = { request: "page", format, title: "Bakery page", screens: [screen("home", page("Home", '<img src="https://f.test/a.png">'))] };
+  const budget = (request: string) => ({ request, format: "spreadsheet", title: "Budget " + request, sheets: [{ name: "Costs", rows: [["A", 1], ["B", 2]] }] });
+  const fixed = { ...landing, screens: [screen("home")] };
+  // One after the other, and both at once in either order: the slower one is waited for.
+  const [refused, saved] = [await c.call(create, landing), await c.call(create, budget("one"))];
+  assert.deepEqual([refused.status, saved.status], ["rejected", "saved"]);
+  assert.match(saved.missing, /^You aren’t done.*"Bakery page" \(design, request "page"\).*send it again/s);
+  assert.deepEqual(Object.keys(saved).slice(1, 3), ["status", "missing"]);
+  const change = await c.call(revise, { artifact: saved.artifact, revision: saved.revision, changes: [{ op: "set", sheet: "Costs", cell: "B2", values: [[3]] }] });
+  assert.match(change.missing, /Bakery page/);
+  assert.equal((await c.call(create, fixed)).missing, undefined);
+  assert.equal((await c.call(create, budget("two"))).missing, undefined);
+  for (const [at, order] of [[landing, budget("three")], [budget("four"), landing]].entries()) {
+    const request = "again " + at;
+    const both = await Promise.all(order.map((input) => c.call(create, "screens" in input ? { ...input, request } : input)));
+    assert.match(both.find(({ status }) => status === "saved")!.missing, /Bakery page/);
+    // Made under a new request instead, it isn't missing either.
+    const made = await c.call(create, { ...fixed, request: request + " fixed" });
+    assert.deepEqual([made.status, made.missing], ["saved", undefined]);
+  }
+  // Two good ones at once don't warn about each other, and the next turn starts clean.
+  for (const good of await Promise.all([c.call(create, budget("five")), c.call(create, budget("six"))])) assert.deepEqual([good.status, good.missing], ["saved", undefined]);
+  await c.call(create, { ...landing, request: "last" });
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
+  assert.equal((await c.call(create, budget("seven"))).missing, undefined);
+});
+
 test("a long list of problems is cut short and says so", async (t) => {
   const c = await chat(t);
   const bad = page("x", '<img src="photo.png">'.repeat(20));
