@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { seedStorage, verifyStorage } from "./storage.mjs";
 import { seedSiblings, verifySiblings, seedHangCases, verifyHangCases } from "./siblings.mjs";
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 
 // All destinations are synthetic paths on disposable loopback listeners.
 // The listener, not a frame message or navigation warning, measures egress.
@@ -65,10 +65,9 @@ function probe(endpoint, udpPort) {
 // independent of both the host page and the intentionally blocked renderer.
 async function hangCheck(url, studio) {
   await seedHangCases(studio);
-  const server = await chromium.launchServer({ channel: "chrome", host: "127.0.0.1" });
-  const watchdog = setTimeout(() => void server.kill(), 90000);
+  const browser = await launchChrome();
+  const watchdog = setTimeout(browser.kill, 90000);
   try {
-    const browser = await chromium.connect(server.wsEndpoint());
     const page = await browser.newPage({ viewport: { width: 1470, height: 900 } });
     const shot = (name) =>
       page.screenshot({
@@ -86,7 +85,7 @@ async function hangCheck(url, studio) {
     await verifyHangCases(page, shot, { retain: true });
   } finally {
     clearTimeout(watchdog);
-    await server.kill();
+    browser.kill();
   }
 }
 
@@ -201,7 +200,7 @@ export async function lisbon(url, studio) {
     </script></body></html>`;
     for (const b of boards) await writeFile(join(pair, b.file), counter(b.id));
     await writeFile(join(pair, "design.json"), JSON.stringify({ title: "Pair", boards }));
-    browser = await chromium.launch({ channel: "chrome" });
+    browser = await launchChrome();
     console.log("Chrome", browser.version());
     const page = await browser.newPage({
       viewport: { width: 1600, height: 960 },

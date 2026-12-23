@@ -1,4 +1,4 @@
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 import { createPaseoClient } from "@getpaseo/client";
 import { designFormat, pinText, privateText, reviewId } from "./demo.mjs";
 import assert from "node:assert/strict";
@@ -26,7 +26,7 @@ export async function captureDemo(url) {
   } finally {
     await client.close();
   }
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchChrome();
   try {
     const page = await browser.newPage({ viewport: wide });
     page.setDefaultTimeout(12000);
