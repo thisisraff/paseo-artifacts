@@ -13,7 +13,7 @@ import { ChatOption } from "./document-ask.web";
 import { address, Running, type Phase } from "./interactive.web";
 import { attachedDesign } from "./pin-sync";
 import { StillImage, usePoster } from "./poster.web";
-import { LiveSlot } from "./recovery.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 
 type Props = CanvasProps & { files: PickerProps };
@@ -335,23 +335,28 @@ function AppView(props: Props & { page: Page }) {
             }}
           >
             <LiveSlot stop={set} key={run}>
-              <Running
-                page={{ ...page, html, sourceRevision: version }}
-                address={place}
-                theme={theme}
-                phase={crashed ? "script" : phase}
-                set={set}
-                app={{
-                  message: (data) => {
-                    const signal = appSignal(data);
-                    if (signal === "app-empty" || signal === "app-drawn") setEmpty(signal === "app-empty");
-                    problem(reports.receive(data));
-                  },
-                  script: (text) => problem(reports.script(text)),
-                  // Nobody watches a hidden one, so it only starts again when it's back.
-                  hung: () => set(seen.current ? "hang" : "stopped"),
-                }}
-              />
+              <HoldLoad>
+                {(ready) => (
+                  <Running
+                    page={{ ...page, html, sourceRevision: version }}
+                    address={place}
+                    theme={theme}
+                    phase={crashed ? "script" : phase}
+                    set={set}
+                    ready={ready}
+                    app={{
+                      message: (data) => {
+                        const signal = appSignal(data);
+                        if (signal === "app-empty" || signal === "app-drawn") setEmpty(signal === "app-empty");
+                        problem(reports.receive(data));
+                      },
+                      script: (text) => problem(reports.script(text)),
+                      // Nobody watches a hidden one, so it only starts again when it's back.
+                      hung: () => set(seen.current ? "hang" : "stopped"),
+                    }}
+                  />
+                )}
+              </HoldLoad>
             </LiveSlot>
           </div>
         ) : !unloaded && (

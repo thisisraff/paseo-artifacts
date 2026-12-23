@@ -1,15 +1,16 @@
 import { runs } from "../shared/design";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { rmdir } from "node:fs/promises";
+import { rmdir, unlink } from "node:fs/promises";
 import { designFile } from "./storage-format";
 import type { Format, ArchiveItem } from "../shared/library";
 import { requireApp } from "./app";
 import { validateBoard } from "./board";
 import { documentContent } from "./documents";
-import { ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
+import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
 import { appPoster, cachedPoster } from "./posters";
+import { keepState, keptState, readState, stateName } from "./board-data";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
 import { archivedSpreadsheetStill, copySpreadsheet, spreadsheetFiles, spreadsheetMarkdown } from "./spreadsheet";
@@ -65,7 +66,7 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
         capture =
           board.mode === "component"
             ? await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)
-            : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, sourceRevision(html));
+            : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item));
     } else {
       try {
         validateBoard(html);
@@ -121,6 +122,11 @@ export function continueIn(
       else validateBoard(html, undefined, undefined, board.mode);
       copy[board.file] = html;
     }
+    // Saved data comes along, but it isn't part of the snapshot.
+    const state =
+      "archive" in source
+        ? await keptState(source.archive)
+        : await readState(await folder(source.root, source.key));
     for (let i = 1; i <= 1000; i++) {
       const key = i === 1 ? preferred : preferred.slice(0, 90) + "-" + i;
       const dir = await folder(root, key, true).catch((error) => {
@@ -129,9 +135,12 @@ export function continueIn(
       });
       if (!dir) continue;
       try {
+        if (state !== null) await atomic(dir, stateName, state, null);
         await commit(dir, project, root, artifactId, "restore", {}, copy);
+        await keepState(project, root, artifactId, state).catch(() => {});
         return { key, artifactId, renamed: key !== preferred };
       } catch (error) {
+        if (state !== null) await unlink(join(dir, stateName)).catch(() => {});
         await rmdir(dir).catch(() => {});
         throw error;
       }

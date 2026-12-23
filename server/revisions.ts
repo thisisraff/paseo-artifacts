@@ -82,6 +82,9 @@ export function galleryDirectory() {
 export function posterDirectory(workspace: string, create: boolean) {
   return storage(["posters", digest.parse(workspace)], create);
 }
+export function stateDirectory(project: string, create: boolean) {
+  return storage(["state", hash(project)], create);
+}
 async function directory(project: string, id: string, create: boolean) {
   return storage([hash(project), z.string().uuid().parse(id)], create);
 }
@@ -773,7 +776,7 @@ export async function recover(project: string, item: ArchiveItem) {
   return files;
 }
 
-async function removeFile(path: string) {
+export async function removeFile(path: string) {
   await unlink(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   });

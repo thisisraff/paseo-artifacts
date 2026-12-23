@@ -15,18 +15,20 @@ export function frameState(state: Frame, event: FrameEvent): Frame {
   return { ...state, phase: "failed" };
 }
 
-// The SDK checks event.source. Never accept a path, a command, or a second
-// capture from page code. A matching instance is still untrusted HTML.
+// The SDK checks event.source. Never accept a path or a command from page code.
+// Take one capture at startup and one per answered data request. It must have been
+// taken after the page got that reply, `seen`. A matching instance is still untrusted HTML.
 export function takeSnapshot(instance: string) {
-  let taken = false;
-  return (message: unknown, active: boolean) => {
-    if (!active || taken) return;
+  let taken: number | undefined;
+  function receive(message: unknown, active: boolean, seen = 0) {
+    if (!active || taken === seen) return;
     const result = captureMessage.safeParse(message);
-    if (!result.success || result.data.instance !== instance) return;
-    taken = true;
+    if (!result.success || result.data.instance !== instance || result.data.seen !== seen) return;
+    taken = seen;
     const { width, height, html } = result.data;
-    return { width, height, html };
-  };
+    if (html) return { width, height, html };
+  }
+  return Object.assign(receive, { due: (seen: number) => taken !== seen });
 }
 
 // HtmlFrame installs its sandbox, CSP and host bootstrap before this string.
@@ -65,6 +67,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
   // Capture once the page has finished its opening animation, never subsequent user edits:
   // the first press or key takes the still before the page sees it. A page that never
   // settles is taken 2.5 s after load. Endless CSS animations don't hold the still up.
+  // Each answered data request takes one more, at most 1.5 s later, so Stop can wait for it.
   // Strip the SDK bootstrap and policy too. The thumbnail has its own sandbox.
   // Keyboard events inside the opaque frame do not reach the host. Only
   // Preview installs this listener. Remove the key before page scripts run.
@@ -80,40 +83,53 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
   const capture = `<script>(() => {
     const send=parent.postMessage.bind(parent);
     const frame=requestAnimationFrame.bind(window);
-    let changed=0;
+    let changed=0, until=0, seen=0, loaded=false, timer=0;
     // A chart waiting to start changes nothing yet, but keeps asking for frames.
     window.requestAnimationFrame=run=>{changed=performance.now();return frame(run);};
-    addEventListener("load",()=>{
-      const loaded=changed=performance.now();
-      const observer=new MutationObserver(()=>{changed=performance.now();});
+    const observer=new MutationObserver(()=>{changed=performance.now();});
+    const moving=()=>document.getAnimations().some(a=>
+      a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime));
+    const settle=()=>{
+      const now=performance.now();
+      if(now<until&&(now-changed<200||moving()))timer=setTimeout(settle,50);
+      else take();
+    };
+    const wait=limit=>{
+      changed=performance.now();
+      // Count from the first change not yet pictured, or a board that keeps saving never gets a still.
+      if(!timer)until=changed+limit;
       observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
-      const moving=()=>document.getAnimations().some(a=>
-        a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime));
-      const settle=()=>{
-        const now=performance.now();
-        if(now-loaded<2500&&(now-changed<200||moving()))timer=setTimeout(settle,50);
-        else take();
-      };
-      const press=event=>{if(event.isTrusted)take();};
-      let timer=setTimeout(settle,220);
+      clearTimeout(timer);
+      timer=setTimeout(settle,Math.max(50,Math.min(220,until-changed)));
+    };
+    const press=event=>{if(event.isTrusted)take();};
+    addEventListener("load",()=>{
+      loaded=true;
       for(const type of ["pointerdown","keydown"])addEventListener(type,press,true);
-      function take(){
-        clearTimeout(timer);
-        observer.disconnect();
-        for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
-        const root=document.documentElement.cloneNode(true);
-        for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
-        for(const node of root.querySelectorAll("*")){
-          for(const a of Array.from(node.attributes)){
-            if(/^(on|autofocus|srcdoc|contenteditable)/i.test(a.name)) node.removeAttribute(a.name);
-          }
-        }
-        for(const input of root.querySelectorAll("input"))input.removeAttribute("value");
-        for(const input of root.querySelectorAll("textarea"))input.textContent="";
-        const html=root.outerHTML;
-        if(html.length<=${posterLimit})send({type:"artifact-poster",instance:${JSON.stringify(instance)},width:innerWidth,height:innerHeight,html},"*");
-      }
+      wait(2500);
     },{once:true});
+    addEventListener("message",e=>{
+      if(e.source!==parent||e.data?.type!=="artifact-data")return;
+      seen=e.data.id;
+      if(loaded)wait(1500);
+    });
+    function take(){
+      clearTimeout(timer);
+      timer=0;
+      observer.disconnect();
+      for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
+      const root=document.documentElement.cloneNode(true);
+      for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
+      for(const node of root.querySelectorAll("*")){
+        for(const a of Array.from(node.attributes)){
+          if(/^(on|autofocus|srcdoc|contenteditable)/i.test(a.name)) node.removeAttribute(a.name);
+        }
+      }
+      for(const input of root.querySelectorAll("input")){input.removeAttribute("value");input.toggleAttribute("checked",input.checked)}
+      for(const input of root.querySelectorAll("textarea"))input.textContent="";
+      const html=root.outerHTML;
+      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:innerWidth,height:innerHeight,html:html.length<=${posterLimit}?html:""},"*");
+    }
   })();</script>`;
   return guard + escape + capture + html;
 }
@@ -131,11 +147,11 @@ export function focusedBoard<
   return interactive.find((b) => b.id === last) ?? interactive.find((b) => b.html && !b.error);
 }
 
-// Only a confirmed cache miss on a newly focused version may start it.
-// Stop, failed startup and invalid captures never schedule another run.
+// Only a confirmed cache miss on the focused version may start it, now or when its
+// saved data changes later. Stop, failed startup and invalid captures never schedule another run.
 export function phaseAfterCheck<T extends string>(phase: T, hasStill: boolean | undefined) {
   if (phase !== "checking" || hasStill === undefined) return phase;
-  return hasStill ? ("stopped" as const) : ("starting" as const);
+  return hasStill ? phase : ("starting" as const);
 }
 
 export function probeReply(nonce: string, message: unknown, active: boolean) {

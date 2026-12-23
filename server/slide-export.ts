@@ -4,8 +4,9 @@ import { realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { deckBytes, exportDeck, tooLarge } from "../shared/slide-export";
-import { designRoot, safe, serialize } from "./files";
+import { designRoot, folder, safe, serialize } from "./files";
 import { exportName } from "./exports";
+import { readState } from "./board-data";
 import { cachedPoster } from "./posters";
 import { preview, sourceRevision } from "./store";
 import { powerpoint } from "./powerpoint";
@@ -150,8 +151,9 @@ export function registerSlideExport(server: PluginServerContext) {
             );
           if (
             board.mode === "interactive" &&
-            (!board.sourceRevision ||
-              !(await cachedPoster(sourceRevision(root), key, board.id, board.sourceRevision)))
+            !(await cachedPoster(sourceRevision(root), key, board.id, board.html, async () =>
+              readState(await folder(root, key)),
+            ))
           )
             return {
               status: "failed" as const,

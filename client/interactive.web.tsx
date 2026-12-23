@@ -8,17 +8,15 @@ import {
   type CSSProperties,
 } from "react";
 import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
 import { appSignal } from "../shared/app-error";
-import { savePoster } from "../shared/poster";
-import { LiveSlot } from "./recovery.web";
+import { dataBridge, useLiveBoard } from "./live-board.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
 import {
   interactiveDocument,
   playbackPhase,
   phaseAfterCheck,
   startupMessage,
-  takeSnapshot,
 } from "./frame";
 import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
@@ -28,6 +26,9 @@ const startLimit = 6000;
 // questions unanswered, so it may always work for 4 seconds.
 const beat = 1000;
 const unansweredLimit = 4;
+// An App keeps its last still when it drew nothing.
+const drewNothing = (message: unknown) =>
+  String((message as { html?: unknown } | null)?.html).includes('<div id="root"></div>');
 type Theme = CanvasProps["theme"];
 type PreviewProps = {
   page: Page;
@@ -41,6 +42,7 @@ export type Phase =
   | "checking"
   | "starting"
   | "running"
+  | "stopping"
   | "stopped"
   | "timeout"
   | "hang"
@@ -113,8 +115,9 @@ export function usePlayback(
     set("starting");
     restart((n) => (stopped || next ? 0 : n + 1));
   };
-  const playing = phase === "starting" || phase === "running";
-  const stop = useCallback(() => set("stopped"), []);
+  const playing = phase === "starting" || phase === "running" || phase === "stopping";
+  // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
+  const stop = useCallback(() => set((old) => (old === "running" ? "stopping" : "stopped")), []);
   const button: CSSProperties = {
     background: c.surface2,
     color: c.foreground,
@@ -209,7 +212,8 @@ export function usePlayback(
         <div style={{ padding: "8px 12px", lineHeight: 1.5, background: c.surface1 }}>
           Use trusted code and sample data only. Self-navigation via location.* or a script-added
           meta refresh can send one GET before Paseo reports it. The public SDK has no known way to
-          block it. Switching boards or updating the running source discards in-preview changes.
+          block it. Switching boards or updating the running source discards changes the page hasn’t
+          saved.
         </div>
       )}
       {!playing && !stopped && (
@@ -235,7 +239,11 @@ export function usePlayback(
       }}
     >
       <LiveSlot zoom={zoom} stop={set} key={JSON.stringify([id, revision, attempt, preview])}>
-        <Running page={page} address={ref} phase={phase} set={set} theme={theme} exit={exit} />
+        <HoldLoad>
+          {(ready) => (
+            <Running {...{ page, address: ref, phase, set, theme, exit, ready }} />
+          )}
+        </HoldLoad>
       </LiveSlot>
     </div>
   );
@@ -250,13 +258,19 @@ export function Running({
   theme,
   phase,
   set,
-}: PreviewProps & { phase: Phase; set: React.Dispatch<React.SetStateAction<Phase>> }) {
+  ready,
+}: PreviewProps & {
+  phase: Phase;
+  set: React.Dispatch<React.SetStateAction<Phase>>;
+  ready: () => void;
+}) {
   const c = theme.colors;
   const [started] = useState(() => performance.now());
-  const [instance] = useState(() => crypto.randomUUID());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
-  const [receive] = useState(() => takeSnapshot(instance));
-  const save = useRpc(savePoster);
+  const open = useLiveBoard(address);
+  // The HTML only says whether a page uses boardData, which an App can’t.
+  const [live] = useState(() => open(app ? { ...page, html: "" } : page));
+  const frame = useRef<HtmlFrameHandle>(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -273,9 +287,12 @@ export function Running({
     );
     return () => clearTimeout(timer);
   }, [phase]);
+  useLayoutEffect(() => {
+    if (phase !== "stopping") return;
+    void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
+  }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
   // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
-  const frame = useRef<HtmlFrameHandle>(null);
   const unanswered = useRef(0);
   const hung = useRef(app?.hung);
   hung.current = app?.hung;
@@ -325,35 +342,32 @@ export function Running({
           Starting preview…
         </div>
       )}
+      {phase === "stopping" && <div style={{ position: "absolute", inset: 0, zIndex: 1 }} />}
 
       <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={interactiveDocument(page.html!, instance, exitKey)}
+        html={interactiveDocument((app ? "" : dataBridge) + page.html!, live.instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
-          if (mounted.current && app) {
+          if (!mounted.current) return;
+          if (app) {
             unanswered.current = 0;
             if (appSignal(message) === "app-started") run();
             app.message(message);
+            if (drewNothing(message)) return;
           }
-          const data = receive(message, mounted.current && phase === "running");
-          // Keep the last still when an App drew nothing.
-          if (!data || (app && data.html.includes('<div id="root"></div>'))) return;
-          const { workspaceId, key, board } = address;
-          // Invalid or late captures leave the last valid still in place.
-          void save({
-            workspaceId,
-            key,
-            board,
-            sourceRevision: page.sourceRevision!,
-            ...data,
-          }).catch(() => {});
+          live.receive(message, phase === "running" || phase === "stopping", (reply) =>
+            frame.current?.postMessage(reply),
+          );
         }}
         csp={closed}
         fill
         // An App's frame loads before React renders, so a loop there would pass for a start.
-        onLoad={app ? undefined : run}
+        onLoad={() => {
+          ready();
+          if (!app) run();
+        }}
         onError={({ type, message }) => {
           if (mounted.current && type === "script" && app) return app.script(message);
           if (mounted.current && type !== "message") set(type);

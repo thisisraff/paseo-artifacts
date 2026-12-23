@@ -27,6 +27,7 @@ test("only the active, loaded run accepts one bounded snapshot, never a command 
   const shot = {
     type: "artifact-poster",
     instance: "current",
+    seen: 0,
     html: "<html><body>Lisbon</body></html>",
     width: 360,
     height: 700,
@@ -38,6 +39,7 @@ test("only the active, loaded run accepts one bounded snapshot, never a command 
     { ...shot, instance: "old" },
     { ...shot, key: "other" },
     { ...shot, width: -1 },
+    { ...shot, seen: 1 },
     { ...shot, html: "x".repeat(256001) },
   ])
     assert.equal(receive(bad, true), undefined);
@@ -107,7 +109,8 @@ test("focus stays on a broken interactive board instead of starting a sibling", 
 test("a focused board starts once on a confirmed miss, never while checking or after Stop or failure", async () => {
   const { phaseAfterCheck } = await import("../client/frame");
   assert.equal(phaseAfterCheck("checking", undefined), "checking");
-  assert.equal(phaseAfterCheck("checking", true), "stopped");
+  // Stays open to a later miss, when its saved data changes.
+  assert.equal(phaseAfterCheck("checking", true), "checking");
   assert.equal(phaseAfterCheck("checking", false), "starting");
   for (const phase of ["running", "stopped", "timeout", "script"] as const)
     assert.equal(phaseAfterCheck(phase, false), phase);
@@ -280,4 +283,145 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
   assert.ok(busy.ms < finished.ms / 2, `endless animation ${busy.ms} ms`);
   assert.ok(never.ms >= 2400, `never settles ${never.ms} ms`);
   assert.match(pressed.html, />Before</);
+});
+
+test("saved data gets one still per change, once the page has settled", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // The answer to each request grows the bar for 0.6 s.
+  const board = `<svg><rect height="0"/></svg><script>
+    const bar=document.querySelector("rect");
+    addEventListener("message",({data})=>{let start;requestAnimationFrame(function step(now){
+      const at=Math.min(1,(now-(start??=now))/600);
+      bar.setAttribute("height",Math.round((data.id-1+at)*100));
+      if(at<1)requestAnimationFrame(step)})})</script>`;
+  const endless = "<script>(function f(){document.body.dataset.at=performance.now();requestAnimationFrame(f)})()</script>";
+  async function shots(body: string, answers: number[]) {
+    const page = await browser!.newPage();
+    // Chrome crashes when about:blank embeds a sandboxed frame.
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    return page.evaluate<{ seen: number; height: string; ms: number }[]>(`new Promise((done) => {
+      const frame = document.createElement("iframe"), shots = [];
+      let sent = 0;
+      frame.sandbox.add("allow-scripts");
+      addEventListener("message", ({ data }) => {
+        if (data.type !== "artifact-poster") return;
+        shots.push({ seen: data.seen, height: /height="(\\d+)"/.exec(data.html)?.[1], ms: performance.now() - sent });
+        if (data.seen) return setTimeout(() => done(shots), 700);
+        for (const id of ${JSON.stringify(answers)}) frame.contentWindow.postMessage({ type: "artifact-data", id }, "*");
+        sent = performance.now();
+      });
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+  }
+  const [one, burst, never] = await Promise.all([shots(board, [1]), shots(board, [1, 2]), shots(endless, [1])]);
+  assert.deepEqual(one.map((s) => [s.seen, s.height]), [[0, "0"], [1, "100"]]);
+  assert.deepEqual(burst.map((s) => [s.seen, s.height]), [[0, "0"], [2, "200"]]);
+  // Stop waits two seconds at most.
+  assert.deepEqual(never.map((s) => s.seen), [0, 1]);
+  assert.ok(never[1].ms < 1900, `never settles ${never[1].ms} ms`);
+});
+
+test("a board that never settles still gets regular stills while its data keeps changing", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // A focus timer: its ring glides for the whole second until the next save.
+  const timer = `<style>circle{transition:stroke-dashoffset 1s linear}</style>
+    <svg><circle r="40" stroke-dasharray="400"/></svg><script>
+    addEventListener("message",({data})=>{
+      document.querySelector("circle").style.strokeDashoffset=data.id*20})</script>`;
+  const endless = "<script>(function f(){document.body.dataset.at=performance.now();requestAnimationFrame(f)})()</script>";
+  async function stills(body: string, every: number) {
+    const page = await browser!.newPage();
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    return page.evaluate<number[]>(`new Promise((done) => {
+      const frame = document.createElement("iframe"), seen = [];
+      frame.sandbox.add("allow-scripts");
+      addEventListener("message", ({ data }) => {
+        if (data.type !== "artifact-poster") return;
+        seen.push(data.seen);
+        if (seen.length > 1) return;
+        let id = 0;
+        const send = () => frame.contentWindow.postMessage({ type: "artifact-data", id: ++id }, "*");
+        send();
+        setInterval(send, ${every});
+        setTimeout(() => done(seen.slice(1)), 6000);
+      });
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+  }
+  for (const [name, seen] of Object.entries(Object.fromEntries(await Promise.all([
+    stills(timer, 1000).then((s) => ["timer", s] as const),
+    stills(endless, 1000).then((s) => ["endless", s] as const),
+    stills(endless, 100).then((s) => ["faster than a still settles", s] as const),
+  ])))) assert.ok(seen.length >= 2, `${name}: ${seen.length} stills`);
+});
+
+test("a still taken at its deadline shows the reply that came just before it", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // A slider saves every 150 ms, then once more `at` ms after its first save. The page draws
+  // each reply 30 ms later. It asks for the last one itself, so timers outside it don't matter.
+  async function last(at: number) {
+    const page = await browser!.newPage();
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body><p>0</p><script>
+      let first=0;
+      addEventListener("message",({data})=>{
+        setTimeout(()=>{document.querySelector("p").textContent=data.id},30);
+        if(first)return;
+        first=performance.now();
+        const ask=()=>performance.now()-first<${at}?setTimeout(ask,0):parent.postMessage("again","*");
+        setTimeout(ask,1400);
+      })</script></body></html>`, "one");
+    return page.evaluate<{ seen: number; shown: number }>(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      let id = 0, still;
+      const reply = () => frame.contentWindow.postMessage({ type: "artifact-data", id: ++id }, "*");
+      frame.sandbox.add("allow-scripts");
+      addEventListener("message", ({ data }) => {
+        if (data === "again") {
+          reply();
+          setTimeout(() => done(still), 700);
+        }
+        if (data.type === "artifact-poster")
+          still = { seen: data.seen, shown: +/<p>(\\d+)/.exec(data.html)[1] };
+      });
+      frame.onload = () => { for (let i = 0; i < 10; i++) setTimeout(reply, 500 + i * 150); };
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+  }
+  // The deadline is 1500 ms after the first save.
+  const times = Array.from({ length: 13 }, (_, i) => 1460 + i * 4);
+  const stills = await Promise.all(times.map(last));
+  assert.deepEqual(stills.map((s) => s.shown), stills.map((s) => s.seen));
 });

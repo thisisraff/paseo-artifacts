@@ -13,7 +13,7 @@ export const screenSchema = z.object({
     .enum(["static", "interactive", "component"])
     .optional()
     .describe(
-      "Static by default. Only opt into interactive for an explicitly requested self-contained JavaScript prototype. Use component only for an App, with source instead of html.",
+      "Static by default. Only opt into interactive for an explicitly requested self-contained JavaScript prototype, or a page that must remember what a person enters. Use component only for an App, with source instead of html.",
     ),
   id: slugSchema,
   title: z.string().trim().min(1).max(120),

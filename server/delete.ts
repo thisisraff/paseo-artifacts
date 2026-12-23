@@ -12,6 +12,7 @@ import { sheetFile } from "../shared/spreadsheet";
 import { purgeHistory, purgePosters, archived, inspectRemoval, version } from "./revisions";
 import { forgetSearch } from "./gallery-search";
 import { forgetIfLast } from "./personal";
+import { forgetState, readState, stateName } from "./board-data";
 import { spreadsheetFolder } from "./spreadsheet";
 import { adoptSheetExport, forgetExports, recordedExports } from "./exports";
 
@@ -25,6 +26,8 @@ async function inspect(source: Live) {
         : await documentRoot(root);
   const { dev, ino } = await lstat(dir);
   const files = await workingFiles(source);
+  const state = type === "design" ? await readState(dir) : null;
+  if (state !== null) files[stateName] = state;
   const names = Object.keys(files);
   const stamps = [];
   for (const name of names) {
@@ -41,7 +44,7 @@ const refusal = (file: string) => Error(`Move “${file}” out of this artifact
 export type Broken = Workspace & { type: StoredFormat; key: string; workspaceId?: string };
 // The manifest and any name its schema allows for a board or sheet file.
 const written: Record<Exclude<StoredFormat, "document">, (name: string) => boolean> = {
-  design: (n) => n === "design.json" || /^[a-z0-9][a-z0-9_-]*\.(?:html|tsx)$/.test(n),
+  design: (n) => n === "design.json" || n === stateName || /^[a-z0-9][a-z0-9_-]*\.(?:html|tsx)$/.test(n),
   spreadsheet: (n) => n === "spreadsheet.json" || sheetFile.safeParse(n).success,
 };
 async function inspectBroken(source: Broken) {
@@ -161,6 +164,7 @@ export async function confirmDelete(
         item, identity: offer.identity!, hasLiveCopy,
       });
     } else await removeLive(source, offer.identity!);
+    await forgetState(source);
     await forgetSearch(source);
     // An unavailable workspace cannot prove this was the last copy.
     await forgetIfLast(

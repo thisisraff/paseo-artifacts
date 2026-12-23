@@ -13,6 +13,7 @@ import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { checkApp, requireApp } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
+import { dataRevision, readState } from "./board-data";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
 import { followHeading, patchPage } from "./html-patch";
@@ -353,6 +354,8 @@ export async function edit(
       if (board.mode === "interactive") {
         // Only carry a valid still over an exact, source-backed hand edit.
         // A generated target cannot pass patchPage on the original source.
+        // Read the data first. If it changes meanwhile, the carried still doesn't count as current.
+        const data = dataRevision(await readState(await folder(root, key)).catch(() => null));
         const before = await loadPoster(root, key, board.id);
         if (before) {
           const next = patchPage(before.html, action);
@@ -361,6 +364,7 @@ export async function edit(
             board: board.id,
             revision: sourceRevision(updated),
             data: { ...before, html: next },
+            state: data,
           };
         }
       }
@@ -379,6 +383,7 @@ export async function edit(
       updatedStill.board,
       updatedStill.revision,
       updatedStill.data,
+      updatedStill.state,
       true,
     ).catch(() => {});
   return title;

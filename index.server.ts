@@ -7,6 +7,7 @@ import { listGallery } from "./shared/gallery";
 import { browse, archiveCards } from "./server/gallery-marks";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
+import { registerBoardData } from "./server/board-data";
 import { registerCreation } from "./server/creation";
 import { registerSpreadsheets, withSpreadsheetTools } from "./server/spreadsheet-tools";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -42,6 +43,7 @@ export default function contribute(server: PluginServerContext) {
       throw Error("Workspace unavailable.");
     return readBoard(workspace.directory, key, index);
   });
+  registerBoardData(server);
   const dispose = registerCreation(withSpreadsheetTools(server));
   registerSpreadsheets(server);
   const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
