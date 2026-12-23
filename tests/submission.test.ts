@@ -540,3 +540,132 @@ test("a check without a browser says what it didn't see, and a stale one verifie
   const stale = await c.call(check, { artifact: saved.artifact, revision: saved.revision });
   assert.deepEqual([stale.status, stale.isError, stale.revision], ["stale", true, next.revision]);
 });
+
+// Each of these once let an agent write over an edit it had never seen.
+const heading = (text: string) => `<h1 data-art-id="title">${text}</h1>`;
+async function edited(t: TestContext) {
+  const c = await chat(t);
+  const { artifact, revision } = await c.call(create, { request: "d", format, title: "Mockup", screens: [screen("one"), screen("two")] });
+  let now = revision;
+  return {
+    ...c, artifact, revision,
+    look: (part: object = {}) => c.call(inspect, { artifact, ...part }),
+    change: (base: string, ...changes: object[]) => c.call(revise, { artifact, revision: base, changes }),
+    person: async (board: string, text = "Mine") => {
+      now = (await c.rpc("artifacts.preview", { key: key(artifact) })).revision;
+      const saved = await c.rpc("artifacts.edit", { key: key(artifact), revision: now, edit: { kind: "text", board, element: "title", text } });
+      assert.equal(saved.status, "saved");
+    },
+    html: async (id: string) => (await c.rpc("artifacts.preview", { key: key(artifact) })).boards.find((b: { id: string }) => b.id === id).html as string,
+  };
+}
+const whole = (id: string) => ({ op: "screen", ...screen(id, page("Agent")) });
+const part = (id: string) => ({ op: "element", screen: id, element: "title", outerHTML: heading("Agent") });
+
+test("the revision from an overview isn't enough to replace an edited screen or element", async (t) => {
+  const c = await edited(t);
+  await c.person("one");
+  const { revision } = await c.look();
+  for (const change of [whole("one"), part("one"), { op: "replace", screen: "one", find: "</h1>", replace: "!</h1>" }]) {
+    const refused = await c.change(revision, change);
+    assert.deepEqual([codes(refused), refused.problems?.[0].screen], [["read-first"], "one"]);
+  }
+  assert.match(await c.html("one"), /Mine/);
+  // The other screen is still as the agent made it, so it needs no reading.
+  assert.equal((await c.change(revision, whole("two"))).status, "saved");
+});
+
+test("saving one screen doesn't unlock another that was edited", async (t) => {
+  const c = await edited(t);
+  await c.person("two");
+  const refused = await c.change(c.revision, whole("one"));
+  assert.equal(refused.status, "conflict");
+  await c.look({ screen: "one" });
+  const saved = await c.change(refused.revision, whole("one"));
+  assert.equal(saved.status, "saved");
+  assert.deepEqual(codes(await c.change(saved.revision, whole("two"))), ["read-first"]);
+  assert.match(await c.html("two"), /Mine/);
+  await c.look({ screen: "two" });
+  assert.equal((await c.change(saved.revision, whole("two"))).status, "saved");
+});
+
+test("reading an excerpt unlocks only that excerpt", async (t) => {
+  const c = await edited(t);
+  await c.person("one");
+  const { revision } = await c.look({ screen: "one", element: "title" });
+  assert.deepEqual(codes(await c.change(revision, whole("one"))), ["read-first"]);
+  const root = { op: "element", screen: "one", element: "root", outerHTML: '<main data-art-id="root">Agent</main>' };
+  assert.deepEqual(codes(await c.change(revision, root)), ["read-first"]);
+  const saved = await c.change(revision, part("one"));
+  assert.equal(saved.status, "saved");
+  // Its own change is known, and the rest of the screen still isn't.
+  assert.deepEqual(codes(await c.change(saved.revision, root)), ["read-first"]);
+  assert.equal((await c.change(saved.revision, { op: "element", screen: "one", element: "title", outerHTML: heading("Again") })).status, "saved");
+
+  const rows = Array.from({ length: 6 }, (_, i) => ["Item " + i, i]);
+  const sheet = await c.call(create, { request: "s", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows }] });
+  const edit = await c.rpc("artifacts.spreadsheet.edit", { key: key(sheet.artifact), base: sheet.revision, sheet: "Costs", cell: "B3", input: "99" });
+  assert.equal(edit.status, "saved");
+  const first = await c.call(inspect, { artifact: sheet.artifact, start: 1, end: 1 });
+  const set = (base: string, cell: string) =>
+    c.call(revise, { artifact: sheet.artifact, revision: base, changes: [{ op: "set", sheet: "Costs", cell, values: [[7]] }] });
+  const cell = await set(first.revision, "B3");
+  assert.deepEqual(codes(cell), ["read-first"]);
+  assert.match(cell.problems[0].fix, /Costs.*3/);
+  // Rows nobody touched stay known, also after the agent moves them.
+  const moved = await c.call(revise, {
+    artifact: sheet.artifact, revision: first.revision,
+    changes: [{ op: "insertRows", sheet: "Costs", before: 2, rows: [["New", 1]] }, { op: "set", sheet: "Costs", cell: "B2", values: [[2]] }],
+  });
+  assert.equal(moved.status, "saved");
+  assert.deepEqual(codes(await set(moved.revision, "B4")), ["read-first"]);
+  const shifted = await c.call(revise, {
+    artifact: sheet.artifact, revision: moved.revision,
+    changes: [{ op: "insertRows", sheet: "Costs", before: 2, rows: [["More", 1]] }, { op: "set", sheet: "Costs", cell: "B5", values: [[7]] }],
+  });
+  assert.deepEqual(codes(shifted), ["read-first"]);
+  assert.match(shifted.problems[0].fix, /start 4/);
+  const next = await set(moved.revision, "B5");
+  assert.equal(next.status, "saved");
+  assert.equal((await c.call(inspect, { artifact: sheet.artifact, start: 4, end: 4 })).rows[0].cells.B, "99");
+  assert.equal((await set(next.revision, "B4")).status, "saved");
+
+  const text = (middle: string) => ["# Plan", "", ...Array.from({ length: 30 }, (_, i) => `Line ${i} ` + "x".repeat(40)), middle, "", "The end", ""].join("\n");
+  const doc = await c.call(create, { request: "p", format: "document", markdown: text("Ours") });
+  const mine = await c.rpc("artifacts.document.save", { key: key(doc.artifact), base: doc.revision, markdown: text("Theirs") });
+  const write = (...changes: object[]) => c.call(revise, { artifact: doc.artifact, revision: mine.revision, changes });
+  await c.call(inspect, { artifact: doc.artifact, find: "# Plan" });
+  await c.call(inspect, { artifact: doc.artifact, start: 1, end: 3 });
+  assert.deepEqual(codes(await write({ op: "markdown", markdown: "# Agent\n" })), ["read-first"]);
+  assert.deepEqual(codes(await write({ op: "replace", find: "The end", replace: "Done" })), ["read-first"]);
+  assert.deepEqual(codes(await write({ op: "replace", find: "Line 0", replace: "Theirs" }, { op: "replace", find: "Theirs", replace: "x" })), ["read-first"]);
+  // Reading the rest in parts is as good as reading it at once.
+  await c.call(inspect, { artifact: doc.artifact, start: 4 });
+  assert.equal((await write({ op: "markdown", markdown: "# Agent\n" })).status, "saved");
+});
+
+test("a restart doesn't make an edit look read, and doesn't forget what was", async (t) => {
+  const c = await edited(t);
+  await c.person("one");
+  const refused = await c.change(c.revision, whole("one"));
+  assert.equal(refused.status, "conflict");
+  await c.restart();
+  assert.deepEqual(codes(await c.change(refused.revision, whole("one"))), ["read-first"]);
+  await c.look({ screen: "one" });
+  await c.restart();
+  assert.equal((await c.change(refused.revision, whole("one"))).status, "saved");
+});
+
+test("notes and slide order need a read of their own after someone changed them", async (t) => {
+  const c = await chat(t);
+  const deck = await c.call(create, { request: "s", format: "slides", title: "Pitch", screens: slides("a", "b") });
+  const edit = { kind: "slide", board: "a", change: { op: "notes", text: "Mine" } };
+  assert.equal((await c.rpc("artifacts.edit", { key: key(deck.artifact), revision: deck.revision, edit })).status, "saved");
+  await c.call(inspect, { artifact: deck.artifact, screen: "a" });
+  const { revision } = await c.rpc("artifacts.preview", { key: key(deck.artifact) });
+  const change = (...changes: object[]) => c.call(revise, { artifact: deck.artifact, revision, changes });
+  assert.deepEqual(codes(await change({ op: "notes", screen: "a", text: "Agent" })), ["read-first"]);
+  assert.deepEqual(codes(await change({ op: "screen", ...slides("a")[0], notes: "Agent" })), ["read-first"]);
+  await c.call(inspect, { artifact: deck.artifact });
+  assert.equal((await change({ op: "notes", screen: "a", text: "Agent" })).status, "saved");
+});

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { controlsSchema, screenSchema, slugSchema } from "../shared/design";
 import type { Format, StoredFormat } from "../shared/library";
 import { notesLimit, sizeError, slideLimit, slideSize } from "../shared/slides";
-import { cellInput, columnName, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
+import { cellInput, columnName, parseCell, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
 import { boardProblems } from "./board";
 import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
 import { boardWarnings } from "./board-diagnostics";
@@ -10,7 +10,8 @@ import { documentContent, documentRoot, saveDocument, writeDocument } from "./do
 import { ChangedDesign, sourceRevision } from "./files";
 import { guidance, revisionGuide, slideGuide } from "./guidance";
 import { imageProblems, importName } from "./images";
-import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet } from "./spreadsheet";
+import type { Need, Parts, Saw } from "./seen";
+import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
 import { createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
 
 export const reviseName = "paseo_artifacts_revise";
@@ -93,15 +94,38 @@ type Adapter = {
   create(place: Place, input: Create, owner: string, suffix: string): Promise<{ key: string; revision: string }>;
   // The title, revision and state of what is saved now.
   describe(place: Place, key: string): Promise<{ format: Format; title: string; revision: string } & Record<string, unknown>>;
-  // `read` names the parts returned, as `touches` names the parts a change can overwrite.
-  read(place: Place, key: string, input: Inspect): Promise<{ read: string[]; result: { revision: string } & Record<string, unknown> }>;
-  touches(change: Change): string;
+  // `saw` is the content returned, for the record in seen.ts.
+  read(place: Place, key: string, input: Inspect): Promise<{ saw: Saw[]; result: { revision: string } & Record<string, unknown> }>;
+  // Everything a change could write over, in parts.
+  contents(place: Place, key: string): Promise<{ revision: string; parts: Parts }>;
+  // What a call replaces, and what it wrote once it's saved.
+  needs(changes: Change[], parts: Parts): Need[];
+  wrote(changes: Change[], before: Parts): { wrote: string[]; moved?: (part: string) => string };
+  // Names parts for a chat that has to read them first, and says how.
+  where(parts: string[]): { screen?: string; what: string; how: string }[];
   revise(place: Place, key: string, revision: string, changes: Change[], options: { batch: string; planned?: number }): Promise<string>;
 };
 
 // More than one tool result can carry.
 const readLimit = 100_000;
 const mostWarnings = 40;
+// Where a text occurs, and the excerpts of it that `excerpts` returns.
+function occurrences(text: string, find: string) {
+  const found: [number, number][] = [];
+  for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + 1)) found.push([at, at + find.length]);
+  return found;
+}
+const excerptRanges = (text: string, find: string) =>
+  occurrences(text, find).slice(0, 5).map(([from, to]): [number, number] => [Math.max(0, from - 120), Math.min(text.length, to + 120)]);
+// What replacing one piece of a text writes over. A piece that only an earlier change of the same call
+// brings about can't be placed in the saved text, so that takes the whole text.
+const pieces = (part: string, ranges: [number, number][], earlier: boolean): Need[] =>
+  ranges.length ? ranges.map((range) => ({ part, range })) : earlier ? [{ part }] : [];
+const row = (sheet: string, number: number) => `row ${number} ${sheet}`;
+const rowOf = (part: string) => {
+  const [, number, sheet] = /^row (\d+) ([^]*)$/.exec(part)!;
+  return { number: Number(number), sheet };
+};
 const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
 
 const design: Adapter = {
@@ -168,7 +192,10 @@ const design: Adapter = {
         })),
       };
       if (JSON.stringify(result).length > readLimit) throw tooLong(`Read parts of its ${saved.length} screens with start and end.`);
-      return { read: ["order", ...shown.map(({ id }) => "notes " + id)], result };
+      return {
+        saw: [{ part: "order", content: JSON.stringify(saved.map(({ id }) => id)) }, ...shown.map(({ id, notes }) => ({ part: "notes " + id, content: notes ?? "" }))],
+        result,
+      };
     }
     const ignored = (["start", "end", ...(input.element ? (["find"] as const) : [])] as const).filter((part) => input[part] !== undefined);
     if (ignored.length)
@@ -182,14 +209,55 @@ const design: Adapter = {
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);
       if (endOffset - startOffset > readLimit) throw tooLong("Read a smaller element, or use find.");
-      return { read: [id], result: { ...part, outerHTML: html.slice(startOffset, endOffset) } };
+      return { saw: [{ part: "screen " + id, content: html, ranges: [[startOffset, endOffset]] }], result: { ...part, outerHTML: html.slice(startOffset, endOffset) } };
     }
-    if (input.find) return { read: [id], result: { ...part, ...excerpts(html, input.find) } };
+    if (input.find) return { saw: [{ part: "screen " + id, content: html, ranges: excerptRanges(html, input.find) }], result: { ...part, ...excerpts(html, input.find) } };
     if (html.length > readLimit) throw tooLong("Read parts of it with element or find.");
-    return { read: [id], result: { ...part, html } };
+    return { saw: [{ part: "screen " + id, content: html }], result: { ...part, html } };
   },
-  touches: (change) =>
-    change.op === "screen" ? change.id : change.op === "notes" ? "notes " + change.screen : change.op === "move" ? "order" : (change as { screen: string }).screen,
+  async contents({ root, project }, key) {
+    const { revision, boards } = await preview(root, key, project);
+    const saved = boards.filter((board) => board.html || board.error);
+    return {
+      revision,
+      parts: Object.fromEntries([
+        ["order", JSON.stringify(saved.map(({ id }) => id))],
+        ...saved.flatMap(({ id, html, notes }) => [...(html ? [["screen " + id, html]] : []), ["notes " + id, notes ?? ""]]),
+      ]),
+    };
+  },
+  needs: (changes, parts) =>
+    changes.flatMap((change, index): Need[] => {
+      if (change.op === "move") return [{ part: "order" }];
+      const id = change.op === "screen" ? change.id : (change as { screen: string }).screen;
+      const part = "screen " + id;
+      const html = parts[part];
+      // A new screen replaces nothing. Neither does one that can't be read any more.
+      if (html === undefined) return [];
+      if (change.op === "screen") return [{ part }, ...(change.notes === undefined ? [] : [{ part: "notes " + id }])];
+      if (change.op === "notes") return [{ part: "notes " + id }];
+      const earlier = changes.slice(0, index).some((item) => "screen" in item && item.screen === id && item.op !== "notes" && item.op !== "move");
+      if (change.op === "replace") return pieces(part, occurrences(html, change.find), earlier);
+      if (change.op !== "element") return [];
+      try {
+        const { startOffset, endOffset } = elementRange(html, change.element);
+        return [{ part, range: [startOffset, endOffset] }];
+      } catch {
+        return pieces(part, [], earlier); // The save itself reports an unknown element.
+      }
+    }),
+  wrote: (changes, before) => ({
+    wrote: changes.flatMap((change) =>
+      change.op === "screen"
+        ? ["screen " + change.id, ...(change.notes !== undefined || before["notes " + change.id] === undefined ? ["notes " + change.id] : [])]
+        : change.op === "notes" ? ["notes " + change.screen] : []),
+  }),
+  where: (parts) =>
+    parts.map((part) => {
+      const [kind, screen] = part.split(" ");
+      if (kind === "screen") return { screen, what: `Screen ${screen}`, how: `Read it with screen ${JSON.stringify(screen)}` };
+      return { ...(screen && { screen }), what: screen ? `The notes of ${screen}` : "The slide order", how: "Read the overview, without screen" };
+    }),
   revise: ({ root, project }, key, revision, changes, options) => {
     const unnamed = changes.findIndex((change) => change.op === "replace" && !change.screen);
     if (unnamed >= 0) throw reject("missing-field", "This change names no screen.", "Pass the screen to change.", { change: unnamed + 1 });
@@ -216,13 +284,26 @@ const document: Adapter = {
   },
   async read({ root }, key, { find, start, end }) {
     const { markdown, title, revision } = await documentContent(root, key);
-    if (find) return { read: ["document"], result: { title, revision, ...excerpts(markdown, find) } };
+    if (find) return { saw: [{ part: "document", content: markdown, ranges: excerptRanges(markdown, find) }], result: { title, revision, ...excerpts(markdown, find) } };
     const lines = markdown.split("\n");
     const text = start || end ? lines.slice((start ?? 1) - 1, end).join("\n") : markdown;
     if (text.length > readLimit) throw tooLong(`Read parts of its ${lines.length} lines with start and end, or with find.`);
-    return { read: ["document"], result: { title, revision, lines: lines.length, markdown: text } };
+    const from = lines.slice(0, (start ?? 1) - 1).reduce((sum, line) => sum + line.length + 1, 0);
+    return {
+      // With the line break after it, so that parts read one after the other join up.
+      saw: [{ part: "document", content: markdown, ranges: [[from, from + text.length + 1]] }],
+      result: { title, revision, lines: lines.length, markdown: text },
+    };
   },
-  touches: () => "document",
+  async contents({ root }, key) {
+    const { markdown, revision } = await documentContent(root, key);
+    return { revision, parts: { document: markdown } };
+  },
+  needs: (changes, { document }) =>
+    changes.flatMap((change, index) =>
+      change.op === "replace" ? pieces("document", occurrences(document, change.find), index > 0) : [{ part: "document" }]),
+  wrote: (changes) => ({ wrote: changes.some(({ op }) => op === "markdown") ? ["document"] : [] }),
+  where: () => [{ what: "This document", how: "Read it whole, or the lines you change with start and end" }],
   async revise({ root, project }, key, base, changes) {
     const { markdown, revision } = await documentContent(root, key);
     if (revision !== base) throw new ChangedDesign();
@@ -267,9 +348,60 @@ const spreadsheet: Adapter = {
   },
   async read({ root }, key, { sheet, start, end }) {
     const { key: _, ...result } = await readSpreadsheet(root, key, sheet, start, end);
-    return { read: [result.sheet], result };
+    const cells = new Map(result.rows.map((item) => [item.row, JSON.stringify(item.cells)]));
+    const from = start ?? 1;
+    // Empty rows too, up to a bound: someone may have cleared one it knew.
+    const to = Math.min(end ?? from + 49, from + 9999);
+    return {
+      saw: Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => ({ part: row(result.sheet, from + i), content: cells.get(from + i) ?? "" })),
+      result,
+    };
   },
-  touches: (change) => (change as SpreadsheetOp).sheet,
+  async contents({ root }, key) {
+    const { revision, rows } = await spreadsheetRows(root, key);
+    return { revision, parts: Object.fromEntries(rows.map(({ sheet, row: number, cells }) => [row(sheet, number), JSON.stringify(cells)])) };
+  },
+  needs: (changes) =>
+    changes.flatMap((change, index) => {
+      if (change.op !== "set" && change.op !== "insertRows") return [];
+      const first = change.op === "set" ? parseCell(change.cell).row : change.before;
+      return Array.from({ length: change.op === "set" ? change.values.length : 1 }, (_, i) => first + i).flatMap((number) => {
+        // Back to where this row was before the call. A row that the call itself inserted is new.
+        for (const { sheet, op, ...earlier } of changes.slice(0, index).reverse() as SpreadsheetOp[]) {
+          if (op !== "insertRows" || sheet !== change.sheet) continue;
+          const { before, rows } = earlier as Extract<SpreadsheetOp, { op: "insertRows" }>;
+          if (number >= before + rows.length) number -= rows.length;
+          else if (number >= before) return [];
+        }
+        return [{ part: row(change.sheet, number) }];
+      });
+    }),
+  wrote(changes) {
+    // Rows go down when others are inserted above them, later changes in the same call included.
+    const down = (list: Change[], part: string) => {
+      const { sheet, number } = rowOf(part);
+      return row(sheet, list.reduce((at, change) =>
+        change.op === "insertRows" && change.sheet === sheet && at >= change.before ? at + change.rows.length : at, number));
+    };
+    return {
+      moved: (part) => down(changes, part),
+      wrote: changes.flatMap((change, index) => {
+        const first = change.op === "set" ? parseCell(change.cell).row : change.op === "insertRows" ? change.before : 0;
+        const count = change.op === "set" ? change.values.length : change.op === "insertRows" ? change.rows.length : 0;
+        return Array.from({ length: count }, (_, i) =>
+          down(changes.slice(index + 1), row((change as SpreadsheetOp).sheet, first + i)));
+      }),
+    };
+  },
+  where: (parts) =>
+    [...new Set(parts.map((part) => rowOf(part).sheet))].map((sheet) => {
+      const rows = parts.map(rowOf).filter((item) => item.sheet === sheet).map(({ number }) => number).sort((a, b) => a - b);
+      const [first, last] = [rows[0], rows.at(-1)!];
+      return {
+        what: `Sheet ${JSON.stringify(sheet)}, ${first === last ? "row " + first : `rows ${first} to ${last}`}`,
+        how: `Read it with sheet ${JSON.stringify(sheet)}, start ${first} and end ${last}`,
+      };
+    }),
   revise: async ({ root, project }, key, base, changes) =>
     (await editSpreadsheet(root, project, key, base, changes as SpreadsheetOp[])).revision,
 };

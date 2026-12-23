@@ -74,6 +74,10 @@ export function personalDirectory() {
 export function galleryDirectory() {
   return storage(["gallery"], true);
 }
+// What each chat has read or written (see seen.ts).
+export function seenDirectory() {
+  return storage(["seen"], true);
+}
 // Pictures agents imported, named by their content. Saved pages and their history only hold the name.
 // shortcut: nothing removes a picture, add a sweep over every log and workspace if they add up
 export function imageDirectory(create: boolean) {

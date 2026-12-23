@@ -302,6 +302,15 @@ export async function readSpreadsheet(
   return result;
 }
 
+// Every row's typed cells, by sheet and row number.
+export async function spreadsheetRows(root: string, key: string) {
+  const { manifest, sheets, files } = await load(await spreadsheetFolder(root, key));
+  return {
+    revision: version(files),
+    rows: sheets.flatMap((sheet, s) => [...sheet].map(([row, cells]) => ({ sheet: manifest.sheets[s].name, row, cells }))),
+  };
+}
+
 // What a saved workbook holds, with formulas that work but calculate to an error.
 export async function describeSpreadsheet(root: string, key: string) {
   const workbook = await load(await spreadsheetFolder(root, key));

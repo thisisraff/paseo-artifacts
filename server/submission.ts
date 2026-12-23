@@ -20,6 +20,7 @@ import { ChangedDesign, DocumentError, serialize } from "./files";
 import { operations } from "./formats";
 import { ImageError, importImage, importName } from "./images";
 import { drawScreens, mostScreens } from "./previews";
+import { afterRead, afterWrite, remember, seen, unseen } from "./seen";
 import { SheetHistoryError } from "./sheet-history";
 import { IncompleteFormula, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
@@ -137,26 +138,27 @@ async function requireValid(input: z.infer<typeof createInput>) {
   if (!problems.length) problems.push(...(await adapter.check(input)));
   if (problems.length) throw new InvalidChanges(problems);
 }
-const unseen: Record<StoredFormat, string> = {
+const unchecked: Record<StoredFormat, string> = {
   design: `not checked: the HTML follows the rules, but how it looks hasn’t been verified. ${checkName} draws it`,
   document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
 
 export function submissionTools(consent: Consent, active: ReadonlyMap<string, Job>, batchOf: (agentId: string) => string) {
-  // After a refusal the agent holds a revision whose content it hasn't read. It has to read each part
-  // it's about to replace, or copying that revision would write over someone's edit.
-  const unread = new Map<string, { revision: string; read: Set<string> }>();
   // Revisions saved lately, to recognize one whose reply never arrived. After a restart it's a conflict.
   const applied = new Map<string, string>();
 
+  // Without this record the agent has to read again, so a failure here never fails the call.
+  async function note(agentId: string, at: Place, artifact: string, change: Parameters<typeof remember>[2]) {
+    await remember(agentId, at.root + "\n" + artifact, change).catch((error) => console.error("Artifacts couldn’t record a read", error));
+  }
   async function describe(at: Place, type: StoredFormat, key: string, saved?: string) {
     const state = await adapters[type].describe(at, key);
     return {
       artifact: type + "/" + key, ...state,
       // Someone may have edited it since this save. Only the saved revision is the agent's own.
       revision: saved ?? state.revision,
-      preview: unseen[type],
+      preview: unchecked[type],
       open: opensHint(state.title),
     };
   }
@@ -188,7 +190,6 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           if (made) {
             const [format, key] = made.artifact.split("/") as [StoredFormat, string];
             const state = await describe(at, format, key);
-            unread.set(agent.id + "\n" + made.artifact, { revision: state.revision, read: new Set() });
             return {
               status: "saved", repeated: true, ...state,
               note: "An earlier call with this request made this artifact. This call changed nothing. Inspect it before you revise it. For a different artifact use a new request.",
@@ -215,6 +216,8 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again with the same request if the user still wants it.");
           const { key, revision } = await save();
+          const now = await adapter.contents(at, key).catch(() => undefined);
+          if (now?.revision === revision) await note(agent.id, at, type + "/" + key, () => afterWrite({}, {}, now.parts, Object.keys(now.parts)));
           await show(context, at, type, key);
           return { status: "saved", ...(await describe(at, type, key, revision)) };
         });
@@ -244,24 +247,24 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         if (!changes.length && planned === undefined)
           throw reject("no-changes", "This call has no changes.", "Send at least one.");
         return serialize(at.root, "revise:" + artifact, async () => {
-          const holder = agent.id + "\n" + artifact;
-          const call = digest([holder, revision, changes, planned]);
-          const held = unread.get(holder);
-          if (held?.revision === revision) {
-            const state = await adapter.describe(at, key);
-            const parts = [state.screens, (state.sheets as { name: string }[] | undefined)?.map(({ name }) => name), (state.screens as string[] | undefined)?.map((id) => "notes " + id), ["order", "document"]].flat();
-            const skipped = [...new Set(changes.map(adapter.touches))].filter((part) => parts.includes(part) && !held.read.has(part));
-            if (skipped.length)
-              throw reject(
-                "read-first",
-                "This revision holds content you haven’t read, perhaps someone’s edit: " + skipped.join(", ") + ".",
-                `Read it with ${inspectName}${type === "design" ? " (screen for a screen, no screen for order and notes)" : type === "spreadsheet" ? " (sheet)" : ""}, keep what others changed and send your changes again.`,
-              );
-          }
+          const call = digest([agent.id, at.root, artifact, revision, changes, planned]);
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
           let saved: string;
+          let before!: Awaited<ReturnType<typeof adapter.contents>>;
           try {
+            before = await adapter.contents(at, key);
+            if (before.revision !== revision) throw new ChangedDesign();
+            const skipped = unseen(await seen(agent.id, at.root + "\n" + artifact), before.parts, adapter.needs(changes, before.parts));
+            if (skipped.size)
+              throw new InvalidChanges(
+                [...new Set(skipped.values())].flatMap((why) =>
+                  adapter.where([...skipped.keys()].filter((part) => skipped.get(part) === why)).map(({ what, how, ...where }) => ({
+                    code: "read-first", ...where, problem: `${what}: ${why}, so this could write over someone’s edit.`,
+                    fix: `${how} (${inspectName}), keep what others changed and send your changes again.`,
+                  })),
+                ),
+              );
             saved = await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch: batchOf(agent.id), planned }));
           } catch (error) {
             const now = await describe(at, type, key);
@@ -276,7 +279,6 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               };
             }
             const earlier = applied.get(call);
-            if (now.revision !== earlier) unread.set(holder, { revision: now.revision, read: new Set() });
             if (earlier)
               return {
                 status: "saved", repeated: true, ...now,
@@ -289,7 +291,12 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               next: `Read each part you want to change with ${inspectName}, keep the other edits, then send your changes with the revision it returns. If an earlier call of yours timed out, check first whether it was saved.`,
             };
           }
-          unread.delete(holder);
+          const after = await adapter.contents(at, key).catch(() => undefined);
+          // Someone may have saved in between. Then this chat hasn't seen what is there now.
+          if (after?.revision === saved) {
+            const { wrote, moved } = adapter.wrote(changes, before.parts);
+            await note(agent.id, at, artifact, (known) => afterWrite(known, before.parts, after.parts, wrote, moved));
+          }
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
           await show(context, at, type, key);
@@ -326,13 +333,9 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         );
         if (extra.length)
           throw reject("unexpected-field", `Format ${format} can’t be read by ${extra.join(", ")}.`, "Use " + adapter.parts.join(", ") + ".");
-        const { read, result } = await adapter.read(at, key, input);
+        const { saw, result } = await adapter.read(at, key, input);
         if (type === "spreadsheet") touch(context.agent, key);
-        const held = unread.get(context.agent.id + "\n" + artifact);
-        if (held) {
-          if (held.revision !== result.revision) Object.assign(held, { revision: result.revision, read: new Set() });
-          for (const part of read) held.read.add(part);
-        }
+        await note(context.agent.id, at, artifact, (known) => afterRead(known, saw));
         return { artifact, format, ...result };
       }, "Nothing changed."),
   });
