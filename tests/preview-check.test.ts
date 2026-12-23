@@ -8,7 +8,7 @@ import { imageSize } from "image-size";
 import { chromium } from "playwright-core";
 import { interactiveDocument } from "../client/frame";
 import { validateBoard } from "../server/board";
-import { draw } from "../server/browser";
+import { draw, footprint, pss } from "../server/browser";
 import { withImages } from "../shared/images";
 import { drawScreens } from "../server/previews";
 import { confirmDelete, prepareDelete } from "../server/delete";
@@ -105,4 +105,12 @@ test("a still of a running page names its imported pictures instead of copying t
   assert.ok(still.html.includes(`src="${ref}"`), still.html);
   assert.ok(!still.html.includes("base64"));
   validateBoard(still.html);
+});
+
+test("on Linux a preview's memory is its share of pages, read from smaps_rollup", () => {
+  const rollup = "55d0c0000000-7ffd0b5e4000 ---p 00000000 00:00 0 [rollup]\nRss:              412340 kB\nPss:               96512 kB\nPss_Anon:          60000 kB\n";
+  assert.equal(pss(rollup), 96512);
+  assert.equal(pss("Rss: 10 kB\n"), undefined);
+  // A process whose share can't be read counts its whole RSS, never nothing.
+  assert.equal(footprint([{ rss: 400_000, pss: 90_000 }, { rss: 300_000, pss: undefined }, { rss: 50_000 }]), 440_000);
 });

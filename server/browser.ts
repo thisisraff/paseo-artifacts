@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
@@ -46,7 +46,21 @@ async function memory(root: number) {
     size = own.size;
     for (const [pid, parent] of rows) if (own.has(parent)) own.add(pid);
   }
-  return rows.reduce((sum, [pid, , rss]) => sum + (own.has(pid) ? rss : 0), 0);
+  const mine = rows.filter(([pid]) => own.has(pid)).map(([pid, , rss]) => ({ pid, rss }));
+  // Linux counts the pages Chrome's processes share in each one's RSS, which makes a plain page look like
+  // gigabytes. Its proportional share (PSS) counts them once.
+  if (process.platform !== "linux") return footprint(mine);
+  return footprint(
+    await Promise.all(mine.map(async (one) => ({ ...one, pss: await readFile(`/proc/${one.pid}/smaps_rollup`, "utf8").then(pss, () => undefined) }))),
+  );
+}
+// Each process counts its PSS where there is one. Otherwise its sampled RSS, which is never less.
+export const footprint = (processes: { rss: number; pss?: number }[]) =>
+  processes.reduce((sum, { rss, pss }) => sum + (pss ?? rss), 0);
+// The proportional share in kB from /proc/<pid>/smaps_rollup, if it's there.
+export function pss(rollup: string) {
+  const kB = /^Pss:\s+(\d+) kB/m.exec(rollup)?.[1];
+  return kB === undefined ? undefined : Number(kB);
 }
 
 type Event = { method: string; params: any; sessionId?: string };
