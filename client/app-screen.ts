@@ -9,7 +9,7 @@ export type Stopped = "stopped" | "timeout" | "hang" | "navigation" | "load" | "
 const reasons = {
   timeout: "It took too long to start.",
   hang: "It was busy for too long, as in an endless loop.",
-  navigation: "It tried to open another page. A request may have left the preview.",
+  navigation: "It tried to open another page, so it was stopped.",
   load: "Its preview didn’t load.",
   csp: "Its preview was blocked.",
 };

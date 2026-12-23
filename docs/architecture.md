@@ -122,7 +122,7 @@ Every call returns a promise. Values are JSON, and a missing key reads as `null`
 - **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run that missed a change from another window, or whose own write failed, saves no still. **Stop** and leaving a slide in Present wait up to two seconds for a change that was just made. Leaving before a board has changed any data doesn’t wait. A second **Stop** doesn’t wait. Stills leave out typed text.
 - **Delete** removes `state.json` and the stored copy with the design.
 
-A page can send data out by navigating itself, and this includes saved data. The [limits on what to open](#boundaries-to-test) apply.
+A page can’t send requests, but it can still send saved data out in DNS lookups and connection attempts to host names it makes up. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
@@ -164,7 +164,7 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 - Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
 - The sandbox has no `allow-forms`, so the browser drops a submission before the page hears of it. `scripts/app-forms.mjs` sends the `submit` event itself, after the usual validity check, so `onSubmit` and form actions work. Nothing is navigated.
 - A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
-- The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
+- An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements that report `error` once they’re in the page, because React waits for a stylesheet before it draws. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
 ### Errors
 
@@ -177,10 +177,12 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 | What failed | What the studio shows |
 | --- | --- |
 | A click handler or promise | The App keeps running under a banner |
+| A stylesheet React waits for | The App draws without it, under a banner that points to Tailwind |
 | Rendering, after something was drawn | The last screen, dimmed, under a banner |
 | The first version | An empty state that points to **Fix with agent** and **Code** |
 | A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |
 | Nothing: it runs but its screen is empty | A quiet note, until something is drawn |
+| Opening another page | The last good still under a banner. No request leaves |
 | Freezing later, such as an endless loop in a click handler | The last good still under a banner. A hidden App stops quietly and restarts when its tab is back |
 | Compiling, after an edit on disk | The newest version in History that compiles, with a note saying so |
 
@@ -214,6 +216,6 @@ The internal registry pairs server operations and client editors by format key. 
 
 Resolve and validate all artifact paths on the daemon, including symlinks and nested asset references. Reject escapes, including a redirected artifact root. Verify the target workspace before writing or sending feedback.
 
-The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. Network access is restricted, but a running page can still send a request by navigating itself. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
+The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. A live page never goes into `HtmlFrame` directly. Pass it through `interactiveDocument`, which adds the guard scripts, and then `contained`, which puts it one frame deeper, where Paseo’s `frame-src 'none'` stops it from navigating. Treat the shell’s `leftMessage` as the page having tried to leave. The page can still make the browser look up and connect to an address, without a request. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
 
 This release supports local workspaces. Keep absolute filesystem paths on the daemon.

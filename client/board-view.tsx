@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard } from "./fit-board";
+import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
@@ -75,6 +76,8 @@ function BoardPicker({ boards, index, onStep, loading, theme }: BoardViewProps) 
   );
 }
 
+export type SlideStatus = "loading" | "ready" | "failed" | "closed";
+
 // Web supplies the inert image component or a sandbox session, never both.
 // Native readers only accept a validated capture from the read-only RPC.
 type Slide = { slide: Snapshot } & (
@@ -82,7 +85,7 @@ type Slide = { slide: Snapshot } & (
   | {
       onMessage: (message: unknown, reply: (value: unknown) => void) => void;
       onReady: () => void;
-      onRunning: (running: boolean) => void;
+      onStatus: (status: SlideStatus) => void;
     }
 );
 
@@ -93,7 +96,7 @@ export function BoardView(props: BoardViewProps | Slide) {
   const Still = "still" in props ? props.still : undefined;
   const onMessage = "onMessage" in props ? props.onMessage : undefined;
   const onReady = "onReady" in props ? props.onReady : undefined;
-  const onRunning = "onRunning" in props ? props.onRunning : undefined;
+  const onStatus = "onStatus" in props ? props.onStatus : undefined;
   const c = reader?.theme.colors;
   const scroll = useRef<ScrollView>(null);
   const [width, measure] = useState(0);
@@ -121,9 +124,9 @@ export function BoardView(props: BoardViewProps | Slide) {
     };
   }, [html, attempt, onMessage]);
   useLayoutEffect(() => {
-    onRunning?.(status === "ready");
-    return () => onRunning?.(false);
-  }, [status, onRunning]);
+    onStatus?.(status);
+    return () => onStatus?.("closed");
+  }, [status, onStatus]);
   const failed = status === "failed" && !!html;
   const frame = html && (
     <HtmlFrame
@@ -138,7 +141,9 @@ export function BoardView(props: BoardViewProps | Slide) {
       onMessage={
         onMessage &&
         ((message) => {
-          if (mounted.current) onMessage(message, (value) => live.current?.postMessage(value));
+          if (!mounted.current) return;
+          if (message === leftMessage) return setStatus("failed");
+          onMessage(message, (value) => live.current?.postMessage(value));
         })
       }
       onLoad={() => {
@@ -170,9 +175,6 @@ export function BoardView(props: BoardViewProps | Slide) {
           >
             {frame}
           </View>
-        )}
-        {slide && failed && (
-          <Text accessibilityRole="alert">Slide stopped. Go back and return to retry.</Text>
         )}
         {fitted && (
           <ScrollView ref={scroll} style={{ flex: 1 }}>

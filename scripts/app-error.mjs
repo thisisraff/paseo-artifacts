@@ -19,8 +19,15 @@ function words(message) {
 // Compiled Apps keep their source's lines, and runApp names them App.tsx.
 const own = /^\s*at .*\bApp\.tsx:(\d+)/;
 
+// React rejects with the event of a stylesheet that didn't load. The frame blocks them all.
+const stylesheet = (error) =>
+  attempt(() => error.target.getAttribute("rel") === "stylesheet")
+    ? `External stylesheets aren’t available in an App. Use Tailwind classes instead of ${error.target.getAttribute("href")}`
+    : undefined;
+
 export function describeError(error, componentStack = "") {
   const text =
+    stylesheet(error) ??
     attempt(() => String(error.message ?? error)) ??
     attempt(() => String(error)) ??
     "The App threw something that can’t be read.";

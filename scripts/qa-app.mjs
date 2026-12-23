@@ -125,7 +125,10 @@ const part = process.argv[2];
 let group = "";
 const check = (name, run) => (!part || !group || part === group) && every(name, run);
 const button = (name) => page.getByRole("button", { name, exact: true });
-const frame = page.frameLocator('iframe[data-testid="interactive-preview"]');
+// An App runs one frame deeper, in the shell that stops it from leaving.
+const frame = page.frameLocator('iframe[data-testid="interactive-preview"]').frameLocator("iframe");
+// A locator inside two frames throws when the App restarts under it, so look again instead.
+const see = (text, timeout = 10000) => until(text, () => frame.getByText(text).isVisible().catch(() => false), timeout);
 const alert = page.locator(".artifacts-app").getByRole("alert");
 const shot = async (name) => {
   for (const colorScheme of ["dark", "light"]) {
@@ -192,6 +195,11 @@ try {
   await save("Loop app", budget("Before the loop"));
   await save("Working app", worker);
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
+  await save("Styled app", `export default function App() {
+  return <main data-art-id="app"><link rel="stylesheet" precedence="default" href="http://127.0.0.1:${listener.address().port}/font.css" /><h1 data-art-id="title">Drawn anyway</h1></main>;
+}
+`);
+  await save("Leaving app", freezer(`onClick={() => { location.href = "http://127.0.0.1:${listener.address().port}/left"; }}`));
   await save("Later loop app", freezer("", "setTimeout(() => { while (true); }, 6000);"));
   // Written by hand, since saving some of these is refused.
   const exported = { Text: '"hello"', Number: "42", Element: "<p>Hi</p>" };
@@ -258,24 +266,24 @@ try {
   });
   await check("a new version runs by itself and says Updated", async () => {
     await open("Budget app");
-    await frame.getByText("Trip budget").waitFor();
+    await see("Trip budget");
     await save("Budget app", budget("Lisbon budget"));
-    await frame.getByText("Lisbon budget").waitFor();
+    await see("Lisbon budget");
     await page.getByText("Updated", { exact: true }).waitFor();
     return "within the studio's normal refresh";
   });
   await check("Undo and Redo switch versions", async () => {
     await button("Undo revision").click();
-    await frame.getByText("Trip budget").waitFor();
+    await see("Trip budget");
     await button("Redo revision").click();
-    await frame.getByText("Lisbon budget").waitFor();
+    await see("Lisbon budget");
     return "Trip budget, then Lisbon budget again";
   });
   await check("a click handler or promise that fails leaves the App running", async () => {
     await frame.getByRole("button", { name: "Fail a click" }).click();
     await alert.getByText("The click handler broke").waitFor();
     await frame.getByRole("button", { name: /Count/ }).click();
-    await frame.getByText("Count 1").waitFor();
+    await see("Count 1");
     const click = (await alert.innerText()).replace(/\s+/g, " ");
     await button("Restart").click();
     await alert.waitFor({ state: "detached" });
@@ -316,7 +324,7 @@ try {
     await open("Budget app");
     await button("Restart").click();
     await alert.waitFor({ state: "detached" });
-    await frame.getByText("Lisbon budget").waitFor();
+    await see("Lisbon budget");
     await page.waitForTimeout(1500);
     await library();
     const card = page.getByRole("button", { name: /^App Budget app/ });
@@ -343,13 +351,13 @@ try {
   });
   await check("source that doesn't compile keeps the last working version running", async () => {
     await open("Budget app");
-    await frame.getByText("Lisbon budget").waitFor();
+    await see("Lisbon budget");
     await frame.getByRole("button", { name: /Count/ }).click();
     const good = await readFile(saved["Budget app"].file, "utf8");
     await writeFile(saved["Budget app"].file, good.replace("</h1>", ""));
     await alert.getByText("The new version doesn’t compile").waitFor();
     await page.getByText(/Showing the last working version, saved/).waitFor();
-    await frame.getByText("Count 1").waitFor();
+    await see("Count 1");
     await shot("compile");
     await page.getByRole("radio", { name: "Code" }).click();
     await shot("compile-code");
@@ -378,6 +386,15 @@ try {
     }
     return seen.join(", ") + ": " + (await alert.innerText()).replace(/\s+/g, " ");
   });
+  await check("an App with an external stylesheet still draws, and says what to use instead", async () => {
+    await open("Styled app");
+    await see("Drawn anyway", 5000);
+    await alert.getByText("External stylesheets aren’t available in an App. Use Tailwind classes").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    assert.equal(hits, 0);
+    await shot("stylesheet");
+    return (await alert.innerText()).replace(/\s+/g, " ");
+  });
   await check("throwing nothing still says something", async () => {
     await open("Speechless app");
     await alert.getByText(/without saying why/).waitFor();
@@ -397,7 +414,7 @@ try {
       assert.equal(await alert.count(), 0, name);
       if (name === "Null") await shot("nothing-drawn");
     }
-    await frame.getByText("Here now").waitFor();
+    await see("Here now");
     await note.waitFor({ state: "detached" });
     return Object.keys(blank).join(", ");
   });
@@ -475,15 +492,15 @@ try {
   await check("switching tabs keeps the App where it was", async () => {
     await open("Budget app");
     await frame.getByRole("button", { name: /Count/ }).click();
-    await frame.getByText("Count 1").waitFor();
+    await see("Count 1");
     await away();
-    await frame.getByText("Count 1").waitFor();
+    await see("Count 1");
     return "Count 1 before and after";
   });
   await check("a flood of forged reports counts once", async () => {
     await open("Hostile app");
     await alert.getByText("Forged 0").waitFor();
-    await frame.getByText("Still here").waitFor();
+    await see("Still here");
     await page.waitForTimeout(500);
     assert.match(await alert.innerText(), /Something in the App failed\s+Forged 0/);
     return "20,000 messages, one report, and the App still runs";
@@ -501,7 +518,7 @@ try {
   });
   await check("an App that hangs while it draws keeps its last still under a banner", async () => {
     await open("Loop app");
-    await frame.getByText("Before the loop").waitFor();
+    await see("Before the loop");
     await page.waitForTimeout(1500);
     await writeFile(saved["Loop app"].file, loop);
     await alert.getByText("It took too long to start.").waitFor({ timeout: 15000 });
@@ -512,14 +529,14 @@ try {
     await page.getByRole("button", { name: /^App Loop app/ }).getByText("Needs a fix").waitFor();
     await open("Loop app");
     await writeFile(saved["Loop app"].file, budget("After the loop"));
-    await frame.getByText("After the loop").waitFor({ timeout: 30000 });
+    await see("After the loop", 30000);
     await alert.waitFor({ state: "detached" });
     return "banner, still, Needs a fix in the Library, and a fixed version runs";
   });
   group = "freezes";
   await check("an App that freezes on a click says so", async () => {
     await open("Click loop app");
-    await frame.getByText("Still fine").waitFor();
+    await see("Still fine");
     await page.waitForTimeout(1500);
     // The click never returns, so don't wait for it.
     void frame.getByRole("button", { name: "Go" }).click({ timeout: 2000 }).catch(() => {});
@@ -528,14 +545,27 @@ try {
     assert.ok(await button("Fix with agent").isVisible());
     await shot("froze");
     await button("Restart").click();
-    await frame.getByText("Still fine").waitFor({ timeout: 25000 });
+    await see("Still fine", 25000);
     await alert.waitFor({ state: "detached" });
+    return "banner over the last still, and Restart runs it again";
+  });
+  await check("an App that opens another page is stopped, and no request leaves", async () => {
+    await open("Leaving app");
+    await see("Still fine");
+    await page.waitForTimeout(1500);
+    await frame.getByRole("button", { name: "Go" }).click();
+    await alert.getByText("It tried to open another page, so it was stopped.").waitFor();
+    await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
+    assert.ok(await button("Fix with agent").isVisible());
+    assert.equal(hits, 0);
+    await button("Restart").click();
+    await see("Still fine");
     return "banner over the last still, and Restart runs it again";
   });
   await check("an App may work for 3 seconds, and one frozen for longer goes after about 5", async () => {
     await open("Working app");
-    await frame.getByText("Worked 0 times").waitFor();
-    const inner = await (await page.locator('iframe[data-testid="interactive-preview"]').elementHandle()).contentFrame();
+    await see("Worked 0 times");
+    const inner = await (await frame.owner().elementHandle()).contentFrame();
     const press = async (name, offset) => {
       const { x, y } = await frame.getByRole("button", { name }).boundingBox();
       const pings = await inner.title();
@@ -547,7 +577,7 @@ try {
     const offsets = [50, 300, 550, 800, 1200, 1700];
     for (const [i, offset] of offsets.entries()) {
       await press("Work 3 s", offset);
-      await frame.getByText(`Worked ${i + 1} times`).waitFor({ timeout: 8000 });
+      await see(`Worked ${i + 1} times`, 8000);
       assert.equal(await alert.count(), 0);
     }
     await press("Freeze 6 s", 300);
@@ -559,11 +589,11 @@ try {
   });
   await check("an App that freezes behind a tab stops quietly, and others still open", async () => {
     await open("Later loop app");
-    await frame.getByText("Still fine").waitFor();
+    await see("Still fine");
     await away(() => page.waitForTimeout(11500));
     await page.getByText("Restarted", { exact: true }).waitFor();
     assert.equal(await alert.count(), 0);
-    await frame.getByText("Still fine").waitFor({ timeout: 25000 });
+    await see("Still fine", 25000);
     // Freeze it again, now behind the Library and another workspace.
     await library();
     await page.waitForTimeout(6500);
