@@ -90,7 +90,8 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji. Flags, skin tones and other joined emoji are drawn only in a label of their own, and keycaps such as 1️⃣ not at all.
-- An animation of a shape that starts at `opacity: 0`, whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, or is an `<animate>` element.
+- An animation of a shape that starts hidden, with `opacity: 0` or `visibility: hidden`, whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, is an `<animate>` element, or names keyframes it can’t find, such as ones inside `@media` or a name from `var()`.
+- `!important` on an animated shape.
 
 These look different without a notice:
 

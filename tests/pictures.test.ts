@@ -303,6 +303,39 @@ test("an animation is drawn on the shapes it ends on, and doubted only on a hidd
   assert.equal(await refusal(two(".b{opacity:0}.a{animation:pulse 1s infinite}")), "an animation from opacity: 0");
 });
 
+test("!important on an animated shape is named instead of drawn wrong", async () => {
+  const shape = (css: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}${css}</style><rect class="a" id="i" x="5" y="5" width="50" height="30" ${attributes}/></svg>`;
+  for (const source of [
+    // A browser keeps the important animation, so the shape fades in.
+    shape(".a{opacity:0;animation:fade 1s forwards!important}#i{animation:none}"),
+    shape(".a{opacity:0;animation-name:fade !important;animation-duration:1s;animation-fill-mode:forwards}"),
+    // And it keeps an important opacity over the animation, so the shape stays hidden.
+    shape(".a{animation:fade 1s forwards}", 'style="opacity:0!important"'),
+    shape(".a{animation:fade 1s forwards}", 'style="visibility:hidden !important"'),
+  ])
+    assert.equal(await refusal(source), "!important on an animated shape", source);
+  // Without an animation it is drawn as before.
+  await image(shape("", 'style="opacity:.5!important"'));
+});
+
+test("a hidden shape whose animation isn't known is named, not left hidden", async () => {
+  const shape = (css: string, group = "", attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><g ${group}><rect class="a" x="5" y="5" width="50" height="30" ${attributes}/></g></svg>`;
+  const fade = "@keyframes fade{from{opacity:0}to{opacity:1}}";
+  for (const [source, value] of [
+    [shape("@media screen{" + fade + "}.a{opacity:0;animation:fade 1s forwards}"), "opacity: 0"],
+    [shape(".a{opacity:0;animation:var(--enter) 1s forwards}"), "opacity: 0"],
+    [shape(".a{opacity:0;animation:pojawić 1s forwards}@keyframes pojawić{to{opacity:1}}"), "opacity: 0"],
+    [shape(".a{visibility:collapse;animation:v 1s infinite}@keyframes v{to{visibility:visible}}"), "visibility: collapse"],
+    [shape(".a{animation:v 1s infinite}@keyframes v{to{visibility:visible}}", 'style="visibility:hidden"', 'style="visibility:inherit"'), "visibility: hidden"],
+  ])
+    assert.equal(await refusal(source), "an animation from " + value, source);
+  // Hidden on purpose, or never hidden: drawn as before.
+  await image(shape(".a{opacity:0;animation:none}"));
+  await image(shape(".a{animation:var(--enter) 1s forwards}"));
+});
+
 test("checking hostile CSS takes time in proportion to its size", async () => {
   const long = 200_000;
   for (const css of ["/*".repeat(long), "{".repeat(long), "(".repeat(long), "a,".repeat(long), "'".repeat(long + 1), "a{b:" + "1e".repeat(long), "a{fill:" + "rgb(".repeat(long)]) {

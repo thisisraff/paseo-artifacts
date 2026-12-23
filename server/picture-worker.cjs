@@ -239,10 +239,12 @@ function animations(items) {
 }
 
 const maybe = /opacity$|^visibility$/;
+// Words of an animation that name no keyframes.
+const still = /^(?:none|ease(?:-in|-out|-in-out)?|linear|step-start|step-end|steps|cubic-bezier|infinite|normal|reverse|alternate(?:-reverse)?|forwards|backwards|both|running|paused|-?[\d.]+m?s|[\d.]+)$/i;
 const moves = /opacity$|^visibility$|^stroke-dashoffset$|^(?:-webkit-)?animation/;
 // A value that keeps a shape from being seen.
 const hides = (name, text = "") =>
-  name === "visibility" ? /^hidden/i.test(text) : name === "stroke-dashoffset" ? !!parseFloat(text) : parseFloat(text) === 0;
+  name === "visibility" ? /^(?:hidden|collapse)/i.test(text) : name === "stroke-dashoffset" ? !!parseFloat(text) : parseFloat(text) === 0;
 
 // Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
 function supported(svg, handwritten) {
@@ -259,8 +261,14 @@ function supported(svg, handwritten) {
   // One more declaration for a shape beats every rule, as an animation does.
   function settle(element, items) {
     const all = [...watched.filter(({ path }) => matches(element, path)).flatMap((rule) => rule.items), ...items];
+    // An important animation, or an important value an animation changes, wins in a browser in ways
+    // that aren't worked out here.
+    const animation = (item) => /^(?:-webkit-)?animation/.test(property(item));
+    if (all.some(animation) && all.some((item) => /!\s*important\s*$/i.test(item.text) && (animation(item) || moves.test(property(item)) || property(item) === "transform")))
+      refuse("!important on an animated shape");
     const shown = (element.shown = {});
     const show = (name, text) => {
+      if (/^inherit$/i.test(text)) text = element.parent?.shown?.[name] ?? text;
       if (maybe.test(name) || name === "stroke-dashoffset") shown[name] = text;
     };
     const apply = (item) => show(property(item), item.text.slice(item.text.indexOf(":") + 1).trim());
@@ -272,7 +280,11 @@ function supported(svg, handwritten) {
     const unsure = new Set();
     for (const { names, stays } of animations(all)) {
       const frame = frames.get(names.find((name) => frames.has(name)));
-      if (!frame) continue;
+      // A name that isn't a keyword but has no keyframes here, as in @media or from var(), may still show the shape.
+      if (!frame) {
+        if (names.some((word) => !still.test(word))) for (const name of ["opacity", "visibility"]) unsure.add(name);
+        continue;
+      }
       if (stays) last.push(...frame.last);
       else for (const name of frame.changes) if (maybe.test(name)) unsure.add(name);
     }
@@ -433,7 +445,7 @@ function supported(svg, handwritten) {
     return "<style>" + encode(rules(items)) + "</style>";
   });
   watched.sort((a, b) => a.weight - b.weight);
-  const moving = frames.size || /<(?:animate|set)\b/.test(styled);
+  const moving = frames.size || /<(?:animate|set)\b/.test(styled) || (handwritten && /animation/i.test(svg));
 
   // Shapes are read in order, so what holds a shape is known before it.
   const [named, smil] = [new Map(), []];
