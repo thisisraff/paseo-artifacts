@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { variables } from "../shared/controls";
@@ -34,6 +34,8 @@ function values(html: string, controls: Controls | null) {
   ]) as Record<string, string>;
 }
 
+// Short, because an agent copies the name by hand and gets a long one wrong.
+const short = (...of: string[]) => createHash("sha256").update(JSON.stringify(of)).digest("hex").slice(0, 6);
 async function keep(root: string, key: string, revision: string, pictures: { screen: string; png: Buffer }[]) {
   const dir = await artifactRoot(root, folder, true);
   await writeFile(join(dir, ".gitignore"), "*\n", { flag: "wx" }).catch((error) => {
@@ -41,7 +43,7 @@ async function keep(root: string, key: string, revision: string, pictures: { scr
   });
   const names = new Map<string, string>();
   for (const { screen, png } of pictures) {
-    const name = [key, revision.slice(0, 12), screen, "png"].join(".");
+    const name = `${short(key)}-${short(key, revision, screen)}.png`;
     const temp = join(dir, ".tmp-" + randomUUID());
     try {
       await writeFile(temp, png, { flag: "wx" });
@@ -52,7 +54,7 @@ async function keep(root: string, key: string, revision: string, pictures: { scr
     }
     names.set(screen, [artifactsFolder, folder, name].join("/"));
   }
-  const own = (await readdir(dir)).filter((name) => name.startsWith(key + ".") && name.endsWith(".png"));
+  const own = (await readdir(dir)).filter((name) => name.startsWith(short(key) + "-") && name.endsWith(".png"));
   const dated = await Promise.all(own.map(async (name) => ({ name, at: (await stat(join(dir, name))).mtimeMs })));
   for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept)) await unlink(join(dir, name)).catch(() => {});
   return names;

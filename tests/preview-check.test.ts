@@ -40,22 +40,23 @@ test("screens are drawn from their saved revision, offline, and kept out of Git"
   assert.match(live.findings!.join(), /Script error: TypeError/);
   assert.deepEqual([leaves.status, leaves.image], ["failed", undefined]);
   const file = join(root, fine.image!);
-  assert.match(fine.image!, new RegExp(`^artifacts/\\.previews/${key}\\.${revision.slice(0, 12)}\\.fine\\.png$`));
+  assert.match(fine.image!, /^artifacts\/\.previews\/[a-f0-9]{6}-[a-f0-9]{6}\.png$/);
   const { width, height, type } = imageSize(await readFile(file));
   assert.deepEqual([width, height, type], [400, 300, "png"]);
   const dir = join(root, "artifacts/.previews");
   assert.equal(await readFile(join(dir, ".gitignore"), "utf8"), "*\n");
 
   // Only the newest pictures of an artifact stay, and another artifact's are left alone.
+  const own = fine.image!.split("/").at(-1)!.slice(0, 7);
   for (let i = 0; i < 15; i++) {
-    await writeFile(join(dir, `${key}.old.s${i}.png`), "");
-    await utimes(join(dir, `${key}.old.s${i}.png`), 1, i + 1);
+    await writeFile(join(dir, `${own}old${i}.png`), "");
+    await utimes(join(dir, `${own}old${i}.png`), 1, i + 1);
   }
-  await writeFile(join(dir, "other.old.one.png"), "");
+  await writeFile(join(dir, "other-old.png"), "");
   await drawScreens(root, key, design, [design.boards[0]], now);
   const names = await readdir(dir);
-  assert.equal(names.filter((name) => name.startsWith(key + ".")).length, 12);
-  assert.ok(names.includes("other.old.one.png") && names.includes(fine.image!.split("/").at(-1)!));
+  assert.equal(names.filter((name) => name.startsWith(own)).length, 12);
+  assert.ok(names.includes("other-old.png") && names.includes(fine.image!.split("/").at(-1)!));
 
   // Someone saves while the picture is being drawn.
   const { sourceRevision } = design.boards[0];

@@ -37,11 +37,15 @@ export const checkName = "paseo_artifacts_check";
 const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
 const instead = "even if it's short, not as loose files or a chat answer";
 const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
+const pictures = `A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved.`;
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
-const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${never}`;
+const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
-const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${never}`;
+const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${pictures} ${never}`;
 
+const again = "Follow each fix now. Leave out or replace only what isn’t allowed, keep everything else, send it again and tell the user what you changed.";
+const notMade = "Nothing was saved, so the user has nothing yet. " + again;
+const notChanged = "Nothing from this call was saved. The artifact is as it was. " + again;
 const pageSize = 100;
 const reply = (value: object, isError = false) => ({ text: JSON.stringify(value), ...(isError && { isError }) });
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -141,7 +145,7 @@ async function requireValid(input: z.infer<typeof createInput>) {
   if (problems.length) throw new InvalidChanges(problems);
 }
 const unchecked: Record<StoredFormat, string> = {
-  design: `not checked: the HTML follows the rules, but how it looks hasn’t been verified. ${checkName} draws it`,
+  design: `not checked: the HTML follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Otherwise tell the user that you haven’t seen it`,
   document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
@@ -231,7 +235,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           await show(context, at, type, key);
           return { status: "saved", ...(await describe(at, type, key, revision)) };
         });
-      }, "Nothing was saved."),
+      }, notMade),
   });
 
   const revise = defineAgentTool({
@@ -255,7 +259,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         if (planned !== undefined && format !== "slides")
           throw reject("unexpected-field", "Only slides take planned.", "Leave it out.");
         if (!changes.length && planned === undefined)
-          throw reject("no-changes", "This call has no changes.", "Send at least one.");
+          throw reject("no-changes", "This call has no changes.", 'Put each one in changes, such as {"op":"screen","id":"home","html":"…"} for a whole screen.');
         return serialize(at.root, "revise:" + artifact, async () => {
           const call = digest([agent.id, at.root, artifact, revision, changes, planned]);
           if (signal?.aborted)
@@ -285,7 +289,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               const sent = changes.flatMap((change) => (change.op === "screen" ? [change.id] : []));
               return {
                 status: "rejected", artifact, problems: problemsOf(error), saved: screens, notSaved: sent, unfinished,
-                next: "Nothing from this call was saved. The artifact is as it was.",
+                next: notChanged,
               };
             }
             const earlier = applied.get(call);
@@ -312,7 +316,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           await show(context, at, type, key);
           return { status: "saved", ...(await describe(at, type, key, saved)) };
         });
-      }, "Nothing was saved."),
+      }, notChanged),
   });
 
   const inspect = defineAgentTool({
@@ -424,6 +428,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           ...validated, ...(!notChecked.length && { status: "preview-checked" }), screens: result.checked,
           ...(notChecked.length && { notChecked }),
           next: "Open each image and look at it. This status only says that it was drawn from this revision, not that it looks right." +
+            (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
             (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
         };
       }, "Nothing changed."),

@@ -739,3 +739,20 @@ test("a revision can't take a document's title away", async (t) => {
   assert.deepEqual(codes(await change({ op: "replace", find: "# Plan", replace: "Plan" })), ["missing-title"]);
   assert.equal((await change({ op: "replace", find: "# Plan", replace: "# New plan" })).status, "saved");
 });
+
+// Real agents stopped at a refusal, and called a picture they drew in the chat an artifact.
+test("a refusal says to go on, and a picture drawn in the chat doesn't count as an artifact", async (t) => {
+  const c = await chat(t);
+  const refused = await c.call(create, { request: "d", format, title: "Mockup", screens: [screen("one", page("One", '<img src="https://example.com/a.png">'))] });
+  assert.match(refused.next, /send it again/);
+  // One agent sent a revision in the shape of a create call.
+  const made = await c.call(create, { request: "m", format, title: "Mockup", screens: [screen("one")] });
+  const empty = await c.call(revise, { artifact: made.artifact, revision: made.revision, screens: [screen("one")] });
+  assert.deepEqual(codes(empty), ["no-changes"]);
+  assert.match(empty.problems[0].fix, /in changes, such as \{"op":"screen"/);
+  assert.match(empty.next, /as it was/);
+  const policy = c.session().appendSystemPrompt.join("\n");
+  assert.match(policy, /picture you generate.*isn’t an artifact.*Copy.*paseo_artifacts_import_image/s);
+  const { guide } = await c.call(inspect, { guide: format });
+  assert.match(guide, /copy its file into the workspace/);
+});
