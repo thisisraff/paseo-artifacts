@@ -3,27 +3,29 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import contribute from "../index.server";
 import { compileApp } from "../server/app";
-import { runtimeHash } from "../server/app-runtime";
+import { appRuntime } from "../server/app-runtime";
 import { appPage, readAppRuntime } from "../shared/app-runtime";
 // @ts-expect-error Plain JS build script.
-import { buildRuntime, runtimeFile } from "../scripts/app-runtime.mjs";
+import { buildRuntime, exportsFile, runtimeFile } from "../scripts/app-runtime.mjs";
 
 const root = join(import.meta.dirname, "..");
-const built = buildRuntime() as Promise<{ code: string; packages: string[] }>;
+const built = buildRuntime() as Promise<{ code: string; packages: string[]; exports: string }>;
 
 test("the committed App runtime matches its script and lockfile", async () => {
   const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")).packages;
-  const { code, packages } = await built;
+  const { code, packages, exports } = await built;
   for (const path of packages) {
     const installed = JSON.parse(await readFile(join(root, path, "package.json"), "utf8"));
     assert.equal(installed.version, lock[path].version, `${path} is not the locked version. Run npm ci`);
   }
   assert.ok(
-    (await readFile(runtimeFile, "utf8")) === code,
+    gunzipSync(await readFile(runtimeFile)).toString() === code,
     "The App runtime is stale. Run node scripts/app-runtime.mjs",
   );
+  assert.equal(await readFile(exportsFile, "utf8"), exports, "The export list is stale. Run node scripts/app-runtime.mjs");
 });
 
 test("the notices credit every package inside the runtime", async () => {
@@ -58,7 +60,7 @@ test("the plugin serves the runtime by hash", async () => {
   } as never);
   dispose();
   const read = handlers.get(readAppRuntime.name)!;
-  assert.ok(read({ hash: runtimeHash }) === (await built).code);
+  assert.ok(read({ hash: appRuntime().hash }) === (await built).code);
   assert.throws(() => read({ hash: "0".repeat(64) }), /Reopen this App/);
 });
 

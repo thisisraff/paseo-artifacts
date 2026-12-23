@@ -8,7 +8,7 @@ import { validateBoard } from "./board";
 import { documentContent } from "./documents";
 import { ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
 import { gallery } from "./gallery";
-import { cachedPoster } from "./posters";
+import { appPoster, cachedPoster } from "./posters";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
 import { archivedSpreadsheetStill, copySpreadsheet, spreadsheetFiles, spreadsheetMarkdown } from "./spreadsheet";
@@ -61,12 +61,10 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
   if (html) {
     if (runs(board.mode)) {
       if (snapshot.key)
-        capture = await cachedPoster(
-          snapshot.posterRoot,
-          snapshot.key,
-          board.id,
-          sourceRevision(html),
-        );
+        capture =
+          board.mode === "component"
+            ? await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)
+            : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, sourceRevision(html));
     } else {
       try {
         validateBoard(html);

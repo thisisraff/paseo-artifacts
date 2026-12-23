@@ -9,34 +9,37 @@ export const snapshot = z.strictObject({
   height: size,
 });
 export type Snapshot = z.infer<typeof snapshot>;
+// A still to show. An App's is from its last good run, and says when the current version is broken.
+export const poster = snapshot.extend({ needsFix: z.literal(true).optional() });
+export type Poster = z.infer<typeof poster>;
 export const captureMessage = snapshot.extend({
   type: z.literal("artifact-poster"),
   instance: z.string().min(1).max(64),
 });
-const address = z.strictObject({
+export const posterAddress = z.strictObject({
   workspaceId: z.string().min(1),
   key: z.string().regex(/^[a-z0-9][a-z0-9-]{0,95}$/),
   board: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
 });
-export type PosterAddress = z.infer<typeof address>;
+export type PosterAddress = z.infer<typeof posterAddress>;
 export const posterChanged = defineSubscription({
   name: "artifacts.poster.changed",
-  input: address,
+  input: posterAddress,
   event: z.literal(true),
 });
 export const readPoster = defineRpc({
   name: "artifacts.poster",
-  input: address.extend({
+  input: posterAddress.extend({
     sourceRevision: z
       .string()
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
   }),
-  output: snapshot.nullable(),
+  output: poster.nullable(),
 });
 export const savePoster = defineRpc({
   name: "artifacts.poster.save",
-  input: address.extend({
+  input: posterAddress.extend({
     ...snapshot.shape,
     sourceRevision: z.string().regex(/^[0-9a-f]{64}$/),
   }),

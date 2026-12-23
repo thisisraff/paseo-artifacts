@@ -115,6 +115,8 @@ export const readDesign = defineRpc({
       artboardSchema.and(
         z.object({
           sourceIds: z.array(z.string()).optional(),
+          // An App's code. It has no html, and an error here is why it can't run.
+          source: z.string().optional(),
           html: z.string().nullable(),
           error: z.string().nullable(),
         }),

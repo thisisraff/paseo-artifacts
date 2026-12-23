@@ -7,7 +7,9 @@ import { workingFiles } from "./library";
 import { archived, version } from "./revisions";
 import { rememberBrief } from "./gallery-metadata";
 import { readPoster, savePoster, posterChanged } from "../shared/poster";
-import { loadPoster, storePoster, watchPoster } from "./posters";
+import { crashPoster, loadPoster, storePoster, watchPoster } from "./posters";
+import { appRuntime } from "./app-runtime";
+import { appCrashed, openApp as openAppRpc } from "../shared/app-runtime";
 import { formatSchema, formats, storedFormat, type Format } from "../shared/library";
 import {
   askDocument,
@@ -33,7 +35,7 @@ import {
   writeBriefDocument,
 } from "./gallery-source";
 import { inspectDocument, saveDocument } from "./documents";
-import { attachment, designScope, pinLines, prepareAsk, feedback, lookup } from "../shared/feedback";
+import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup } from "../shared/feedback";
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -77,6 +79,7 @@ import {
   sourceRevision,
   ChangedDesign,
   moveBoard,
+  openApp,
   preview,
   publish,
   unknownBoard,
@@ -437,6 +440,14 @@ export function registerCreation(server: PluginServerContext) {
       return storePoster(root, key, board, sourceRevision, data);
     },
   );
+  server.handle(openAppRpc, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
+    const { root, project } = await resolveWorkspace(paseo, workspaceId);
+    return { ...(await openApp(root, key, board, sourceRevision, project)), runtime: appRuntime().hash };
+  });
+  server.handle(appCrashed, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
+    const { root } = await resolveWorkspace(paseo, workspaceId);
+    return crashPoster(root, key, board, sourceRevision);
+  });
   server.handle(listModels, async (input, { paseo }) => {
     const { root } = await ("project" in input
       ? resolveProject(paseo, input.project)
@@ -517,7 +528,7 @@ export function registerCreation(server: PluginServerContext) {
   // One at a time per chat, so an update never rewrites a request the agent just read.
   server.handle(prepareAsk, (input, { paseo }) => serialize("ask", input.agentId, () => prepareRequest(input, paseo)));
   async function prepareRequest(
-    { workspaceId, key, agentId, target: requested, revision, update }: z.output<typeof prepareAsk.input>,
+    { workspaceId, key, agentId, target: requested, revision, update, failure }: z.output<typeof prepareAsk.input>,
     paseo: PluginHandlerContext["paseo"],
   ) {
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
@@ -531,13 +542,16 @@ export function registerCreation(server: PluginServerContext) {
     )
       throw Error("Choose an available chat in this workspace.");
     const current = await preview(root, key, project);
-    const pins = current.pins.filter((p) => !p.sent);
+    // Fix with agent carries one error. Pins wait for their own Ask.
+    const pins = failure ? [] : current.pins.filter((p) => !p.sent);
     const held = requestSchema.safeParse(agent.metadata?.[prepared]).data;
     // The chat may already be running because the user sent this request. Until the agent
     // reads it, the same ID can still deliver the current pins.
     const updated = !!update && held?.id === update && held.key === key && pins.length > 0;
     if (!updated) requireIdle(agent);
     if (current.revision !== revision) throw new ChangedDesign();
+    const failed = failure && current.boards.find((b) => b.id === failure.board && b.mode === "component");
+    if (failure && !failed) throw new ChangedDesign();
     const target = requested?.kind === "slide" ? undefined : requested;
     const slide = current.kind === "deck" && requested
       ? current.boards.find(b => b.id === requested.board && b.html)
@@ -565,7 +579,7 @@ export function registerCreation(server: PluginServerContext) {
             workspaceId,
             key,
             revision,
-            pins.length && !board ? undefined : context ?? requested,
+            pins.length && !board ? undefined : context ?? requested ?? failure,
           ]),
         ).slice(0, 24);
     const request = {
@@ -581,6 +595,7 @@ export function registerCreation(server: PluginServerContext) {
     };
     await ensureTools(agent, current.kind === "deck" ? "slides" : "design");
     await agent.setMetadata({ [prepared]: request });
+    if (failed) return failureAttachment(id, current.title, key, failed.file, failure);
     return attachment(
       id,
       current.title,
@@ -776,7 +791,7 @@ export function registerCreation(server: PluginServerContext) {
             "\nCurrent pins. They replace the pins listed in the attachment:\n" +
             pinLines(pins.filter((p) => p.sent === job.receipt)).join("\n");
         const board = boards.find((b) => b.id === id);
-        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null;
+        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null && !("source" in boards[0]);
         if (id !== undefined && !board)
           throw unknownBoard(id, target.key, title, empty ? [] : boards);
         // An App's source stays readable even when it can't run, so the agent can repair it.
@@ -1802,12 +1817,13 @@ export function registerCreation(server: PluginServerContext) {
       throw error;
     });
     const interrupted = !job && generating;
+    const saved = boards.filter((b) => b.html || b.error || "source" in b);
     const notice = failure && typeof failure !== "string"
-      ? editNotice(failure.edit, kind === "deck", boards.filter((b) => b.html || b.error))
+      ? editNotice(failure.edit, kind === "deck", saved)
       : failure;
     const error =
       notice ??
-      (!interrupted && !job?.working && boards.every((b) => !b.html && !b.error)
+      (!interrupted && !job?.working && !saved.length
         ? "No artboard was saved. Submit the brief again."
         : null);
     return {

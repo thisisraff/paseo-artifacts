@@ -1,6 +1,5 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["server/app-runtime/runtime.js"],
   "plugins": [
     "unicorn",
     "typescript",

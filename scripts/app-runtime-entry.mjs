@@ -4,6 +4,7 @@ import * as React from "react";
 import * as jsx from "react/jsx-runtime";
 import { createRoot } from "react-dom/client";
 import * as Recharts from "recharts";
+import { describeError } from "./app-error.mjs";
 
 // Everything an App can import. Compiled JSX adds react/jsx-runtime by itself.
 const modules = new Map([
@@ -17,20 +18,34 @@ function load(name) {
 }
 
 const send = parent.postMessage.bind(parent);
-const text = (error) => String(error?.message ?? error).slice(0, 2000);
+const root = () => document.getElementById("root");
+const report = (kind, error, drawn, componentStack) =>
+  send({ type: "app-error", kind, drawn, ...describeError(error, componentStack) }, "*");
+
+// Errors outside rendering, such as in a click handler. The App keeps running.
+addEventListener("error", ({ error, message }) => {
+  if (!message.includes("ResizeObserver loop")) report("error", error ?? message, true);
+});
+addEventListener("unhandledrejection", ({ reason }) => report("error", reason, true));
 
 class Boundary extends React.Component {
-  state = { failed: false };
-  static getDerivedStateFromError(error) {
-    return { failed: true, message: text(error) };
+  state = {};
+  // React removes a crashed App's elements after this, so keep what was on screen.
+  static getDerivedStateFromError() {
+    return { screen: root().innerHTML };
   }
   componentDidCatch(error, { componentStack }) {
-    send({ type: "app-error", message: text(error), componentStack: componentStack?.slice(0, 4000) }, "*");
+    report("crash", error, !!this.state.screen, componentStack ?? "");
   }
   render() {
-    return this.state.failed
-      ? React.createElement("p", { role: "alert" }, "This App stopped: " + this.state.message)
-      : this.props.children;
+    const { screen } = this.state;
+    return screen === undefined
+      ? this.props.children
+      : React.createElement("div", {
+          inert: true,
+          style: { display: "contents" },
+          dangerouslySetInnerHTML: { __html: screen },
+        });
   }
 }
 
@@ -39,8 +54,10 @@ globalThis.runApp = (code) => {
   let App;
   try {
     const module = { exports: {} };
-    // oxlint-disable-next-line no-new-func -- The sandboxed frame exists to run this code.
-    new Function("require", "module", "exports", code)(load, module, module.exports);
+    // On one line with the code's first, so errors keep the source's line numbers.
+    const source = `(function (require, module, exports) {${code}\n})\n//# sourceURL=App.tsx`;
+    // oxlint-disable-next-line no-eval -- The sandboxed frame exists to run this code.
+    (0, eval)(source)(load, module, module.exports);
     App = module.exports.default;
     if (!App) throw Error("An App needs one component as its default export.");
   } catch (error) {
@@ -49,7 +66,6 @@ globalThis.runApp = (code) => {
       throw error;
     };
   }
-  createRoot(document.getElementById("root")).render(
-    React.createElement(Boundary, null, React.createElement(App)),
-  );
+  createRoot(root()).render(React.createElement(Boundary, null, React.createElement(App)));
 };
+send({ type: "app-ready" }, "*");

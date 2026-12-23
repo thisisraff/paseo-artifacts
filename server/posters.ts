@@ -2,7 +2,8 @@ import { runs } from "../shared/design";
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
-import { snapshot, type Snapshot } from "../shared/poster";
+import { snapshot, type Poster, type Snapshot } from "../shared/poster";
+import { appProblem } from "./app";
 import { validateBoard } from "./board";
 import { atomic, folder, read, sourceRevision, serialize, ChangedDesign } from "./files";
 import { posterDirectory } from "./revisions";
@@ -27,13 +28,13 @@ async function boardSource(root: string, key: string, id: string, allowStatic = 
   if (allowStatic && board === design.boards[0] && !runs(board.mode))
     return { path, file: board.file, still: board };
   if (!board || !runs(board.mode)) throw new ChangedDesign();
-  return { path, file: board.file };
+  return { path, file: board.file, app: board.mode === "component" };
 }
 
-export async function loadPoster(root: string, key: string, board: string, expected?: string) {
+export async function loadPoster(root: string, key: string, board: string, expected?: string): Promise<Poster | null> {
   // A source-change notification may beat the studio's next design read.
   // A stale request must never signal that the old HTML needs to run.
-  const { path, file, still } = await boardSource(root, key, board, expected === undefined);
+  const { path, file, still, app } = await boardSource(root, key, board, expected === undefined);
   if (still) {
     // Static covers need no capture or cache. Apply the same inert snapshot limits.
     try {
@@ -43,17 +44,24 @@ export async function loadPoster(root: string, key: string, board: string, expec
       return null;
     }
   }
-  const hash = sourceRevision(await read(join(path, file)));
+  const source = await read(join(path, file));
+  const hash = sourceRevision(source);
   if (expected && hash !== expected) throw new ChangedDesign();
-  return cachedPoster(sourceRevision(await realpath(root)), key, board, hash);
+  const workspace = sourceRevision(await realpath(root));
+  return app ? appPoster(workspace, key, board, source) : cachedPoster(workspace, key, board, hash);
+}
+// One file holds the latest still, then the ones before it. An App's can also name the
+// version that crashed on its last run.
+async function stills(dir: string, name: string) {
+  const { edits = [], crashed, ...latest } = JSON.parse(await read(join(dir, name)));
+  return { crashed, entries: [latest, ...edits] as ({ revision: string } & Snapshot)[] };
 }
 
 export async function cachedPoster(workspace: string, key: string, board: string, hash: string) {
   try {
     const dir = await posterDirectory(workspace, false);
     const name = sourceRevision(JSON.stringify([key, board])) + ".json";
-    const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
-    const match = [latest, ...edits].find((entry) => entry.revision === hash);
+    const match = (await stills(dir, name)).entries.find((entry) => entry.revision === hash);
     if (!match) return null;
     const { revision: _revision, ...data } = match;
     return validate(data);
@@ -61,6 +69,34 @@ export async function cachedPoster(workspace: string, key: string, board: string
     // Old unversioned caches, removed boards and invalid captures have no still.
     return null;
   }
+}
+// An App keeps its last good still while a newer version is broken or hasn't run yet.
+export async function appPoster(workspace: string, key: string, board: string, source: string): Promise<Poster | null> {
+  try {
+    const hash = sourceRevision(source);
+    const dir = await posterDirectory(workspace, false);
+    const { crashed, entries } = await stills(dir, sourceRevision(JSON.stringify([key, board])) + ".json");
+    const { revision: _revision, ...data } = entries.find((entry) => entry.revision === hash) ?? entries[0];
+    return { ...validate(data), ...(crashed === hash || appProblem(source) ? { needsFix: true } : {}) };
+  } catch {
+    return null;
+  }
+}
+// The studio saw this version crash. Its next good run stores a still, which drops the mark.
+export async function crashPoster(root: string, key: string, id: string, revision: string) {
+  return serialize(root, key, async () => {
+    const { path, file, app } = await boardSource(root, key, id);
+    if (!app || sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
+    try {
+      const { dir, name } = await location(root, key, id, false);
+      await atomic(dir, name, JSON.stringify({ ...JSON.parse(await read(join(dir, name))), crashed: revision }));
+    } catch {
+      // Without a still there is nothing to mark.
+      return false;
+    }
+    captures.get(JSON.stringify([path, id]))?.forEach((changed) => changed());
+    return true;
+  });
 }
 // Watch the containing directory so atomic replacement does not leave the
 // subscription on a detached inode. Only a hint crosses the wire. Every
@@ -125,10 +161,9 @@ export async function storePoster(
     const current = { ...checked, revision };
     let value = JSON.stringify(current);
     try {
-      const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
       const previous = [];
       const seen = new Set([revision]);
-      for (const entry of [latest, ...edits]) {
+      for (const entry of (await stills(dir, name)).entries) {
         if (seen.has(entry.revision)) continue;
         if (previous.length >= (handEdit ? 16 : 4)) break;
         seen.add(entry.revision);

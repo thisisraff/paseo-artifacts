@@ -29,8 +29,10 @@ type PreviewProps = {
   address: PosterRef;
   theme: Theme;
   exit?: () => void;
+  // An App reports its own errors, and one in a click handler doesn't end the run.
+  app?: { message: (data: unknown) => void; script: (message: string) => void };
 };
-type Phase =
+export type Phase =
   | "checking"
   | "starting"
   | "running"
@@ -233,8 +235,9 @@ export function usePlayback(
   return { start, stop, checked, playing, content, toolbar, inline };
 }
 
-function Running({
+export function Running({
   page,
+  app,
   address,
   exit,
   theme,
@@ -287,6 +290,7 @@ function Running({
         html={interactiveDocument(page.html!, instance, exitKey)}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
+          if (mounted.current) app?.message(message);
           const data = receive(message, mounted.current && phase === "running");
           if (!data) return;
           const { workspaceId, key, board } = address;
@@ -310,7 +314,8 @@ function Running({
                 : "running",
           )
         }
-        onError={({ type }) => {
+        onError={({ type, message }) => {
+          if (mounted.current && type === "script" && app) return app.script(message);
           if (mounted.current && type !== "message") set(type);
         }}
       />

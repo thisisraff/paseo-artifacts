@@ -145,7 +145,7 @@ test("an App broken on disk can still be patched back to health", async () => {
   const { root, key, dir } = await saved();
   const broken = app("First").replace("</main>", "");
   await writeFile(join(dir, "sales.tsx"), broken);
-  assert.match((await preview(root, key)).boards[0].error!, /sales\.tsx.*line 5/);
+  assert.match((await preview(root, key)).boards[0].error!, /^Syntax error at line 5/);
   await publish(root, key, { design: key, id: "sales", baseRevision: sourceRevision(broken), ops: [{ find: "</BarChart>", replace: "</BarChart></main>" }] });
   assert.equal(await readFile(join(dir, "sales.tsx"), "utf8"), app("First"));
 });

@@ -104,7 +104,7 @@ Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can 
 
 ## Apps
 
-An App is one React component that runs in an interactive board’s frame. Agents can create, save and edit Apps. The studio can’t run them yet and says so in the board.
+An App is one React component that runs in an interactive board’s frame. It opens running and fills the studio’s tab, with a read-only Code view beside the preview.
 
 ### Source and saving
 
@@ -114,24 +114,41 @@ Agents pass `source` instead of `html` to the render tool and change it with exa
 
 - syntax errors, with line and column
 - imports other than `react` and `recharts`
+- names that `react` or `recharts` don’t export, with the list of names they do
 - a missing default export
 - source over 100,000 characters, about what one tool call can carry
 
-It doesn’t check types or whether a named import exists, so those fail when the App starts. Only the source is stored. Compiling takes a few milliseconds, so nothing caches the result.
+It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored. Compiling takes a few milliseconds, so nothing caches the result.
 
 A board can’t switch between HTML and App, because Undo restores contents but never adds or removes a file. Apps have no slides, controls or element edits.
 
 ### Runtime
 
-`server/app-runtime/runtime.js` holds React, Recharts and Tailwind’s browser build in one file of about 1.2 MB. `scripts/app-runtime.mjs` builds it from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if the file is out of date.
+`server/app-runtime/runtime.js.gz` holds React, Recharts and Tailwind’s browser build, 1.2 MB unpacked. `scripts/app-runtime.mjs` builds it and `exports.json`, the names an App may import, from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if either file is out of date.
 
-- The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. The client asks for it by hash through `artifacts.app.runtime` and can keep the answer, so the client bundle doesn’t grow.
+- The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
 - Sucrase compiles the component on the server.
-- If a component throws while loading or rendering, the frame shows the message and posts `{type: "app-error", message, componentStack}` to the client. Treat that message as untrusted. Errors in event handlers reach the client through `HtmlFrame`’s `onError`.
-- The frame keeps the same sandbox and network policy as other interactive boards.
+- The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none runs while its tab is hidden.
 - A still needs two changes first. The capture runs 220 ms after load, before Recharts’ entry animations end (0.4 s for bars, 1.5 s for lines, 1.9 s for pies). Board validation also refuses the backslashes in Tailwind class rules such as `.py-2\.5`.
 
-Run `node --import tsx scripts/qa-app-runtime.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app-runtime/`.
+### Errors
+
+The frame reports a problem as `{type: "app-error"}`. App code can forge that message, so `shared/app-error.ts` checks its shape and size and accepts one report of each kind per run.
+
+| What failed | What the studio shows |
+| --- | --- |
+| A click handler or promise | The App keeps running under a banner |
+| Rendering, after something was drawn | The last screen, dimmed, under a banner |
+| The first version | An empty state that points to **Fix with agent** and **Code** |
+| Compiling, after an edit on disk | The newest version in History that compiles, with a note saying so |
+
+`scripts/app-error.mjs` turns the error into a message, line and component. React’s production build reports numbered codes, so `scripts/react-errors.json` holds the text for the 85 it can throw. The table adds about 12 KB.
+
+**Fix with agent** attaches the error to the artifact’s chat through the same request as Ask, quoted as data. The person sends it. Text already in the chat box stays, also when attaching fails.
+
+The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed or doesn’t compile.
+
+Run `node --import tsx scripts/qa-app.mjs` for a headless check on a disposable Paseo. It takes about a minute and writes screenshots to `.qa/app/`.
 
 ## Format boundary
 

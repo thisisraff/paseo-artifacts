@@ -1,0 +1,117 @@
+import { home } from "./home";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { readArchive } from "../server/library";
+import { crashPoster, loadPoster, storePoster } from "../server/posters";
+import { formatSchema } from "../shared/library";
+import { quickLook } from "../server/quick-look";
+import { readBoard } from "../server/read-board";
+import { archive, archived } from "../server/revisions";
+import { edit, initialize, openApp, preview, publish, sourceRevision } from "../server/store";
+
+const app = (title: string) => `export default function App() {
+  return <h1 data-art-id="app">${title}</h1>;
+}
+`;
+const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" as const };
+const shot = (text: string) => ({ html: `<html><body><h1 data-art-id="app">${text}</h1></body></html>`, width: 1000, height: 700 });
+
+async function studio(...versions: string[]) {
+  const root = await mkdtemp(join(home, "run-"));
+  const key = await initialize(root, "Sales");
+  let base: string | undefined;
+  for (const [i, source] of versions.entries())
+    base = (
+      await publish(root, key, source, "Sales", screen, base, root, undefined, i ? "turn-" + i : undefined)
+    ).sourceRevision;
+  const file = join(root, "artifacts/designs", key, "sales.tsx");
+  const board = async () => (await preview(root, key)).boards[0];
+  const open = async () => openApp(root, key, "sales", (await board()).sourceRevision!);
+  return { root, key, file, board, open };
+}
+
+test("the studio opens the saved App and nothing else", async () => {
+  const { root, key, board, open } = await studio(app("One"));
+  const page = await board();
+  assert.deepEqual([page.html, page.error, (page as { source: string }).source], [null, null, app("One")]);
+  const { code, revision, savedAt } = await open();
+  assert.match(code!, /One/);
+  assert.equal(revision, page.sourceRevision);
+  assert.equal(savedAt, undefined);
+  await assert.rejects(openApp(root, key, "sales", "0".repeat(64)));
+  await assert.rejects(openApp(root, key, "other", page.sourceRevision!));
+});
+
+test("a hand edit that doesn't compile opens the last version that did", async () => {
+  const { file, board, open } = await studio(app("One"), app("Two"));
+  await writeFile(file, app("Three").replace("</h1>", ""));
+  const page = await board();
+  assert.match(page.error!, /^Syntax error at line \d+, column \d+/);
+  const { code, revision, savedAt } = await open();
+  assert.match(code!, /Two/);
+  assert.equal(revision, sourceRevision(app("Two")));
+  assert.ok(Date.now() - savedAt! < 60_000);
+  await unlink(file);
+  assert.match((await board()).error!, /sales\.tsx is missing or empty/);
+  assert.match((await open()).code!, /Two/);
+});
+
+test("an App that never compiled has nothing to open", async () => {
+  const { root, key, file, board } = await studio(app("One"));
+  const broken = "export default () => <p>";
+  await writeFile(file, broken);
+  // History that Artifacts never wrote for this copy, as after a clone.
+  const manifest = join(root, "artifacts/designs", key, "design.json");
+  await writeFile(manifest, (await readFile(manifest, "utf8")).replace(/"artifactId": "[^"]+",/, ""));
+  assert.deepEqual(await openApp(root, key, "sales", (await board()).sourceRevision!), {
+    code: null, revision: undefined, savedAt: undefined,
+  });
+});
+
+test("the still stays on the last good run, and says when the App needs a fix", async () => {
+  const { root, key, file, board } = await studio(app("One"), app("Two"));
+  const [one, two] = [app("One"), app("Two")].map(sourceRevision);
+  const still = async () => {
+    const poster = await loadPoster(root, key, "sales");
+    return poster && [poster.html.match(/<h1[^>]*>(.*?)</)?.[1], poster.needsFix];
+  };
+  // It never ran.
+  assert.equal(await still(), null);
+  assert.equal(await crashPoster(root, key, "sales", two), false);
+  assert.equal(await still(), null);
+  await storePoster(root, key, "sales", two, shot("Two"));
+  assert.deepEqual(await still(), ["Two", undefined]);
+  // Running it again without a crash clears the mark.
+  assert.equal(await crashPoster(root, key, "sales", two), true);
+  assert.deepEqual(await still(), ["Two", true]);
+  await storePoster(root, key, "sales", two, shot("Two again"));
+  assert.deepEqual(await still(), ["Two again", undefined]);
+  // A report about another version changes nothing.
+  await assert.rejects(crashPoster(root, key, "sales", one));
+  const { revision } = await preview(root, key);
+  await edit(root, key, revision, { kind: "undo" });
+  assert.equal((await board()).sourceRevision, one);
+  assert.deepEqual(await still(), ["Two again", undefined], "not run since, so the last good still");
+  await writeFile(file, app("Three").replace("</h1>", ""));
+  assert.deepEqual(await still(), ["Two again", true]);
+  const phone = await readBoard(root, key, 0);
+  assert.deepEqual([phone.interactive, phone.capture?.width], [true, 1000]);
+});
+
+test("Quick look and archives show the last good still, never the source", async () => {
+  const { root, key } = await studio(app("One"), app("Two"));
+  await storePoster(root, key, "sales", sourceRevision(app("Two")), shot("Two"));
+  await crashPoster(root, key, "sales", sourceRevision(app("Two")));
+  const artifactId = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8")).artifactId;
+  const source = { root, project: root, key, type: formatSchema.enum.design, artifactId, workspaceId: "studio" };
+  const look = await quickLook(source as never, false);
+  assert.deepEqual([look.capture?.needsFix, look.capture?.width], [true, 1000]);
+  assert.equal((await quickLook(source as never, true)).capture, null, "the previous version never ran");
+  await archive(root, root, "Studio");
+  const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
+  const kept = await readArchive(item, 0);
+  assert.equal(kept.capture?.width, 1000);
+  assert.doesNotMatch(JSON.stringify([look, kept]), /export default/);
+});

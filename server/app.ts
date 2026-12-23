@@ -1,6 +1,8 @@
 import { Script } from "node:vm";
 import { transform } from "sucrase";
 import { parse } from "sucrase/dist/parser/index.js";
+// Built by scripts/app-runtime.mjs.
+import names from "./app-runtime/exports.json" with { type: "json" };
 
 // About what one tool call can carry, so an App can still be rewritten in one piece.
 export const appLimit = 100_000;
@@ -30,15 +32,21 @@ export function appProblem(source: string): string | undefined {
   // Reading tokens instead of text skips strings and comments that only look like one.
   const tokens = parse(code, false, false, false).tokens;
   const text = (i: number) => (tokens[i] ? code.slice(tokens[i].start, tokens[i].end) : "");
+  const lineOf = (i: number) => code.slice(0, tokens[i].start).split("\n").length;
   let exported = false;
+  // Compiled code reads a named import from the variable its module was assigned to.
+  const modules = new Map<string, "react" | "recharts">();
   for (let i = 0; i < tokens.length; i++) {
     if (text(i) === "exports" && text(i + 1) === "." && text(i + 2) === "default" && text(i + 3) === "=")
       exported = true;
+    const from = text(i + 1) === "." && text(i - 1) !== "." && modules.get(text(i));
+    if (from && !names[from].includes(text(i + 2)))
+      return `Line ${lineOf(i)} uses ${text(i + 2)}, which ${from} doesn't export. It exports: ${names[from].join(", ")}.`;
     if (text(i) !== "require" || text(i + 1) !== "(" || text(i - 1) === ".") continue;
     const name = /^(["'])(.*)\1$/.exec(text(i + 2))?.[2];
+    if (name === "react" || name === "recharts") modules.set(text(i - 2), name);
     if (name && ["react", "react/jsx-runtime", "recharts"].includes(name)) continue;
-    const line = code.slice(0, tokens[i].start).split("\n").length;
-    return `Line ${line} imports ${name ? JSON.stringify(name) : "a computed name"}. An App can import only react and recharts. Style it with Tailwind classes and keep its data in the file.`;
+    return `Line ${lineOf(i)} imports ${name ? JSON.stringify(name) : "a computed name"}. An App can import only react and recharts. Style it with Tailwind classes and keep its data in the file.`;
   }
   try {
     // Compiles without running. Sucrase lets some errors through, such as a name declared twice.

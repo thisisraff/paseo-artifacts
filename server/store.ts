@@ -11,7 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
-import { appProblem } from "./app";
+import { appProblem, compileApp } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
 import { loadPoster, storePoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
@@ -19,7 +19,7 @@ import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
 import { read, folder, sourceRevision, serialize, ChangedDesign } from "./files";
-import { available, commit, discardCreated, version, type Files } from "./revisions";
+import { available, commit, discardCreated, previewHistory, version, type Files } from "./revisions";
 export { ChangedDesign, read, sourceRevision, designRoot } from "./files";
 
 const placeholder = "<!doctype html><html><body></body></html>";
@@ -389,20 +389,18 @@ export async function preview(root: string, key: string, project = root) {
   const boards = design.boards.map((board) => {
     try {
       const html = files[board.file];
-      if (!html) throw Error();
-      if (html === placeholder) return { ...board, html: null, error: null };
       if (board.mode === "component") {
-        const problem = appProblem(html);
+        const source = html ?? "";
         return {
           ...board,
-          source: html,
-          sourceRevision: sourceRevision(html),
+          source,
+          sourceRevision: sourceRevision(source),
           html: null,
-          error: problem
-            ? `Check ${board.file}. ${problem}`
-            : "This App is saved, but Artifacts can't run Apps yet.",
+          error: source ? (appProblem(source) ?? null) : `${board.file} is missing or empty.`,
         };
       }
+      if (!html) throw Error();
+      if (html === placeholder) return { ...board, html: null, error: null };
       const ids = new Set<string>();
       validateBoard(html, ids, undefined, board.mode);
       names.set(board.id, ids);
@@ -450,6 +448,29 @@ export async function preview(root: string, key: string, project = root) {
       ),
     ...(await available(project, root, design.artifactId, revision)),
   };
+}
+
+// What the studio runs for an App: the saved source or, when that doesn't compile, the last
+// version in History that does. `savedAt` marks the older one.
+export async function openApp(root: string, key: string, id: string, expected: string, project = root) {
+  const { design, files } = await checked(root, key);
+  const board = design.boards.find((b) => b.id === id);
+  if (board?.mode !== "component") throw new ChangedDesign();
+  const source = files[board.file] ?? "";
+  if (sourceRevision(source) !== expected) throw new ChangedDesign();
+  if (!appProblem(source)) return { code: compileApp(source), revision: expected, savedAt: undefined };
+  const history = design.artifactId
+    ? await previewHistory(project, design.artifactId, sourceRevision(root))
+    : undefined;
+  const seen = new Set([source]);
+  for (const entry of history?.entries.toReversed() ?? []) {
+    const older = (await history!.files(entry.after))[board.file];
+    if (!older || seen.has(older)) continue;
+    seen.add(older);
+    if (!appProblem(older))
+      return { code: compileApp(older), revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
+  }
+  return { code: null, revision: undefined, savedAt: undefined };
 }
 
 type Receipt = {

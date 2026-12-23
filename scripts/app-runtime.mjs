@@ -7,7 +7,18 @@ import { build } from "esbuild";
 
 const root = join(import.meta.dirname, "..");
 // Paseo only bundles plugin files from client/, server/ and shared/.
-export const runtimeFile = join(root, "server/app-runtime/runtime.js");
+export const runtimeFile = join(root, "server/app-runtime/runtime.js.gz");
+export const exportsFile = join(root, "server/app-runtime/exports.json");
+
+// What an App can import by name. Saving checks an App's imports against it.
+async function exportNames() {
+  const names = {};
+  for (const name of ["react", "recharts"]) {
+    const module = await import(name);
+    names[name] = Object.keys(module.default ?? module).filter((key) => !key.startsWith("__")).sort();
+  }
+  return JSON.stringify(names, null, 2) + "\n";
+}
 
 export async function buildRuntime() {
   const { outputFiles, metafile } = await build({
@@ -32,11 +43,12 @@ export async function buildRuntime() {
     const path = file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
     if (path && bytesInOutput) packages.add(path);
   }
-  return { code: outputFiles[0].text, packages: [...packages].sort() };
+  return { code: outputFiles[0].text, packages: [...packages].sort(), exports: await exportNames() };
 }
 
 if (import.meta.main) {
-  const { code, packages } = await buildRuntime();
-  await writeFile(runtimeFile, code);
+  const { code, packages, exports } = await buildRuntime();
+  await writeFile(runtimeFile, gzipSync(code, { level: 9 }));
+  await writeFile(exportsFile, exports);
   console.log(`${code.length} bytes, ${gzipSync(code).length} gzipped\n${packages.join("\n")}`);
 }

@@ -5,7 +5,7 @@ import { designFile } from "./storage-format";
 import { ChangedDesign, sourceRevision } from "./files";
 import { workingFiles, type Source } from "./library";
 import { recover, previewHistory, version, type Files } from "./revisions";
-import { cachedPoster, staticRevisionPoster } from "./posters";
+import { appPoster, cachedPoster, staticRevisionPoster } from "./posters";
 import { changeSummary } from "./change-summary";
 import { documentSnapshot } from "./restore-document";
 import { spreadsheetMarkdown } from "./spreadsheet";
@@ -60,7 +60,7 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
     owner: history?.agent,
     markdown: undefined as string | undefined,
     labels: undefined as string[] | undefined,
-    capture: null as Awaited<ReturnType<typeof cachedPoster>>,
+    capture: null as Awaited<ReturnType<typeof appPoster>>,
   };
   if (item.type === "document") return { ...result, markdown: documentSnapshot(files).markdown };
   if (item.type === "spreadsheet") return { ...result, markdown: spreadsheetMarkdown(files) };
@@ -74,7 +74,9 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   const html = selected && files[selected.file];
   if (root && key && html) {
     result.capture =
-      runs(selected.mode)
+      selected.mode === "component" && !previous
+        ? await appPoster(root, key, selected.id, html)
+        : runs(selected.mode)
         ? await cachedPoster(root, key, selected.id, sourceRevision(html))
         : await staticRevisionPoster(root, key, selected.id, {
             html,
