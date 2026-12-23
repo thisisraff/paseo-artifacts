@@ -16,7 +16,7 @@ import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
 import { interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
-import { LiveSlot } from "./recovery.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
 type Open = (page: Page) => LiveBoard;
 export function usePresentation(
@@ -75,16 +75,22 @@ function Presentation({
     () => (page.mode === "interactive" && page.html && !page.error ? open(page) : undefined),
     [page, open],
   );
-  // Leaving a slide closes its page. Let a change that was just made reach its still.
+  // Leaving a slide closes its page. Let a change that was just made reach its still, but
+  // never wait for a page that hasn't started or has already stopped.
+  const running = useRef(false);
   const move = useCallback(
-    (key: string) => (live?.busy() ? void live.settled().then(() => go(key)) : go(key)),
+    (key: string) =>
+      running.current && live?.busy() ? void live.settled().then(() => go(key)) : go(key),
     [live],
   );
   const leave = useRef(move);
   useLayoutEffect(() => {
     leave.current = move;
   }, [move]);
-  const slide = useMemo(() => display(page, move, live), [page, move, live]);
+  const slide = useMemo(
+    () => display(page, move, live, (value) => (running.current = value)),
+    [page, move, live],
+  );
   const previous = index > 0;
   const next = index + 1 < pages.length;
 
@@ -247,12 +253,16 @@ function display(
   { id, width, height, html, error }: Page,
   move: (key: string) => void,
   live: LiveBoard | undefined,
+  onRunning: (running: boolean) => void,
 ) {
   if (!html || error) return unavailable;
   if (!live)
     return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
-  const source = script + dataBridge + html;
+  const source = interactiveDocument(
+    script + dataBridge + html,
+    live.remembers ? live.instance : undefined,
+  );
   const onMessage = (message: unknown, reply: (value: unknown) => void) => {
     live.receive(message, true, reply);
     const key = receive(message);
@@ -260,10 +270,16 @@ function display(
   };
   return (
     <Session key={id}>
-      <BoardView
-        slide={{ width, height, html: interactiveDocument(source, live.remembers ? live.instance : undefined) }}
-        onMessage={onMessage}
-      />
+      <HoldLoad key={source}>
+        {(ready) => (
+          <BoardView
+            slide={{ width, height, html: source }}
+            onMessage={onMessage}
+            onReady={ready}
+            onRunning={onRunning}
+          />
+        )}
+      </HoldLoad>
     </Session>
   );
 }
