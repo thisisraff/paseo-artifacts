@@ -4,7 +4,7 @@ import { starArtifact } from "../shared/gallery-marks";
 import { usePaseo, useRpc, useSettings, useWorkspaces, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { formatSchema, listArchived } from "../shared/library";
 
@@ -19,6 +19,7 @@ import { type Card, galleryBatch, listGallery, loadingNotice, recent, resultCoun
 import { useGallerySearch } from "./use-gallery-search";
 import { GalleryCard } from "./gallery";
 import { duplicateDetails } from "./artifact-labels";
+import { cardId, merged, newestFirst, type Shown } from "../shared/one-library";
 
 const lastWorkspace = defineSettings({
   id: "library",
@@ -34,6 +35,21 @@ const lastWorkspace = defineSettings({
 // Paseo remounts screens when switching between compact and wide layouts.
 const openBrief = new WeakMap<ReturnType<typeof libraryDrafts>, string>();
 
+// The other computers in this app. Without them this is one computer's Library.
+export type Others = {
+  // This computer, unless its cards are filtered out.
+  mine?: Shown["computer"];
+  cards: Shown[];
+  titles: boolean;
+  // The header already says why there may be nothing here.
+  quiet: boolean;
+  header: ReactNode;
+  // Its own cards after a finished read, and the workspaces that couldn't be read.
+  report: (cards: Card[], seen: number, missing: string[]) => void;
+  refresh: () => void;
+  open: (card: Shown) => void;
+};
+
 export function Library({
   host,
   layout,
@@ -43,7 +59,9 @@ export function Library({
   params,
   drafts,
   navigation,
+  others,
 }: PluginScreenProps & {
+  others?: Others;
   drafts: ReturnType<typeof libraryDrafts>;
   open: OpenStudio;
   beforeChat: (id: string) => void;
@@ -131,9 +149,20 @@ export function Library({
   const loading = archived.isFetching || workspaces.isFetching || isFetching || hasNextPage;
   // Archived cards can arrive before the first workspace batch, which then counts as more.
   const more = !!hasNextPage || (isFetching && !artifacts.data);
-  const notice = loadingNotice({ cards: cards.length, fetching: loading, more });
+  const shown: (Card & Partial<Shown>)[] = others
+    ? [...(others.mine ? merged([{ ...others.mine, cards }]) : []), ...others.cards].sort(newestFirst)
+    : cards;
+  const notice = loadingNotice({ cards: shown.length, fetching: loading, more });
+  const report = others?.report;
+  const { dataUpdatedAt } = artifacts;
+  const finished = !loading && !artifacts.isError && !workspaces.isError;
+  useEffect(() => {
+    if (finished)
+      report?.(cards.filter((card) => !card.archive), dataUpdatedAt, unavailable.map((row) => row.id));
+  }, [finished, report, cards, dataUpdatedAt, unavailable]);
   const empty =
     web &&
+    !others &&
     !cards.length &&
     !loading &&
     !unavailable.length &&
@@ -147,10 +176,11 @@ export function Library({
   const find = useGallerySearch(
     drafts,
     host.id,
-    cards,
-    loading || (!width && cards.length > 0),
+    shown,
+    loading || (!width && shown.length > 0),
     Math.max(artifacts.dataUpdatedAt, archived.dataUpdatedAt),
     !!card || creating || firstVisit,
+    others?.titles,
   );
   const { items, limit, preview, show } = find;
   const details = duplicateDetails(items, now);
@@ -159,6 +189,7 @@ export function Library({
     void workspaces.refetch();
     void archived.refetch();
     if (options.length) void artifacts.refetch();
+    others?.refresh();
     setNow(Date.now());
   };
   const star = useRpc(starArtifact);
@@ -286,7 +317,7 @@ export function Library({
         maxLength={256}
         autoCorrect={false}
         returnKeyType="search"
-        placeholder="Search artifacts"
+        placeholder={others?.titles ? "Search titles" : "Search artifacts"}
         placeholderTextColor={colors.foregroundMuted}
         style={{ ...text, flex: 1, minWidth: 0 }}
       />
@@ -447,6 +478,7 @@ export function Library({
             {!compact && <Text style={muted}>Refresh</Text>}
           </Pressable>
         </View>
+        {others?.header}
         {archive?.warnings.filter((message) => message !== starError).map((message) => (
           <Text key={message} accessibilityRole="alert" style={muted}>
             {message}
@@ -484,6 +516,7 @@ export function Library({
           !artifacts.isError &&
           !unavailable.length &&
           !items.length &&
+          (find.active || !others?.quiet) &&
           (find.updated ? (
             <Pressable accessibilityRole="button" onPress={find.toggleUpdated}>
               <Text style={text}>No updated artifacts here. Clear Updated</Text>
@@ -500,9 +533,11 @@ export function Library({
           ) : (
             <Text style={muted}>
               {find.stars
-                ? web
+                ? web && (!others || others.mine)
                   ? "No starred artifacts yet. Select a star in Recent to save an artifact here."
                   : "No starred artifacts yet."
+                : others && !others.mine
+                ? "No artifacts here yet."
                 : options.length
                   ? web
                     ? "No artifacts yet. Choose New artifact to get started."
@@ -522,7 +557,7 @@ export function Library({
           >
             {items.slice(0, limit).map((item) => (
               <GalleryCard
-                key={JSON.stringify([item.archive?.project, item.id, item.type, item.key])}
+                key={cardId(item)}
                 item={item}
                 detail={details.get(item)}
                 hit={find.hit(item)}
@@ -541,6 +576,7 @@ export function Library({
                 onOpen={() => {
                   if (item.archive) return manage(item);
                   setCreating(false);
+                  if (item.computer && item.computer.id !== host.id) return others?.open(item as Shown);
                   navigation?.openWorkspace({ workspaceId: item.id });
                   open(item.id, fileTarget(item.type, item.key));
                 }}
@@ -569,7 +605,7 @@ export function Library({
       {form}
       {web && (
         <QuickLook
-          items={items.filter(item => !item.archive?.damage)}
+          items={items.filter(item => !item.archive?.damage && (!item.computer || item.computer.id === host.id))}
           selected={preview}
           select={show}
           theme={theme}
