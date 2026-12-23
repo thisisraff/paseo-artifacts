@@ -218,7 +218,7 @@ test("only full Preview relays a trusted Escape with its own one-run key", async
   assert.deepEqual(messages, []);
   keydown({ key: "Escape", isTrusted: true });
   assert.deepEqual(messages, ["exit-token"]);
-  assert.doesNotMatch(interactiveDocument("<main>test</main>", "poster"), /keydown/);
+  assert.doesNotMatch(interactiveDocument("<main>test</main>", "poster"), /Escape/);
 });
 
 test("a live board reruns the restored source even when that revision has a still", async () => {
@@ -226,4 +226,58 @@ test("a live board reruns the restored source even when that revision has a stil
   assert.equal(playbackPhase(false, false, true), "starting");
   assert.equal(playbackPhase(false, false, false), "checking");
   assert.equal(playbackPhase(false, true, true), "stopped");
+});
+
+test("a still waits for a chart to finish, not for a page at rest, and never holds a user's change", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // As chart libraries do: wait 0.4 s, then draw one attribute per frame for 1.5 s.
+  const chart = `<svg><rect height="0"/></svg><script>
+    const bar=document.querySelector("rect");let start;
+    requestAnimationFrame(function step(now){
+      const at=now-(start??=now)-400;
+      if(at>=0)bar.setAttribute("height",Math.round(Math.min(1,at/1500)*160));
+      if(at<1500)requestAnimationFrame(step);
+    })</script>`;
+  const button = `<button style="position:fixed;inset:0">Before</button><script>
+    document.querySelector("button").onpointerdown=e=>{e.target.textContent="After"}</script>`;
+  const spinner = "<style>@keyframes r{to{rotate:1turn}}p{animation:r 1s infinite}</style><p>Busy</p>";
+  const endless = "<script>(function f(){document.body.dataset.at=performance.now();requestAnimationFrame(f)})()</script>";
+  async function capture(body: string, press = false) {
+    const page = await browser!.newPage();
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body style='margin:0'></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    const shot = page.evaluate<{ ms: number; html: string }>(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      let loaded = 0;
+      frame.sandbox.add("allow-scripts");
+      frame.onload = () => { loaded = performance.now(); document.title = "loaded"; };
+      addEventListener("message", ({ data }) => done({ ms: performance.now() - loaded, html: data.html }));
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+    if (press) {
+      await page.waitForFunction("document.title === 'loaded'");
+      await page.waitForTimeout(500);
+      await page.mouse.click(50, 50);
+    }
+    return shot;
+  }
+  const [finished, rest, busy, never, pressed] = await Promise.all([
+    capture(chart), capture("<p>Plain</p>"), capture(spinner), capture(endless), capture(button + chart, true),
+  ]);
+  assert.match(finished.html, /height="160"/);
+  // Relative, so a slow machine doesn't fail it.
+  assert.ok(rest.ms < finished.ms / 2, `at rest ${rest.ms} ms, chart ${finished.ms} ms`);
+  assert.ok(busy.ms < finished.ms / 2, `endless animation ${busy.ms} ms`);
+  assert.ok(never.ms >= 2400, `never settles ${never.ms} ms`);
+  assert.match(pressed.html, />Before</);
 });
