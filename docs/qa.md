@@ -74,25 +74,28 @@ Both show as pictures in Preview, Quick look and archived copies, on desktop, we
 
 A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
 
-Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
+Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached in time, Paseo’s own renderer shows the block, with “Couldn’t reach the drawing service.” and **Try again**.
+
+A diagram never shrinks below 80% of its size, so its labels stay readable. Narrow the pane and a wide one, such as a Gantt chart, scrolls sideways. An SVG is always shown whole.
 
 Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
 
 The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
 - HTML inside `<foreignObject>`.
-- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. `rgb()` and `hsl()` take numbers, `%` and `deg`, with commas or spaces. `turn`, `rad`, `grad` and `none` are refused.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages in a CSS `transform`.
-- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes set in CSS.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box: fill-box` in a picture that turns or scales something, and sizes set in CSS.
 - Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text.
-- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji.
+- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji. Flags, skin tones and other joined emoji are drawn only in a label of their own, and keycaps such as 1️⃣ not at all.
+- An animation from `opacity: 0` whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, or is an `<animate>` element.
 
 These look different without a notice:
 
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour.
-- Animations are left out. The picture shows each shape without them.
+- A CSS animation with `forwards` or `both` is drawn as it ends. Others, and `<animate>` elements, are left out, and the picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - Pictures from other addresses are left out, because nothing is fetched.
 

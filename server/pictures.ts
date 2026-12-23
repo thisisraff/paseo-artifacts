@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { decodeHTMLStrict } from "entities";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { documentId, pictureBlocks, svgImage, type drawPicture as rpc, type Picture } from "../shared/pictures";
+import { documentId, pictureBlocks, smallest, svgImage, type drawPicture as rpc, type Picture } from "../shared/pictures";
 import { DocumentError, sourceRevision } from "./files";
 // Paseo compiles the server to one file, where even import() is parsed at every start. As bytes,
 // these cost a start little until the first picture.
@@ -99,8 +99,9 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const invalid = refused(kind, "Check that the SVG is complete and valid.");
   if (!image) return invalid;
   const { width, height } = image;
-  // Twice the size it has in Preview, which is at most 760 px across, and 4 million pixels.
-  const scale = Math.min(2, 1520 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
+  // Twice the size it has in Preview, and 4 million pixels.
+  const shown = Math.max(760, smallest(kind, width));
+  const scale = Math.min(2, (2 * shown) / width, 8000 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
   const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg" });
   if (!result) return refused(kind, slow);
   if (result.missing) return refused(kind, "Artifacts has no font for: " + result.missing);

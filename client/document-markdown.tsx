@@ -4,7 +4,7 @@ import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { documentId, documentParts, drawPicture, pictureLimit, type Picture } from "../shared/pictures";
+import { documentId, documentParts, drawPicture, pictureLimit, smallest, type Picture } from "../shared/pictures";
 
 // Paseo's Markdown, with Mermaid and SVG blocks as the same pictures Export puts in Word.
 export function DocumentMarkdown({ children, theme }: { children: string; theme: PluginTheme }) {
@@ -40,7 +40,8 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
     refetchOnWindowFocus: false,
   });
   // The computer can't be asked. Paseo's own renderer may still draw a diagram.
-  if (isError) return <Markdown>{props.text}</Markdown>;
+  if (isError && !isFetching)
+    return <Undrawn {...props} reason="Couldn’t reach the drawing service." retry={() => void refetch()} />;
   if (!data || ("again" in data && isFetching))
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 13 }}>
@@ -49,6 +50,7 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
     );
   if ("reason" in data) return <Undrawn {...props} reason={data.reason} retry={data.again ? () => void refetch() : undefined} />;
   const { png, width, height, title } = data;
+  const minWidth = smallest(picture.kind, width);
   const uri = "data:image/png;base64," + png;
   // White in both themes, because most pictures are drawn for a light page.
   return (
@@ -59,11 +61,13 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
       }}
     >
       {Platform.OS === "web" ? (
-        <img src={uri} alt={title} style={{ display: "block", width: "100%", height: "auto" }} />
+        <div style={{ overflowX: "auto" }}>
+          <img src={uri} alt={title} style={{ display: "block", width: "100%", minWidth, height: "auto" }} />
+        </div>
       ) : (
         <View accessible accessibilityRole="image" accessibilityLabel={title}>
           <HtmlFrame
-            html={`<style>body{margin:0;background:#fff}img{display:block;width:100%}</style><img src="${uri}">`}
+            html={`<style>body{margin:0;background:#fff}img{display:block;width:100%;min-width:${minWidth}px}</style><img src="${uri}">`}
             height={Math.min(height, 600)}
             autoHeight={{ min: 1, max: 4000 }}
           />

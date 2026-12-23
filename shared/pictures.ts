@@ -5,6 +5,9 @@ import { z } from "zod";
 // A document shows this many different pictures, in Preview and in Word.
 export const pictureLimit = 100;
 export type Picture = { kind: "mermaid" | "svg"; source: string };
+// The narrowest Preview shows one. A diagram's smallest labels are 11 px, and stay about 9. A picture's
+// can be any size, so it is always shown whole.
+export const smallest = (kind: Picture["kind"], width: number) => (kind === "mermaid" ? Math.round(width * 0.8) : 0);
 // Draws or refuses one picture. The ID ties together the pictures of one document.
 export const drawPicture = defineRpc({
   name: "artifacts.document.picture",
