@@ -4044,6 +4044,30 @@ async function pinnedAsk(t: TestContext) {
   };
 }
 
+test("a pin sent again after a lost reply is saved once", async (t) => {
+  const f = await pinnedAsk(t);
+  const pin = { kind: "pin", board: "trips", element: "title", u: 0, v: 0, text: "Shorter", draft: "one" };
+  const saved = async () => (await f.pins()).map((p: { pin: number; text: string }) => [p.pin, p.text]);
+  const before = (await f.view(f.key)).revision;
+  await f.write(pin);
+  // The studio repeats it with the revision it now sees, or the person does with the old one.
+  await f.write(pin);
+  await f.feedback(f.key, pin, before);
+  assert.deepEqual(await saved(), [[1, "Shorter"]]);
+  // They may change the words before they try again.
+  await f.write({ ...pin, text: "Much shorter" });
+  assert.deepEqual(await saved(), [[1, "Much shorter"]]);
+  // The same words in a new pin are a new pin.
+  await f.write({ ...pin, draft: "two" });
+  assert.deepEqual(await saved(), [[1, "Much shorter"], [2, "Shorter"]]);
+  // Once the agent has it, other words can't replace it unseen.
+  const { id } = await f.prepare();
+  await f.open();
+  await f.read.execute({ request: id }, f.context);
+  await assert.rejects(f.write({ ...pin, text: "Longer" }));
+  assert.deepEqual(await saved(), [[1, "Much shorter"], [2, "Shorter"]]);
+});
+
 test("pins changed after Ask reach the attachment, which goes when none are left", async (t) => {
   const f = await pinnedAsk(t);
   await f.add("title", "Shorter");

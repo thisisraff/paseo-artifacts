@@ -128,6 +128,18 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     }
     return { start, end: i };
   }
+  // Only the name's own part of const a = 1, b = 2.
+  function declarator(start: number, name: number): Range {
+    const range = statement(start);
+    for (let i = start + 1; i < range.end; i++) {
+      i = elementAt.get(i)?.end ?? Math.max(i, pair.get(i) ?? i);
+      // Types have commas too, but no name is declared after those.
+      if (text(i) !== "," || !(isDeclaration(tokens[i + 1]) || /^[{[]$/.test(text(i + 1)))) continue;
+      if (i > name) return { start: range.start, end: i - 1 };
+      range.start = i + 1;
+    }
+    return range;
+  }
   // From a function's name or its opening parenthesis to the end of its body.
   function definition(start: number): Range {
     let i = start;
@@ -165,7 +177,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     }
     let start = text(name + 1) === "=>" ? name : origin(name);
     if (start < 0 || text(start) === "import") return [];
-    if (/^(const|let|var)$/.test(text(start))) return [statement(start)];
+    if (/^(const|let|var)$/.test(text(start))) return [declarator(start, name)];
     const found: Range[] = [];
     let component = text(start - 2) === "function" ? text(start - 1) : "";
     while (/^(async|function)$/.test(text(start - 1))) start--;
@@ -203,7 +215,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       uses: all.flatMap((range) => {
         const variable = /^(const|let|var)$/.test(text(range.start));
         const name = text(range.start + (variable ? 1 : 0));
-        return !own.includes(range) && !elementAt.has(range.start) && (variable || /^(function|\*|class)$/.test(text(range.start - 1))) && /^[\w$]+$/.test(name)
+        return !own.includes(range) && !elementAt.has(range.start) && (variable || /^(function|\*|class|,)$/.test(text(range.start - 1))) && /^[\w$]+$/.test(name)
           ? [{ name, ...lines(range) }]
           : [];
       }),

@@ -2,11 +2,16 @@
 // person comments. Loaded before the App, so its listeners come first. shared/app-pins.ts reads
 // what this sends.
 export function inspectApp(send) {
+  // App code can replace these later, so keep the browser's own.
+  const { stopImmediatePropagation, preventDefault } = Event.prototype;
+  const { apply } = Reflect;
   let commenting = false;
   let watching = false;
   let last = "";
   let frame = 0;
   let hovered;
+  // Parts that Tab reaches only while the person comments, such as charts.
+  const reachable = new Set();
   const cursor = new CSSStyleSheet();
   cursor.replaceSync("*{cursor:crosshair!important}");
 
@@ -26,6 +31,10 @@ export function inspectApp(send) {
       // shortcut: of blocks that share an ID only the first counts, until IDs are checked when saving.
       if (!id || id.length > 120 || seen.has(id) || !width || !height || !el.checkVisibility({ visibilityProperty: true })) continue;
       seen.add(id);
+      if (commenting && el.tabIndex < 0 && !el.hasAttribute("tabindex")) {
+        el.setAttribute("tabindex", "0");
+        reachable.add(el);
+      }
       blocks.push({ element: id, tag: el.localName.slice(0, 64), left, top, width, height });
       if (blocks.length === 500) break;
     }
@@ -72,18 +81,20 @@ export function inspectApp(send) {
   const pointer = "pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave click dblclick auxclick contextmenu dragstart submit";
   for (const type of pointer.split(" "))
     addEventListener(type, (event) => {
-      if (!commenting) return;
-      event.stopImmediatePropagation();
-      if (type !== "pointerdown") event.preventDefault();
+      // The App's own events are not the person's.
+      if (!commenting || !event.isTrusted) return;
+      apply(stopImmediatePropagation, event, []);
+      if (type !== "pointerdown") apply(preventDefault, event, []);
       if (type === "pointermove") hover(event.target);
       if (type === "click") pick(event.target, event.clientX, event.clientY);
     }, true);
   document.addEventListener("mouseleave", () => commenting && hover());
+  addEventListener("focusin", (event) => commenting && hover(event.target), true);
   for (const type of ["keydown", "keyup", "keypress"])
     addEventListener(type, (event) => {
-      if (!commenting || event.key === "Tab") return;
-      event.stopImmediatePropagation();
-      event.preventDefault();
+      if (!commenting || !event.isTrusted || event.key === "Tab") return;
+      apply(stopImmediatePropagation, event, []);
+      apply(preventDefault, event, []);
       if (type !== "keydown") return;
       if (event.key === "Escape") send({ type: "app-exit" }, "*");
       if (event.key === "Enter") {
@@ -96,6 +107,10 @@ export function inspectApp(send) {
     if (message.type === "app-inspect") {
       commenting = message.commenting === true;
       hovered = undefined;
+      if (!commenting) {
+        for (const el of reachable) el.removeAttribute("tabindex");
+        reachable.clear();
+      }
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== cursor).concat(commenting ? cursor : []);
       watch(commenting || message.watching === true);
     }

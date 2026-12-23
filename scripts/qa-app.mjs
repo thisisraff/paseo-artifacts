@@ -739,6 +739,43 @@ try {
     await page.getByRole("button", { name: /Half a thought.*Unsaved/ }).waitFor();
     return "every control fits at 420 px, and the draft is still there";
   });
+  await check("a pin whose reply is lost is saved once", async () => {
+    // A page of its own, so the counts below stay about the studio's page.
+    const other = await page.context().browser().newPage();
+    let calls = 0;
+    let lost;
+    await other.routeWebSocket(/.*/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((m) => {
+        const text = String(m);
+        if (text.includes('"artifacts.feedback"') && !calls++) lost = JSON.parse(text).message.requestId;
+        server.send(m);
+      });
+      server.onMessage((m) => {
+        if (!lost || !String(m).includes(lost)) return ws.send(m);
+        const payload = { requestId: lost, requestType: "plugin.rpc.invoke.request", error: "Request timed out" };
+        lost = undefined;
+        ws.send(JSON.stringify({ type: "session", message: { type: "rpc_error", payload } }));
+      });
+    });
+    const manifest = join(saved["Pinned app"].file, "../design.json");
+    const pins = async () => JSON.parse(await readFile(manifest, "utf8")).pins.map((p) => p.text);
+    const before = await pins();
+    await other.goto(url);
+    await allow(other, 1);
+    await other.getByRole("button", { name: "Artifacts", exact: true }).first().click();
+    await other.getByRole("button", { name: /^App Pinned app/ }).first().click();
+    await other.getByRole("button", { name: "Comment", exact: true }).click();
+    await other.getByText("Click a part to pin it.").waitFor();
+    await other.frameLocator('[data-testid="interactive-preview"]').locator('[data-art-id="kpi-sales"]').click();
+    await other.getByLabel("Pin comment").fill("Only once");
+    await other.keyboard.press("Enter");
+    await other.getByLabel("Pin comment").waitFor({ state: "detached" });
+    await other.getByRole("button", { name: "Pins, 3", exact: true }).waitFor();
+    assert.deepEqual(await pins(), [...before, "Only once"]);
+    await other.close();
+    return `${calls} calls, one pin`;
+  });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {
     assert.equal(runtimes, loads);

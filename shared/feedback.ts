@@ -24,7 +24,11 @@ export const anchor = selection.extend({
   // What an App's block showed when it was pinned. Its source may hold none of those words.
   seen: z.string().max(180).optional(),
 });
-const note = anchor.extend({ text: z.string().trim().min(1).max(2000) });
+const note = anchor.extend({
+  text: z.string().trim().min(1).max(2000),
+  // Made once per new pin, so one that is sent again after a lost reply isn't saved twice.
+  draft: z.string().max(64).optional(),
+});
 export const pinSchema = note.extend({
   pin: z.number().int().positive(),
   undone: z.boolean().optional(),

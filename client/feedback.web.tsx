@@ -325,6 +325,7 @@ export function useFeedback(
       const save = (revision: string) => post({ workspaceId, key, action, revision });
       await save(revision).catch(async (error) => {
         // An agent that just finished leaves a newer file. A new pin fits that one too, if its element is still there.
+        // Or only the reply was lost. The pin's draft keeps it from being saved twice.
         const latest = action.kind === "pin" ? await props.refresh() : undefined;
         if (!latest || latest === revision) throw error;
         return save(latest);
@@ -413,7 +414,7 @@ export function useFeedback(
       show({ kind: "write", hint: "Add or cancel this pin first." });
       return;
     }
-    update((old) => ({ ...old, target: next, comment: { ...next, text: "" } }));
+    update((old) => ({ ...old, target: next, comment: { ...next, text: "", draft: Math.random().toString(36).slice(2) } }));
     show({ kind: "write" });
   }
 

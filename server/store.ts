@@ -549,13 +549,18 @@ export function updatePins(
   root: string,
   key: string,
   project: string,
-  action: FeedbackAction | Receipt | Resolution | { kind: "end"; id: string; published: boolean },
+  asked: FeedbackAction | Receipt | Resolution | { kind: "end"; id: string; published: boolean },
   expected?: string,
 ) {
   return serialize(root, key, async () => {
     const state = await checked(root, key);
-    if (expected && state.revision !== expected) throw new ChangedDesign();
     const pins = (state.design.pins ??= []);
+    // The reply to this pin was lost, so it came again.
+    const again = asked.kind === "pin" && asked.draft ? asked : undefined;
+    const twin = again && pins.find((p) => p.draft === again.draft);
+    if (twin && twin.text === again.text) return [];
+    const action = twin ? { kind: "amend" as const, pin: twin.pin, text: again.text } : asked;
+    if (expected && state.revision !== expected) throw new ChangedDesign();
     const targetHash = await targetHashes(state, pins);
     const unchanged: Pin[] = [];
     if (action.kind === "pin") {

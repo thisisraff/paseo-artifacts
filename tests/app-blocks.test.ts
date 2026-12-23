@@ -68,6 +68,23 @@ test("a block changes with its own code and whatever in the file draws it, and w
   assert.deepEqual(await changed("  return (\n", "  // The page.\n  return (\n\n"), []);
 });
 
+test("names declared together count one by one", async () => {
+  const source = `const tea = [1, 2], cups: Map<string, number> = new Map([["a", 1]]), { left, right } = { left: 1, right: 2 };
+export default () => <main>
+  <p data-art-id="tea">{tea.length}</p><p data-art-id="cups">{cups.size}</p><p data-art-id="left">{left}</p>
+</main>;`;
+  const ids = ["tea", "cups", "left"];
+  const before = (await appBlocks(source, ids))!;
+  const changed = async (find: string, replace: string) => {
+    const after = (await appBlocks(source.replace(find, replace), ids))!;
+    return ids.filter((id) => before[id]!.hash !== after[id]!.hash);
+  };
+  assert.deepEqual(await changed("[1, 2]", "[1, 3]"), ["tea"]);
+  assert.deepEqual(await changed('["a", 1]', '["a", 2]'), ["cups"]);
+  assert.deepEqual(await changed("left: 1", "left: 4"), ["left"]);
+  assert.deepEqual(ids.map((id) => before[id]!.uses.map((use) => use.name)), [["tea"], ["cups"], []]);
+});
+
 test("a block's place in the source comes with the names it uses", async () => {
   const { trend, "kpi-revenue": kpi, gone } = (await appBlocks(app, ["trend", "kpi-revenue", "gone"]))!;
   assert.deepEqual(trend!.lines, [{ line: 24, endLine: 24 }]);
