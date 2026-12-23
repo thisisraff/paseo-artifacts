@@ -376,3 +376,52 @@ test("a board that never settles still gets regular stills while its data keeps 
     stills(endless, 100).then((s) => ["faster than a still settles", s] as const),
   ])))) assert.ok(seen.length >= 2, `${name}: ${seen.length} stills`);
 });
+
+test("a still taken at its deadline shows the reply that came just before it", async (t) => {
+  const { chromium } = await import("playwright-core");
+  const { interactiveDocument } = await import("../client/frame");
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // A slider saves every 150 ms, then once more `at` ms after its first save. The page draws
+  // each reply 30 ms later. It asks for the last one itself, so timers outside it don't matter.
+  async function last(at: number) {
+    const page = await browser!.newPage();
+    await page.route("http://still.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+    await page.goto("http://still.test/");
+    const html = interactiveDocument(`<html><body><p>0</p><script>
+      let first=0;
+      addEventListener("message",({data})=>{
+        setTimeout(()=>{document.querySelector("p").textContent=data.id},30);
+        if(first)return;
+        first=performance.now();
+        const ask=()=>performance.now()-first<${at}?setTimeout(ask,0):parent.postMessage("again","*");
+        setTimeout(ask,1400);
+      })</script></body></html>`, "one");
+    return page.evaluate<{ seen: number; shown: number }>(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      let id = 0, still;
+      const reply = () => frame.contentWindow.postMessage({ type: "artifact-data", id: ++id }, "*");
+      frame.sandbox.add("allow-scripts");
+      addEventListener("message", ({ data }) => {
+        if (data === "again") {
+          reply();
+          setTimeout(() => done(still), 700);
+        }
+        if (data.type === "artifact-poster")
+          still = { seen: data.seen, shown: +/<p>(\\d+)/.exec(data.html)[1] };
+      });
+      frame.onload = () => { for (let i = 0; i < 10; i++) setTimeout(reply, 500 + i * 150); };
+      frame.srcdoc = ${JSON.stringify(html)};
+      document.body.append(frame);
+    })`);
+  }
+  // The deadline is 1500 ms after the first save.
+  const times = Array.from({ length: 13 }, (_, i) => 1460 + i * 4);
+  const stills = await Promise.all(times.map(last));
+  assert.deepEqual(stills.map((s) => s.shown), stills.map((s) => s.seen));
+});

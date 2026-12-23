@@ -100,7 +100,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       if(!timer)until=changed+limit;
       observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
       clearTimeout(timer);
-      timer=setTimeout(settle,Math.min(220,until-changed));
+      timer=setTimeout(settle,Math.max(50,Math.min(220,until-changed)));
     };
     const press=event=>{if(event.isTrusted)take();};
     addEventListener("load",()=>{
