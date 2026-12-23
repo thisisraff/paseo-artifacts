@@ -130,7 +130,6 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 - The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
 - Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
 - The frame keeps the same sandbox and network policy as other interactive boards. Only one runs at a time, and none runs while its tab is hidden.
-- A still needs two changes first. The capture runs 220 ms after load, before Recharts’ entry animations end (0.4 s for bars, 1.5 s for lines, 1.9 s for pies). Board validation also refuses the backslashes in Tailwind class rules such as `.py-2\.5`.
 
 ### Errors
 

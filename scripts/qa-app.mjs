@@ -252,6 +252,23 @@ try {
     assert.equal(await card.getByText("Needs a fix").count(), 0);
     return "still without the mark";
   });
+  await check("a Tailwind chart gets a still of its finished bars", async () => {
+    await open("Ferry app");
+    await frame.locator(".recharts-bar-rectangle").first().waitFor();
+    // Longer than the wait for a still, and nothing is pressed meanwhile.
+    await page.waitForTimeout(3000);
+    const bars = await frame.locator(".recharts-bar-rectangle path").evaluateAll((all) => all.map((bar) => bar.getAttribute("d")));
+    assert.equal(bars.length, 7);
+    await library();
+    const src = await page.getByRole("button", { name: /^Design Ferry app/ }).getByTestId("artifact-snapshot").getAttribute("src");
+    // The image writes line breaks inside a path as entities.
+    const flat = (text) => text.replace(/&#(10|xA);|\s/gi, "");
+    const still = flat(decodeURIComponent(src));
+    assert.deepEqual(bars.filter((path) => !still.includes(flat(path))), [], "bars the still shows at another height");
+    assert.match(still, /\.py-2\\\.5/);
+    await shot("library-chart");
+    return "all 7 bars at full height, with Tailwind's escaped class names";
+  });
   await check("source that doesn't compile keeps the last working version running", async () => {
     await open("Budget app");
     await frame.getByText("Lisbon budget").waitFor();
