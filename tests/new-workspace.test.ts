@@ -43,6 +43,7 @@ async function host(t: TestContext) {
         });
         return { agent: self };
       },
+      waitForFinish: async () => ({ status: self.status === "running" ? "timeout" : "idle" }),
       archive: async () => void (self.archivedAt = "2026-12-19"),
       setMetadata: async (patch: object) => {
         Object.assign(metadata, patch);

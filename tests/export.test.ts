@@ -140,6 +140,45 @@ test("unsupported content and unsafe image references produce visible warnings",
   );
 });
 
+test("text, headings, lists and rules right after a table get normal spacing above", async (t) => {
+  const table = "| Stop |\n| --- |\n| Museum |";
+  const { run, output } = await setup(
+    t,
+    ["Before", table, "After", "Later", table, "## Next", table, "- Item", table, "---", "End"].join("\n\n"),
+  );
+  assert.equal((await run()).status, "exported");
+  const xml = strFromU8(unzipSync(await readFile(output))["word/document.xml"]);
+  const after = xml.split("</w:tbl>").slice(1).map((part) => part.slice(0, part.indexOf("</w:pPr>")));
+  assert.equal(after.length, 4);
+  for (const paragraph of after) assert.match(paragraph, /<w:spacing [^>]*w:before="140"/);
+  assert.equal(xml.match(/w:before="140"/g)?.length, 4, "other paragraphs keep their spacing");
+});
+test("tables in a row stay separate, also in lists and quotes, with the usual space between them", async (t) => {
+  const table = "| Stop |\n| --- |\n| Museum |";
+  const inside = (prefix: string, first: string) =>
+    [first, "", ...[table, "", table].join("\n").split("\n").map((line) => prefix + line)].join("\n");
+  const { run, output } = await setup(
+    t,
+    [table, table, table, "Text", inside("  ", "- Item"), "Text", inside("> ", "> Quote\n>"), "Text", table, "End"].join("\n\n"),
+  );
+  assert.equal((await run()).status, "exported");
+  const xml = strFromU8(unzipSync(await readFile(output))["word/document.xml"]);
+  assert.equal(xml.match(/<w:tbl>/g)?.length, 8);
+  // Word joins tables with nothing between them into one.
+  assert.doesNotMatch(xml, /<\/w:tbl><w:tbl>/);
+  const separators = xml.match(/<\/w:tbl><w:p>(?:(?!<w:t[ >]).)*?<\/w:p><w:tbl>/g) ?? [];
+  assert.equal(separators.length, 4, "only between tables");
+  for (const separator of separators)
+    assert.match(separator, /<w:spacing w:after="0" w:before="0" w:line="140" w:lineRule="exact"\/>/);
+});
+test("a Mermaid block warns that its diagram isn't exported, and other code doesn't", async (t) => {
+  const { run, output } = await setup(t, "# Flow\n\n- Step\n\n  ```Mermaid\n  graph TD; A-->B\n  ```");
+  assert.deepEqual((await run()).warnings, ["Mermaid diagrams aren't exported yet."]);
+  assert.match(strFromU8(unzipSync(await readFile(output))["word/document.xml"]), /graph TD; A--&gt;B/);
+  const plain = await setup(t, "# Plain\n\n```js\nconst mermaid = 1;\n```");
+  assert.deepEqual((await plain.run()).warnings, []);
+});
+
 test("Word uses native document structure, stable relationships and embedded image bytes", async (t) => {
   const { run, output } = await setup(
     t,

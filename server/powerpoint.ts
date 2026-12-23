@@ -7,7 +7,10 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 // in the final ZIP pass to avoid multiple full-deck base64 copies in JSZip.
 const pixel =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-export async function powerpoint(title: string, slides: { image: Uint8Array; notes?: string }[]) {
+export async function powerpoint(
+  title: string,
+  slides: { image: Uint8Array; title?: string; notes?: string }[],
+) {
   if (
     !slides.length ||
     slides.length > slideLimit ||
@@ -18,9 +21,11 @@ export async function powerpoint(title: string, slides: { image: Uint8Array; not
   deck.layout = "LAYOUT_WIDE";
   deck.title = title;
   deck.author = "Paseo Artifacts";
-  for (const { notes } of slides) {
+  for (const [index, { title, notes }] of slides.entries()) {
     const slide = deck.addSlide();
-    slide.addImage({ data: pixel, x: 0, y: 0, w: "100%", h: "100%" });
+    // PptxGenJS escapes altText.
+    const altText = title || "Slide " + (index + 1);
+    slide.addImage({ data: pixel, x: 0, y: 0, w: "100%", h: "100%", altText });
     slide.addNotes(notes ?? "");
   }
   const raw = await deck.write({ outputType: "uint8array" });

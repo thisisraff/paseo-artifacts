@@ -8,7 +8,7 @@ import { sourceRevision } from "../server/files";
 import { formatSchema, formatKeys, storedFormat, type Format } from "../shared/library";
 import { operations } from "../server/formats";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, readdir, writeFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -55,7 +55,12 @@ async function setup(t: TestContext, sharedDirectory?: string, agentId = "agent"
       await open({ reason: "refresh", cwd: directory });
       return { agent };
     },
-    setMetadata: async (value: object) => Object.assign(agent.metadata, value),
+    setMetadata: async (value: object): Promise<unknown> => {
+      Object.assign(agent.metadata, value);
+      for (const [name, v] of Object.entries(agent.metadata)) if (v === null) Reflect.deleteProperty(agent.metadata, name);
+      return agent.metadata;
+    },
+    waitForFinish: async () => ({ status: agent.status === "running" ? "timeout" : "idle" }),
     send: async (text: string, opts: { attachments?: (typeof attachments)[number] }) => {
       attachments.push(opts.attachments ?? []);
       messages.push(text);
@@ -465,6 +470,267 @@ test("a failed creation names its cause and the next step", async (t) => {
     reason: "This workspace isn’t available. It may have been archived or removed. Choose another workspace, then retry.",
   });
   assert.deepEqual(f.messages, []);
+});
+
+test("a brief to a chat Paseo hasn't loaded arrives once, and one that won't open says so", async (t) => {
+  for (const format of ["document", "spreadsheet", "slides"] as const) {
+    const f = await setup(t);
+    // The flag outlives the question when Paseo stops while a chat waits for permission.
+    Object.assign(f.agent, { status: "closed", attentionReason: "permission", pendingPermissions: [] });
+    const reload = f.agent.reload;
+    f.agent.reload = async () => Promise.reject(Error("Session unavailable"));
+    const create = () =>
+      f.handlers["artifacts.create"]({ workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format });
+    assert.deepEqual(await create(), {
+      status: "failed",
+      reason: "This chat couldn’t be opened. Open it in Paseo to check it, or choose New chat, then retry.",
+    });
+    assert.deepEqual(f.messages, []);
+    f.agent.reload = async () => {
+      f.agent.status = "idle";
+      return reload();
+    };
+    assert.equal((await create()).status, "created");
+    assert.deepEqual(f.messages, ["Ferry times"]);
+    assert.equal(f.created(), 0);
+  }
+});
+
+// A message to an unloaded chat: it says closed while it loads, and its metadata can't be written
+// until then. For a moment after that it looks idle, but the message is on its way.
+async function loadingChat(t: TestContext, format: Format = "document") {
+  const f = await openedDocument(t);
+  const { initialize, publish } = await import("../server/store");
+  const design = await initialize(f.directory, "Saturday");
+  await publish(f.directory, design, page("Lunch"), undefined, screen);
+  f.reload(); // A restart: no chat's tools are known.
+  const { setMetadata, waitForFinish, reload } = f.agent;
+  const chat = { ...f, design, reloads: 0, loaded: () => {}, finished: () => {} };
+  f.agent.status = "closed";
+  Object.assign(f.agent.metadata, { "paseo-artifacts.enabled": true, "paseo-artifacts.format": format });
+  await mkdir(join(f.directory, "artifacts/spreadsheets"), { recursive: true });
+  await f.session({ metadata: { ...f.agent.metadata }, cwd: f.directory });
+  const load = new Promise<void>((resolve) => (chat.loaded = resolve)).then(() => void (f.agent.status = "idle"));
+  f.agent.setMetadata = async (value) => (await load, setMetadata(value));
+  f.agent.waitForFinish = async () => {
+    if (f.agent.status === "closed") return { status: "idle" };
+    f.agent.status = "running";
+    f.agent.lastUserMessageAt = "2026-12-19T10:00:00Z";
+    return { status: "timeout" };
+  };
+  chat.finished = () => Object.assign(f.agent, { status: "idle", setMetadata, waitForFinish });
+  f.agent.reload = async () => {
+    chat.reloads++;
+    return reload();
+  };
+  return chat;
+}
+
+test("Ask leaves a chat alone while a message is loading it, and works once that's done", async (t) => {
+  const f = await loadingChat(t);
+  const before = { ...f.agent.metadata };
+  const ask = () => f.ask(f.design, { board: "trips", element: "trips" });
+  const refused = assert.rejects(ask(), /Wait for this chat to finish\./);
+  setTimeout(f.loaded, 20);
+  await refused;
+  assert.equal(f.reloads, 0);
+  assert.deepEqual(f.agent.metadata, before, "the chat still opens with the tools it has");
+  f.finished();
+  await ask();
+  assert.equal(f.reloads, 1);
+});
+
+test("a brief to a chat that a message is loading is refused, then arrives once", async (t) => {
+  const f = await loadingChat(t);
+  const before = { ...f.agent.metadata };
+  const sent = f.messages.length;
+  const create = () =>
+    f.handlers["artifacts.create"]({
+      workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format: "slides", key: "9b0e0c0a-58c1-4d0b-9f43-0d6f0f1d2a11",
+    });
+  setTimeout(f.loaded, 20);
+  // The other message arriving must not pass for this brief.
+  assert.deepEqual(await create(), {
+    status: "failed",
+    reason: "This chat is busy with another turn. Wait for it to finish or choose New chat, then retry.",
+  });
+  assert.equal(f.reloads, 0);
+  assert.equal(f.messages.length, sent);
+  const { "paseo-artifacts.briefs": briefs, ...after } = f.agent.metadata as Record<string, unknown>;
+  assert.deepEqual(briefs ?? [], []);
+  assert.deepEqual(after, before);
+  f.finished();
+  assert.equal((await create()).status, "created");
+  assert.equal((await create()).status, "created");
+  assert.deepEqual(f.messages.slice(sent), ["Ferry times"]);
+  assert.equal(f.reloads, 1);
+});
+
+// The chat already has the new artifact's tools, so nothing here needs a reload.
+for (const format of formatSchema.options)
+  for (const short of [false, true])
+    test(`a ${format} brief is never mixed up with a ${short ? "short " : ""}message loading a chat that has its tools`, async (t) => {
+      const f = await loadingChat(t, format);
+      const sent = f.messages.length;
+      const create = () =>
+        f.handlers["artifacts.create"]({
+          workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format, key: "9b0e0c0a-58c1-4d0b-9f43-0d6f0f1d2a12",
+        });
+      const { waitForFinish } = f.agent;
+      if (short)
+        f.agent.waitForFinish = async () => {
+          if ((await waitForFinish()).status === "timeout") await f.finish("completed");
+          f.finished();
+          return { status: "idle" };
+        };
+      setTimeout(f.loaded, 20);
+      let made = await create();
+      if (!short) {
+        assert.deepEqual(made, {
+          status: "failed",
+          reason: "This chat is busy with another turn. Wait for it to finish or choose New chat, then retry.",
+        });
+        assert.equal(f.messages.length, sent);
+        await f.finish("completed");
+        f.finished();
+        made = await create();
+      }
+      assert.equal(made.status, "created");
+      assert.deepEqual(f.messages.slice(sent), ["Ferry times"]);
+      assert.equal(f.reloads, 0);
+      // The other message's turn didn't end this job, so the agent can still save.
+      if (format === "document") {
+        const [write] = (await f.open())!;
+        const saved = await write.execute(write.input.parse({ markdown: "# Ferries" }), f.context);
+        assert.ok(!saved.isError, saved.text);
+      } else if (format === "spreadsheet") {
+        const sheet = await f.handlers["artifacts.spreadsheet"]({ workspaceId: "studio", key: made.key, fromRow: 1, toRow: 2 });
+        assert.deepEqual(sheet.agents, [f.agent.id]);
+      } else assert.equal((await f.view(made.key)).status, "working");
+    });
+
+test("a document Ask waits for a message loading the chat, whose turn would end it", async (t) => {
+  const f = await loadingChat(t);
+  setTimeout(f.loaded, 20);
+  await assert.rejects(f.askDoc(f.key, f.doc.revision, 0, 8), /Wait for this chat to finish\./);
+  await f.finish("completed");
+  f.finished();
+  const { id } = await f.askDoc(f.key, f.doc.revision, 0, 8);
+  const read = (await f.open())!.find((tool) => tool.name === "paseo_artifacts_read_document")!;
+  const result = await read.execute({ request: id }, f.context);
+  assert.ok(!result.isError, result.text);
+  assert.equal(f.reloads, 0);
+});
+
+// A message sent while Artifacts reloads the chat: its turn starts as soon as the chat is back.
+function messageDuringReload(f: Awaited<ReturnType<typeof setup>>, short: boolean) {
+  const { reload, waitForFinish } = f.agent;
+  f.agent.reload = async () => {
+    const result = await reload();
+    f.agent.lastUserMessageAt = "2026-12-19T10:00:00Z";
+    f.agent.waitForFinish = async () => {
+      f.agent.status = "running";
+      if (!short) return { status: "timeout" };
+      await f.finish("completed");
+      return { status: "idle" };
+    };
+    return result;
+  };
+  return async () => {
+    if (!short) await f.finish("completed");
+    Object.assign(f.agent, { reload, waitForFinish });
+  };
+}
+
+for (const format of formatSchema.options)
+  for (const short of [false, true])
+    test(`a ${short ? "short " : ""}message sent while a chat reloads for a ${format} brief doesn't end that brief`, async (t) => {
+      const f = await setup(t);
+      await mkdir(join(f.directory, "artifacts/spreadsheets"), { recursive: true });
+      const done = messageDuringReload(f, short);
+      const create = () =>
+        f.handlers["artifacts.create"]({
+          workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format, key: "9b0e0c0a-58c1-4d0b-9f43-0d6f0f1d2a14",
+        });
+      let made = await create();
+      await done();
+      if (!short) {
+        assert.deepEqual(made, {
+          status: "failed",
+          reason: "This chat is busy with another turn. Wait for it to finish or choose New chat, then retry.",
+        });
+        assert.deepEqual(f.messages, []);
+        assert.deepEqual(await f.library(), []);
+        made = await create();
+      }
+      assert.equal(made.status, "created");
+      assert.deepEqual(f.messages, ["Ferry times"]);
+      if (format === "document") {
+        const [write] = (await f.open())!;
+        const saved = await write.execute(write.input.parse({ markdown: "# Ferries" }), f.context);
+        assert.ok(!saved.isError, saved.text);
+      } else if (format === "spreadsheet") {
+        const sheet = await f.handlers["artifacts.spreadsheet"]({ workspaceId: "studio", key: made.key, fromRow: 1, toRow: 2 });
+        assert.deepEqual(sheet.agents, [f.agent.id]);
+      } else assert.equal((await f.view(made.key)).status, "working");
+    });
+
+test("a message sent while a document Ask reloads the chat doesn't end that Ask", async (t) => {
+  for (const short of [false, true]) {
+    const f = await openedDocument(t);
+    f.reload();
+    const done = messageDuringReload(f, short);
+    const ask = () => f.askDoc(f.key, f.doc.revision, 0, 8);
+    if (!short) await assert.rejects(ask(), /Wait for this chat to finish\./);
+    let item = short ? await ask() : null;
+    await done();
+    item ??= await ask();
+    const read = (await f.open())!.find((tool) => tool.name === "paseo_artifacts_read_document")!;
+    const result = await read.execute({ request: item.id }, f.context);
+    assert.ok(!result.isError, result.text);
+  }
+});
+
+test("a message that arrives while a brief is being set up keeps its turn, and the chat its format", async (t) => {
+  const f = await openedDocument(t);
+  f.reload();
+  const before = { ...f.agent.metadata };
+  const sent = f.messages.length;
+  let checks = 0;
+  f.agent.waitForFinish = async () => {
+    if (!checks++) return { status: "idle" };
+    f.agent.lastUserMessageAt = "2026-12-19T10:00:00Z";
+    return { status: "timeout" };
+  };
+  const made = await f.handlers["artifacts.create"]({
+    workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format: "slides", key: "9b0e0c0a-58c1-4d0b-9f43-0d6f0f1d2a13",
+  });
+  assert.match(made.reason, /^This chat is busy/);
+  assert.equal(f.messages.length, sent);
+  assert.deepEqual(f.agent.metadata, { ...before, "paseo-artifacts.briefs": [] });
+  assert.deepEqual((await f.library()).filter((item: { type: string }) => item.type === formatSchema.enum.design), []);
+});
+
+test("a load that never ends stops Ask and Create without a reload", async (t) => {
+  const f = await loadingChat(t);
+  const sent = f.messages.length;
+  f.agent.setMetadata = async () => Promise.reject(Error("Timeout waiting for message (60000ms)"));
+  await assert.rejects(f.ask(f.design, { board: "trips", element: "trips" }), /Timeout/);
+  assert.deepEqual(
+    await f.handlers["artifacts.create"]({ workspaceId: "studio", agentId: f.agent.id, brief: "Ferry times", format: "slides" }),
+    { status: "failed", reason: "This chat couldn’t be opened. Open it in Paseo to check it, or choose New chat, then retry." },
+  );
+  assert.equal(f.reloads, 0);
+  assert.equal(f.messages.length, sent);
+});
+
+test("a new chat that closes before its brief still names the provider", async (t) => {
+  const f = await setup(t);
+  f.agent.send = async () => {
+    f.agent.status = "closed";
+    throw Error("provider failed");
+  };
+  assert.match((await f.start()).reason, /^Claude isn’t available\./);
 });
 
 test("only one brief can own an agent turn and another workspace cannot write its board", async (t) => {
@@ -1566,6 +1832,8 @@ test("a rejected spreadsheet send leaves no empty sheet", async (t) => {
   };
   assert.equal((await f.sheet()).status, "failed");
   assert.deepEqual(await readdir(join(f.directory, "artifacts/spreadsheets")), []);
+  const history = join(home, "plugin-data/paseo-artifacts", sourceRevision(f.directory));
+  assert.deepEqual(await readdir(history).catch(() => []), [], "and no history");
   assert.deepEqual(await f.listed(), []);
 });
 
@@ -1848,8 +2116,50 @@ test("pending documents have a readable title and Ask rejects a stale or invalid
   const doc = await f.readDocument(key);
   await assert.rejects(f.askDoc(doc.key, doc.revision, 1, packing.length + 1));
   await assert.rejects(f.askDoc(doc.key, "e".repeat(64), 0, 4));
-  f.agent.status = "closed";
-  await assert.rejects(f.askDoc(doc.key, doc.revision, 0, 4));
+});
+
+test("Ask loads a chat Paseo hasn't opened since a restart, sends nothing, and refuses chats it can't use", async (t) => {
+  for (const document of [false, true]) {
+    const f = await setup(t);
+    const { initialize, publish } = await import("../server/store");
+    let ask: () => Promise<{ text: string }>;
+    if (!document) {
+      const key = await initialize(f.directory, "Saturday");
+      await publish(f.directory, key, page("Lunch"), undefined, screen);
+      ask = () => f.ask(key, { board: "trips", element: "trips" });
+    } else {
+      await writeFile(join(await documentRoot(f.directory, true), "gear.md"), "# Gear\n");
+      const doc = await f.readDocument("gear.md");
+      ask = () => f.askDoc("gear.md", doc.revision, 0, 4);
+    }
+    const usable = { ...f.agent };
+    const refuse = async (state: object) => {
+      Object.assign(f.agent, state);
+      await assert.rejects(ask(), /Choose an (available|idle) chat/, JSON.stringify(state));
+      Object.assign(f.agent, usable, { archivedAt: undefined });
+    };
+    for (const status of ["idle", "closed"]) {
+      await refuse({ status, archivedAt: "2026-12-18T10:00:00Z" });
+      await refuse({ status, workspaceId: "elsewhere" });
+      await refuse({ status, current: () => ({ background: true }) });
+    }
+    await refuse({ status: "error" });
+    // Paseo answers null for a deleted chat, and its handle then has no fields.
+    await refuse({ refresh: async () => null, status: null, workspaceId: null });
+
+    let tools: string[] | undefined;
+    f.agent.status = "closed";
+    f.agent.reload = async () => Promise.reject(Error("Session unavailable"));
+    await assert.rejects(ask(), /Session unavailable/);
+    f.agent.reload = async () => {
+      tools = (await f.open({ reason: "refresh" }))?.map((tool) => tool.name);
+      f.agent.status = "idle";
+      return { agent: f.agent };
+    };
+    assert.ok((await ask()).text);
+    assert.ok(tools?.includes(document ? "paseo_artifacts_read_document" : "paseo_artifacts_patch"));
+    assert.deepEqual(f.messages, []);
+  }
 });
 
 test("interactive rendering requires a screen opt-in on creation and each rewrite", async (t) => {
@@ -3123,8 +3433,14 @@ test("Slides create one design and patch only its manifest. Ask distinguishes a 
   f.agent.activeTurn = { turnId: "busy", startedAt: null };
   await assert.rejects(f.ask(key, target), /Wait for this chat to finish/);
   f.agent.activeTurn = null;
-  Object.assign(f.agent, { attentionReason: "permission" });
+  Object.assign(f.agent, { attentionReason: "permission", pendingPermissions: [{ id: "run" }] });
   await assert.rejects(f.ask(key, target), /Wait for this chat to finish/);
+  // A restart drops the question but keeps the flag, also once the chat is loaded again.
+  Object.assign(f.agent, { pendingPermissions: [] });
+  for (const status of ["closed", "idle"]) {
+    f.agent.status = status;
+    await f.ask(key, target);
+  }
   Object.assign(f.agent, { attentionReason: null });
   const whole = await f.ask(key, target);
   assert.equal((f.agent.metadata as Record<string, unknown>)["paseo-artifacts.format"], "slides");
@@ -3423,6 +3739,47 @@ test("a studio read before a queued brief starts doesn't end it", async (t) => {
   assert.ok(!result.isError, result.text);
   await f.finish("completed");
   assert.equal((await f.readDocument(second.key)).status, "ready");
+});
+
+test("a sheet belongs to the chat its brief came from, whoever edits it later", async (t) => {
+  const f = await setup(t);
+  const { quickLook } = await import("../server/quick-look");
+  const { key } = await f.sheet();
+  const view = () => f.handlers["artifacts.spreadsheet"]({ workspaceId: "studio", key, fromRow: 1, toRow: 10 });
+  const look = async () => {
+    const card = (await gallery(f.directory, f.directory)).find((item) => item.key === key)!;
+    return quickLook({ ...card, artifactId: card.artifactId!, root: f.directory, project: f.directory }, false);
+  };
+  assert.equal((await view()).agentId, f.agent.id, "before its first edit, so a restart can't lose it");
+  assert.equal((await look()).owner, f.agent.id);
+  const edit = async (agent: string | undefined, cell: string) => {
+    const { revision: base } = await view();
+    if (!agent)
+      return f.handlers["artifacts.spreadsheet.edit"]({ workspaceId: "studio", key, base, sheet: "Sheet1", cell, input: "Tram" });
+    const tool = (await f.open({ cwd: f.directory }))!.find((tool) => tool.name === "paseo_artifacts_edit_spreadsheet")!;
+    const result = await tool.execute(
+      tool.input.parse({ key, base, title: "Lisbon", ops: [{ op: "set", sheet: "Sheet1", cell, values: [["Ferry"]] }] }),
+      { ...f.context, agent: { ...f.context.agent, id: agent } },
+    );
+    assert.ok(!result.isError, result.text);
+  };
+  await edit(f.agent.id, "A1");
+  assert.equal((await view()).title, "Lisbon", "the first edit still names it");
+  assert.equal((await look()).compare, false, "the empty sheet isn't a version to compare");
+  await edit("another-chat", "A2");
+  await edit(undefined, "A3");
+  assert.equal((await view()).agentId, f.agent.id);
+  assert.equal((await look()).owner, f.agent.id);
+  assert.equal((await look()).compare, true);
+  // The chat ID is private to this computer: never in the workspace, so never in Git or an export.
+  await f.handlers["artifacts.spreadsheet.export"]({ workspaceId: "studio", key });
+  const dir = join(f.directory, "artifacts/spreadsheets", key);
+  const { unzipSync, strFromU8 } = await import("fflate");
+  for (const name of await readdir(dir)) {
+    const bytes = await readFile(join(dir, name));
+    const parts = name.endsWith(".xlsx") ? Object.values(unzipSync(bytes)).map((part) => strFromU8(part)) : [bytes.toString()];
+    assert.ok(parts.every((part) => !/another-chat|documentAgent|"agent"/.test(part)), name);
+  }
 });
 
 test("a sheet's own brief counts as the agent editing it from the start", async (t) => {

@@ -108,7 +108,17 @@ test("available chat lookup only reads a linked agent snapshot in the same works
   assert.equal((await linkedChat(paseo, source, "guide")).agentId, undefined);
   ref.workspaceId = "one";
   ref.status = "closed";
-  assert.equal((await linkedChat(paseo, source, "guide")).reason, "Original agent unavailable");
+  assert.equal((await linkedChat(paseo, source, "guide")).agentId, "guide", "not loaded since a restart");
+  assert.equal((await linkedChat(paseo, source, "guide")).reason, undefined);
+  const unavailable = async (state: object) => {
+    const gone = { agents: { ref: () => ({ ...ref, ...state }) } } as unknown as typeof paseo;
+    const { agentId, reason } = await linkedChat(gone, source, "guide");
+    assert.deepEqual([agentId, reason], [undefined, "Original agent unavailable"]);
+  };
+  await unavailable({ archivedAt: "2026-12-18T10:00:00Z" });
+  await unavailable({ refresh: async () => null });
+  await unavailable({ refresh: async () => Promise.reject(Error("offline")) });
+  await unavailable({ status: "error" });
 });
 
 test("static stills keep both hashes outside the interactive cache, recover from damage and delete with their copy", async () => {

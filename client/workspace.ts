@@ -3,7 +3,8 @@ import { documentName, documentRequest } from "../shared/document";
 import { formatSchema, type Format } from "../shared/library";
 import { anchor } from "../shared/feedback";
 import { editSchema } from "../shared/edit";
-import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
+import { useAgents, usePaseo, type PluginWorkspaceLayout } from "@getpaseo/plugin/client";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 
 const key = z.string().regex(/^[a-z0-9][a-z0-9-]{0,95}$/);
@@ -383,9 +384,48 @@ export function documentStatus(s: { busy: boolean; conflict: boolean; draft: boo
   if (s.draft) return "Unsaved";
   return s.editing ? "Agent editing…" : "Saved";
 }
-// Ask goes to the linked or chosen chat. Without one, a workspace's only chat needs no choice.
-export function askChat(agents: readonly { id: string }[], preferred: string | undefined) {
-  return agents.find((a) => a.id === preferred)?.id ?? (agents.length === 1 ? agents[0]!.id : undefined);
+// "closed" is a chat Paseo hasn't loaded, such as after a restart. Archived chats aren't listed.
+export function canAsk(
+  chat: { workspaceId: string; background: boolean; status: string },
+  workspaceId: string,
+) {
+  return chat.workspaceId === workspaceId && !chat.background && chat.status !== "error";
+}
+// The list fills in gradually, so only the daemon can say a missing chat is really gone.
+export async function chatGone(
+  paseo: Pick<ReturnType<typeof usePaseo>, "agents">,
+  workspaceId: string,
+  id: string,
+) {
+  const chat = paseo.agents.ref(id);
+  return !(await chat.refresh()) || !!chat.archivedAt || chat.workspaceId !== workspaceId;
+}
+// Ask goes to the linked or chosen chat. Once that is gone, a workspace's only chat needs no choice.
+export function askChat(
+  agents: readonly { id: string }[],
+  preferred: string | undefined,
+  gone = !preferred,
+) {
+  return (
+    agents.find((a) => a.id === preferred)?.id ??
+    (gone && agents.length === 1 ? agents[0]!.id : undefined)
+  );
+}
+export const unsureChat = {
+  title: "The original chat isn’t available right now.",
+  detail: "Open it in Paseo, then Ask again. Or choose another chat.",
+};
+export function useAskChat(workspaceId: string, preferred: string | undefined) {
+  const paseo = usePaseo();
+  const agents = useAgents({ where: (a) => canAsk(a, workspaceId) });
+  const missing = !!preferred && !agents.some((a) => a.id === preferred);
+  const { data: gone = !preferred } = useQuery({
+    queryKey: ["paseo-artifacts", "chat-gone", workspaceId, preferred],
+    queryFn: () => chatGone(paseo, workspaceId, preferred!),
+    enabled: missing,
+    retry: false,
+  });
+  return { agents, agentId: askChat(agents, preferred, gone), unsure: missing && !gone };
 }
 export function chatPane(tabs: readonly { id: string; panelId: string; paneId: string | null }[]) {
   const studio = tabs.find((t) => t.panelId === "paseo-artifacts/" + panel.id);

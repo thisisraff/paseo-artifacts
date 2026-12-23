@@ -139,18 +139,20 @@ function inspectPackage(bytes: Buffer, name: string) {
       );
     },
   });
+  // Tag patterns here run before the engine checks the XML. They stop at the next "<", so many
+  // unclosed tags can't make each one scan the whole file.
   const xml = (name: string) => strFromU8(parts[name]);
   const workbook = xml("xl/workbook.xml");
   const date1904 = /\bdate1904=["'](?:true|1)["']/i.test(workbook);
   const rels = new Map<string, string>();
   for (const [tag] of xml("xl/_rels/workbook.xml.rels").matchAll(
-    /<(?:\w+:)?Relationship\s[^>]*>/g,
+    /<(?:\w+:)?Relationship\s[^<>]*>/g,
   )) {
     const target = attr(tag, "Target"),
       id = attr(tag, "Id");
     if (id && target) rels.set(id, target.startsWith("/") ? target.slice(1) : "xl/" + target);
   }
-  const paths = Array.from(workbook.matchAll(/<(?:\w+:)?sheet\s[^>]*>/g), ([tag]) =>
+  const paths = Array.from(workbook.matchAll(/<(?:\w+:)?sheet\s[^<>]*>/g), ([tag]) =>
     rels.get(attr(tag, "r:id")!),
   );
   if (!paths.length || paths.length > 64 || paths.some((path) => !path || !parts[path]))
@@ -168,7 +170,7 @@ function inspectPackage(bytes: Buffer, name: string) {
   if (/\bstate=["'](?:very)?hidden["']/i.test(workbook))
     warnings.push("Hidden sheets are visible in the copy.");
   if (
-    sheets.some((sheet) => /<(?:\w+:)?(?:row|col)\s[^>]*\bhidden=["'](?:1|true)["']/i.test(sheet))
+    sheets.some((sheet) => /<(?:\w+:)?(?:row|col)\s[^<>]*\bhidden=["'](?:1|true)["']/i.test(sheet))
   )
     warnings.push("Hidden rows or columns are visible in the copy.");
   return { sheets, date1904, warnings };
@@ -220,6 +222,8 @@ function excelSheet(model: Model, s: number, name: string, xml: string, date1904
     size += Buffer.byteLength(input) + col.length + 5;
     if (size + height > sheetLimit) throw tooLarge(name);
     const { num_fmt: format, quote_prefix } = model.getCellStyle(s, row, column).style;
+    // Excel's own limit. Stop before any pattern reads a longer one; the manifest schema refuses it.
+    if (format.length > 255) return { info: { ...info, cellFormats: { [ref]: format } }, text: "" };
     const type = model.getCellType(s, row, column);
     if (format.toLowerCase() !== "general") {
       (info.cellFormats ??= {})[ref] = format;
@@ -311,12 +315,13 @@ export async function importSpreadsheet(
   project: string,
   path: string,
   signal?: AbortSignal,
+  owner?: string,
 ) {
   const name = basename(path);
   const bytes = importKind(name)
     ? await inputBytes(root, path, sheetLimit, signal)
     : await inputBytes(root, path, packageLimit, signal, packageTooLarge);
-  return importBytes(root, project, name, bytes, signal);
+  return importBytes(root, project, name, bytes, signal, owner);
 }
 
 // The agent tool reads a workspace file; New artifact uploads the bytes. Both import here.
@@ -326,6 +331,7 @@ export async function importBytes(
   name: string,
   bytes: Buffer,
   signal?: AbortSignal,
+  owner?: string,
 ) {
   name = basename(name);
   const isCsv = importKind(name);
@@ -348,7 +354,7 @@ export async function importBytes(
   signal?.throwIfAborted();
   const dir = await spreadsheetFolder(root, key, true);
   try {
-    await commit(dir, project, root, artifactId, "create", {}, files, undefined, undefined, {
+    await commit(dir, project, root, artifactId, "create", {}, files, undefined, { owner }, {
       name,
       digest: createHash("sha256").update(bytes).digest("hex"),
     });

@@ -31,11 +31,15 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   const head = entries.at(-1);
   const outside = head && head.after !== version(current);
   // Generation completion and pin delivery aren't new artwork. Ignore the
-  // empty design scaffold and keep an agent's batched screen edits together.
+  // empty design or sheet scaffold and keep an agent's batched screen edits together.
+  // An imported sheet is also created, but with content.
+  const created = item.type === "spreadsheet" && entries.find((e) => e.kind === "create");
+  const scaffold =
+    created && Object.entries(await history!.files(created.after)).every(([name, value]) => name === "spreadsheet.json" || !value);
   const changes = entries.filter(
     (e) =>
       !["agent-feedback", "feedback"].includes(e.kind) &&
-      !(item.type === "design" && e.kind === "create"),
+      !((item.type === "design" || scaffold) && e.kind === "create"),
   );
   const latest = changes.at(-1);
   const prior = outside
@@ -97,7 +101,6 @@ export async function linkedChat(
     if (
       !(await ref.refresh()) ||
       ref.archivedAt ||
-      ref.status === "closed" ||
       ref.status === "error"
     )
       return unavailable;

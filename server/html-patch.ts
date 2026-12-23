@@ -46,6 +46,36 @@ export function sourceElement(html: string, element: string) {
   return find(document);
 }
 
+// A slide titled with one of its headings is named after it, so the title follows that heading's
+// edits. Any other title was chosen for the slide and stays.
+export function followHeading(title: string, before: string, after: string) {
+  const text = (node: Tree.Node): string =>
+    node.nodeName === "br"
+      ? " "
+      : "value" in node
+        ? node.value
+        : "childNodes" in node
+          ? node.childNodes.map(text).join("")
+          : "";
+  const plain = (value: string) => value.replace(/\s+/g, " ").trim();
+  function headings(node: Tree.Node): { id?: string; text: string }[] {
+    if ("tagName" in node && /^h[1-6]$/.test(node.tagName))
+      return [{ id: node.attrs.find((a) => a.name === "data-art-id")?.value, text: plain(text(node)) }];
+    return "childNodes" in node ? node.childNodes.flatMap(headings) : [];
+  }
+  const old = headings(parse(before));
+  const at = old.findIndex((h) => h.text.toLowerCase() === plain(title).toLowerCase());
+  if (at < 0) return title;
+  const next = headings(parse(after));
+  const { id, text: own } = old[at];
+  if (next.some((h) => h.text === own)) return title;
+  // Without an ID only its place tells which heading it was, and that holds while none come or go.
+  // A heading that was already on the page has only moved there.
+  const placed = next.length === old.length && !old.some((h) => h.text === next[at].text);
+  const heading = id ? next.find((h) => h.id === id) : placed ? next[at] : undefined;
+  return heading?.text.slice(0, 120).trim() || title;
+}
+
 export function patchPage(
   html: string,
   edit: Extract<Edit, { element: string }>,

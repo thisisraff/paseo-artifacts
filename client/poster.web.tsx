@@ -3,21 +3,8 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { posterChanged, readPoster, type Snapshot } from "../shared/poster";
 import type { PosterRef, PickerProps } from "./canvas-types";
+import { still } from "./still.web";
 import { stillFit } from "./still-fit";
-
-// Serialize validated HTML in a detached document with no browsing context.
-// SVG image mode cannot run code, follow links or fetch nested resources.
-// Unlike even a script-disabled iframe, an image cannot retain a hung renderer.
-export function still({ html, width, height }: Snapshot) {
-  const doc = document.implementation.createHTMLDocument("");
-  doc.documentElement.innerHTML = html;
-  const body = new XMLSerializer().serializeToString(doc.documentElement);
-  // A board's svg rules for icons also match this outer image. Keep the
-  // viewport fixed while leaving every SVG inside the board untouched.
-  const style = `all:initial!important;display:block!important;width:${width}px!important;height:${height}px!important`;
-  const svg = `<svg style="${style}" xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject width="${width}" height="${height}">${body}</foreignObject></svg>`;
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-}
 
 export function usePoster(address: PosterRef, revision?: string) {
   const { hostId, ...file } = address;
@@ -48,18 +35,34 @@ export function Poster({
 }) {
   const { data, isFetchedAfterMount, isError } = usePoster(address, revision);
   if (!isFetchedAfterMount || !data || isError) return children ?? null;
-  return <StillImage height={height} capture={data} />;
+  return <StillImage height={height} capture={data}>{children}</StillImage>;
 }
 
 // Chromium resolves viewport units (including Lisbon's 100dvh) and media
 // queries against the CSS size of the SVG image, even with a viewBox. Lay
 // out at capture size and scale only the final image, including on resize.
-export function StillImage({ height, capture }: { height: number | string; capture: Snapshot }) {
-  const src = useMemo(() => still(capture), [capture]);
+// The children stand in for a page whose still can't be made: one page must not take its screen down.
+export function StillImage({
+  height,
+  capture,
+  children,
+}: {
+  height: number | string;
+  capture: Snapshot;
+  children: React.ReactNode;
+}) {
+  const src = useMemo(() => {
+    try {
+      return still(capture);
+    } catch {
+      return null;
+    }
+  }, [capture]);
   const image = useRef<HTMLImageElement>(null);
   const { width: sourceWidth, height: sourceHeight } = capture;
   useLayoutEffect(() => {
-    const el = image.current!;
+    const el = image.current;
+    if (!el) return;
     const box = el.parentElement!;
     const observer = new ResizeObserver(([entry]) => {
       const { x, y, width, height } = stillFit(
@@ -72,7 +75,8 @@ export function StillImage({ height, capture }: { height: number | string; captu
     });
     observer.observe(box);
     return () => observer.disconnect();
-  }, [sourceWidth, sourceHeight]);
+  }, [sourceWidth, sourceHeight, src]);
+  if (!src) return <>{children}</>;
   return (
     <span
       style={{

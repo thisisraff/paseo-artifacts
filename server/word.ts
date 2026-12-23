@@ -89,6 +89,8 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
       (token.type === "text" && !token.tokens && /\[\^[^[\]\r\n]+\]/.test(token.raw))
     )
       warnings.add("Footnotes aren't exported yet.");
+    if (token.type === "code" && /^mermaid(?:\s|$)/i.test(token.lang ?? ""))
+      warnings.add("Mermaid diagrams aren't exported yet.");
     if (token.type === "text" && /\$\$|\$(?!\s)[^$\n]*[^\s$]\$(?!\d)|\\\(|\\\[/.test(token.raw))
       warnings.add("Math notation is unsupported and is shown as text.");
     if (++count > 50000)
@@ -203,6 +205,9 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
       }
       rows.push(new TableRow({ ...(i === 0 ? { tableHeader: true } : {}), children: cells }));
     }
+    // Word joins adjacent tables into one. This empty line is as high as the usual space after a table.
+    if (children.at(-1) instanceof Table)
+      children.push(new Paragraph({ spacing: { before: 0, after: 0, line: 140, lineRule: "exact" } }));
     children.push(
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
@@ -215,6 +220,7 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
     // Number only the first paragraph of each item. Continuations keep its indent.
     let first = reference;
     let checkbox = "";
+    const afterTable = () => (children.at(-1) instanceof Table ? { before: 140 } : {});
     const para = (runs: ParagraphChild[], heading?: (typeof headings)[number]) => {
       const left = depth * 420 + quote * 360;
       children.push(
@@ -224,7 +230,7 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
           ...(first ? { numbering: { reference: first, level: depth - 1 } } : {}),
           ...(left ? { indent: { left, hanging: first ? 300 : 0 } } : {}),
           ...(quote ? { border: { left: rule } } : {}),
-          spacing: { after: depth ? 70 : 140 },
+          spacing: { ...afterTable(), after: depth ? 70 : 140 },
         }),
       );
       first = undefined;
@@ -284,7 +290,7 @@ export async function wordFile(markdown: string, picture: (href: string) => Prom
           checkbox = token.checked ? "☒ " : "☐ ";
           break;
         case "hr":
-          children.push(new Paragraph({ border: { bottom: rule } }));
+          children.push(new Paragraph({ border: { bottom: rule }, spacing: afterTable() }));
           break;
         default:
           warnings.add(

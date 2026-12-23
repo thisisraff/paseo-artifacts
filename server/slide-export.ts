@@ -98,7 +98,11 @@ async function finish(paseo: Paseo, upload: Upload) {
   await destination(path);
   const bytes = await powerpoint(
     deck.title,
-    deck.boards.map(({ notes }, index) => ({ notes, image: images[index] })),
+    deck.boards.map(({ title, notes }, index) => ({
+      title: title?.replace(new RegExp(invalidXML, "gu"), "").trim(),
+      notes,
+      image: images[index],
+    })),
   );
   const temp = join(dir, ".tmp-" + randomUUID());
   return serialize(root, key, async () => {

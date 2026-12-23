@@ -137,6 +137,8 @@ type Job = z.infer<typeof binding> & {
   writing?: boolean;
   wrongDesign?: string;
   delivering?: boolean;
+  // The brief hasn't been sent yet, so a turn that ends now belongs to another message.
+  unsent?: boolean;
   // Set from send until its turn is seen to start. Jobs created inside a turn never have it.
   startBy?: number;
   permissions: Map<string, string>;
@@ -164,11 +166,14 @@ type AgentHandle = ReturnType<PluginHandlerContext["paseo"]["agents"]["ref"]>;
 type WorkspaceHandle = ReturnType<PluginHandlerContext["paseo"]["workspaces"]["ref"]>;
 type NewChat = Parameters<WorkspaceHandle["agents"]["create"]>[0];
 const lastMessage = (agent: AgentHandle) => agent.current()?.lastUserMessageAt ?? null;
-async function sendFailure(agent: AgentHandle, provider?: string) {
+async function sendFailure(agent: AgentHandle, provider?: string, existing = false) {
   const live = await agent.refresh().then(
     (found) => (found ? agent : null),
     () => null,
   );
+  // Other chats with the same provider may be fine, and this one's model can't be changed here.
+  if (existing && live?.status === "closed" && !live.archivedAt)
+    return "This chat couldn’t be opened. Open it in Paseo to check it, or choose New chat, then retry.";
   if (live && (live.status === "error" || live.status === "closed" || live.archivedAt))
     return unavailable(live.current()?.provider ?? provider, live.lastError ?? undefined);
   if (live && (live.activeTurn || live.status === "running")) return busy;
@@ -396,14 +401,29 @@ export function registerCreation(server: PluginServerContext) {
   const equipped = new Map<string, Format>();
   type Chat = ReturnType<PluginHandlerContext["paseo"]["agents"]["ref"]>;
   function requireIdle(chat: Chat) {
-    if (chat.activeTurn || chat.status === "running" || chat.current()?.attentionReason === "permission")
-      throw Error("Wait for this chat to finish.");
+    // attentionReason outlives a restart, but the permission question it names doesn't.
+    if (chat.activeTurn || chat.status === "running" || chat.pendingPermissions?.length)
+      throw new Refusal("Wait for this chat to finish.");
+  }
+  // A message sent to an unloaded chat loads it first. Until then the chat says "closed" and nothing
+  // shows the message, but metadata writes queue behind the load, so this repeats a value the chat
+  // already has to wait for it. If Paseo stops queueing them, a reload can interrupt that message,
+  // as it could before this check. So can one in the few milliseconds between the load and the send.
+  async function requireQuiet(chat: Chat) {
+    requireIdle(chat);
+    await chat.setMetadata({ [enabled]: chat.metadata?.[enabled] ?? null });
+    // Answers at once unless a message is on its way or a turn is running.
+    const { status } = await chat.waitForFinish(1000);
+    await chat.refresh();
+    if (status === "timeout") throw new Refusal("Wait for this chat to finish.");
+    requireIdle(chat);
   }
   async function ensureTools(chat: Chat, format: Format) {
-    if (equipped.get(chat.id) === format) return;
     // SDK 0.21.5 attaches tools only on open. reload() interrupts a running turn.
-    await chat.refresh();
-    requireIdle(chat);
+    if (equipped.get(chat.id) !== format) await requireQuiet(chat);
+    if (chat.metadata?.[enabled] !== true || chat.metadata[selectedFormat] !== format)
+      await chat.setMetadata({ [enabled]: true, [selectedFormat]: format });
+    if (equipped.get(chat.id) === format) return;
     try {
       const result = await chat.reload();
       if (!result || equipped.get(chat.id) !== format)
@@ -412,12 +432,6 @@ export function registerCreation(server: PluginServerContext) {
       equipped.delete(chat.id);
       throw error;
     }
-  }
-  async function prepareTools(chat: Chat, format: Format) {
-    if (equipped.get(chat.id) !== format) requireIdle(chat);
-    if (chat.metadata?.[enabled] !== true || chat.metadata[selectedFormat] !== format)
-      await chat.setMetadata({ [enabled]: true, [selectedFormat]: format });
-    await ensureTools(chat, format);
   }
   function startJob(target: z.infer<typeof binding>, revising: boolean) {
     const job: Job = {
@@ -463,7 +477,6 @@ export function registerCreation(server: PluginServerContext) {
       agent.workspaceId !== workspaceId ||
       agent.archivedAt ||
       agent.current()?.background ||
-      agent.status === "closed" ||
       agent.status === "error"
     )
       throw Error("Choose an available chat in this workspace.");
@@ -516,7 +529,7 @@ export function registerCreation(server: PluginServerContext) {
       ...(selected ? { selectedBoard: selected.id } : {}),
       pins: pins.map(({ pin, generation }) => ({ pin, generation })),
     };
-    await prepareTools(agent, current.kind === "deck" ? "slides" : "design");
+    await ensureTools(agent, current.kind === "deck" ? "slides" : "design");
     await agent.setMetadata({ [prepared]: request });
     return attachment(
       id,
@@ -964,12 +977,14 @@ export function registerCreation(server: PluginServerContext) {
       ref.workspaceId !== workspaceId ||
       ref.archivedAt ||
       ref.current()?.background ||
-      ["closed", "error"].includes(ref.status ?? "")
+      ref.status === "error"
     )
       throw Error("Choose an idle chat.");
     requireIdle(ref);
     const request = randomUUID();
-    await prepareTools(ref, "document");
+    await ensureTools(ref, "document");
+    // A document Ask lasts one turn, so the end of another message's turn would end it.
+    await requireQuiet(ref);
     await ref.setMetadata({
       [documentRequest]: { workspaceId, agentId, key, rootId: rootId(root), request },
     });
@@ -1307,7 +1322,8 @@ export function registerCreation(server: PluginServerContext) {
         )
         .catch(() => {});
     }
-    const job = active.get(agent.id);
+    const current = active.get(agent.id);
+    const job = current?.unsent ? undefined : current;
     const request = requestSchema.safeParse(agent.metadata[prepared]).data;
     if (
       request &&
@@ -1524,6 +1540,7 @@ export function registerCreation(server: PluginServerContext) {
       const { root, project } = place;
       const workspaceId = made.workspaceId ?? input.workspaceId!;
       const previous = existing?.metadata?.[linked];
+      const opened = { [enabled]: existing?.metadata?.[enabled] ?? null, [selectedFormat]: existing?.metadata?.[selectedFormat] ?? null };
       const after = lastMessage(agent);
       const sent = briefsSchema.parse(existing?.metadata?.[briefs]).filter(({ id }) => id !== messageId);
       const key = begun?.key ?? (scope?.start.mode === "copy"
@@ -1531,8 +1548,7 @@ export function registerCreation(server: PluginServerContext) {
         : await operation.initialize(root, title, project, agent.id, format === "slides" ? "deck" : undefined));
       const target = { format: storedFormat(format), agentId: agent.id, workspaceId, key, rootId: rootId(root) };
       const job = startJob(target, false);
-      job.delivering = true;
-      if (format === "spreadsheet") touch(agent, key);
+      job.delivering = job.unsent = true;
       rememberBrief(root, key, brief, agent, scope?.start.mode === "reference" ? scope.origin : undefined);
       if (format === "document") job.documentTitle = title;
       try {
@@ -1542,9 +1558,15 @@ export function registerCreation(server: PluginServerContext) {
           [linked]: target,
           ...(existing && messageId && { [briefs]: [...sent, { id: messageId, key, after }].slice(-10) }),
         });
-        if (existing) await ensureTools(existing, format);
+        if (existing) {
+          await ensureTools(existing, format);
+          // A message on its way runs first, and the end of its turn would end this job.
+          await requireQuiet(existing);
+        }
         const context = briefContext(key, format);
         context.text = sourceInstructions(job, scope, format, context.text);
+        if (format === "spreadsheet") touch(agent, key);
+        job.unsent = false;
         await agent.send(brief, {
           messageId,
           activeTurnBehavior: "queue",
@@ -1552,9 +1574,9 @@ export function registerCreation(server: PluginServerContext) {
         });
         job.startBy = Date.now() + startLimit;
         job.delivering = false;
-      } catch {
-        const reason = await sendFailure(agent, selection?.provider);
-        if (messageId && lastMessage(agent) !== after && agent.status !== "error" && agent.status !== "closed") {
+      } catch (error) {
+        const reason = error instanceof Refusal ? busy : await sendFailure(agent, selection?.provider, !!existing);
+        if (!job.unsent && messageId && lastMessage(agent) !== after && agent.status !== "error" && agent.status !== "closed") {
           // Only the reply was lost. Sending again would start a second turn.
           job.startBy = Date.now() + startLimit;
           job.delivering = false;
@@ -1573,10 +1595,14 @@ export function registerCreation(server: PluginServerContext) {
             .catch(() => {});
         } else if (target.format === "design")
           await discardInitialized(root, key, project, agent.id).catch(() => false);
-        else if (format === "spreadsheet") await discardSpreadsheet(root, key).catch(() => false);
+        else if (format === "spreadsheet") await discardSpreadsheet(root, key, project).catch(() => false);
         if (previous || messageId)
           await agent
-            .setMetadata({ [linked]: previous ?? null, ...(existing && messageId && { [briefs]: sent }) })
+            .setMetadata({
+              [linked]: previous ?? null,
+              ...(existing && job.unsent && opened),
+              ...(existing && messageId && { [briefs]: sent }),
+            })
             .catch(() => {});
         // A chat this request started, still without a message, would pile up on each retry.
         // sendFailure refreshed it; an unknown state or any message keeps it.

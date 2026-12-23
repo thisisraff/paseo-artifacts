@@ -5,7 +5,7 @@ import { Still as SheetStill } from "./sheet-still";
 import { copySource, deleteNotice, deletedNotice, removalRequest } from "./workspace";
 import { BoardView } from "./board-view";
 import { useQuery, useQueryClient, useMutation, keepPreviousData } from "@tanstack/react-query";
-import { type ComponentType, useState } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 import { Platform, Pressable, ScrollView, View, Text } from "react-native";
 import {
   inspectArchive,
@@ -20,7 +20,7 @@ import {
 import type { Card } from "../shared/gallery";
 import type { Snapshot } from "../shared/poster";
 
-const Still: ComponentType<{ height: string; capture: Snapshot }> | null =
+const Still: ComponentType<{ height: string; capture: Snapshot; children: ReactNode }> | null =
   Platform.OS === "web" ? require("./poster.web").StillImage : null;
 
 export function historySize(bytes?: number) {
@@ -93,11 +93,12 @@ export function ArchivePreview({
         retry={() => void preview.refetch()}
       />
     );
+  const missing = <Text style={muted}>No still available</Text>;
   const picture =
     data.capture && Still ? (
-      <Still height="100%" capture={data.capture} />
+      <Still height="100%" capture={data.capture}>{missing}</Still>
     ) : (
-      <Text style={muted}>No still available</Text>
+      missing
     );
   if (cover) return picture;
   return (

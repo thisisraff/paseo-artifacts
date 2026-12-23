@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown, Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, View, Text } from "react-native";
 import { sourceOf } from "../shared/new-artifact";
 import type { Card } from "../shared/gallery";
@@ -10,7 +10,7 @@ import { displayFormat, formats } from "../shared/library";
 import { inspectVersion } from "../shared/quick-look";
 import type { Snapshot } from "../shared/poster";
 
-const Still: ComponentType<{ height: string; capture: Snapshot }> | null =
+const Still: ComponentType<{ height: string; capture: Snapshot; children: ReactNode }> | null =
   Platform.OS === "web" ? require("./poster.web").StillImage : null;
 const keys:
   | ((
@@ -285,6 +285,7 @@ export function VersionPreview({
 }) {
   const c = theme.colors;
   const muted = { color: c.foregroundMuted, fontSize: theme.fontSize?.sm ?? 13 };
+  const missing = <Text style={{ ...muted, padding: 18 }}>No still available for this board.</Text>;
   return (
     <View
       style={{
@@ -307,9 +308,9 @@ export function VersionPreview({
           )}
         </ScrollView>
       ) : data.capture && Still ? (
-        <Still height="100%" capture={data.capture} />
+        <Still height="100%" capture={data.capture}>{missing}</Still>
       ) : (
-        <Text style={{ ...muted, padding: 18 }}>No still available for this board.</Text>
+        missing
       )}
     </View>
   );
