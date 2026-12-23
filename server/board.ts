@@ -19,15 +19,12 @@ const refuse: Report = (_, fix) => {
 
 function inlineOnly(css: string, node: Element, report: Report) {
   if (css.includes("\\"))
-    return report("css-escape", "Use literal CSS rules without backslash escapes.", node, "a CSS backslash escape");
-  const external = css.match(/@import\b|image-set\s*\(|url\((?!\s*["']?#)/i);
-  if (external)
-    report(
-      "external-asset",
-      "Use inline styles and local SVG fragments only.",
-      node,
-      css.slice(external.index, external.index! + 80),
-    );
+    report("css-escape", "Use literal CSS rules without backslash escapes.", node, "a CSS backslash escape");
+  // Each match takes in the whole address, so an @import or image-set isn't listed again for its url().
+  const external =
+    /@import\b(?:\s*(?:url\([^)]*\)?|"[^"]*"|'[^']*'))?|image-set\s*\((?:[^()]|\([^()]*\))*\)?|url\((?!\s*["']?#)[^)]*\)?/gi;
+  for (const found of new Set(css.match(external)))
+    report("external-asset", "Use inline styles and local SVG fragments only.", node, found);
 }
 
 // Each artboard is self-contained. The host frame also enforces its own CSP.

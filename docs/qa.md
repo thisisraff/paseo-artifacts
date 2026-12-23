@@ -241,7 +241,7 @@ These are the results from December 2026 with Codex, GPT-6 Luna on low effort, i
 | Three logo concepts with pictures, and a poster with a generated picture | Three drawn logos, and the imported picture on a page | `preview-checked`, and true |
 | **New artifact**, **Ask** on a pin, the Library and **Continue in…** | The brief’s design, the changed heading with its pin resolved, and a copy of an archived design | True |
 
-A check proves which revision was drawn. It doesn’t prove that the agent notices every mistake: in these runs one sign-up screen kept two overlapping lines, and one budget had a currency format on the wrong column. An agent that shortens a text can also drop a line you added without saying so, although it’s told to name what it left out. Look at the result yourself, including the spreadsheets, which the agent can’t see.
+A check proves which revision was drawn. It doesn’t prove that the agent notices every mistake: in these runs one sign-up screen kept two overlapping lines, and one budget had a currency format on the wrong column. An agent that shortens a text can also drop a line you added without saying so, although it’s told to name what it left out. It may also stop while a page is still cut off, or describe a change that was refused as if it were made. Look at the result yourself, including the spreadsheets, which the agent can’t see.
 
 ### Verify the native workspace
 

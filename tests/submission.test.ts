@@ -372,6 +372,30 @@ test("a revision that can't apply changes nothing and says where", async (t) => 
   assert.deepEqual(codes(await send({ artifact: "document/none.md", revision: doc.revision }, { op: "markdown", markdown: "# A" })), ["unknown-artifact"]);
 });
 
+test("every remote address in a page’s styles is listed at once", async (t) => {
+  const c = await chat(t);
+  const styled = (css: string, body = "") => page("Styled", body).replace("<body>", `<head><style>${css}</style></head><body>`);
+  const found = async (name: string, html: string) => {
+    const result = await c.call(create, { request: name, format, title: name, screens: [screen("a", html)] });
+    assert.equal(result.status, "rejected", name);
+    return result.problems.map((p: { code: string; problem: string }) => [p.code, p.problem.replace("This page can’t use ", "")]);
+  };
+  const asset = (text: string) => ["external-asset", text];
+  const font = "@import url('https://f.test/a.css?w=400;700')";
+  const photo = "url('https://f.test/b.jpg')";
+  assert.deepEqual(await found("One block", styled(`${font};h1{background:${photo}}`)), [asset(font), asset(photo)]);
+  assert.deepEqual(await found("Two blocks", styled(`${font};</style><style>h1{background:${photo}}`)), [asset(font), asset(photo)]);
+  assert.deepEqual(await found("Repeated", styled(`h1{background:${photo}}p{background:${photo}}a{fill:url(#ink)}`)), [asset(photo)]);
+  const set = "image-set(url(https://f.test/1.png) 1x, url(https://f.test/2.png) 2x)";
+  assert.deepEqual(await found("Set", styled(`h1{background:${set}}p{background:${photo}}`)), [asset(set), asset(photo)]);
+  assert.deepEqual(await found("Escape", styled(`h1::before{content:"\\201C"}p{background:${photo}}`)), [["css-escape", "a CSS backslash escape"], asset(photo)]);
+  assert.deepEqual(
+    (await found("Mixed", styled(`h1{background:${photo}}`, `<p data-art-id="p" style="background:url(https://f.test/d.png)" onclick="x()">Q</p>`))).map(([code]: string[]) => code),
+    ["external-asset", "external-asset", "event-handler"],
+  );
+  assert.deepEqual(await c.designs(), []);
+});
+
 test("a long list of problems is cut short and says so", async (t) => {
   const c = await chat(t);
   const bad = page("x", '<img src="photo.png">'.repeat(20));
