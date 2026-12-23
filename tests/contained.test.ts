@@ -207,6 +207,19 @@ test("a live board that navigates itself is stopped before a request or a call l
   }
 });
 
+test("a blocked link says it failed once it is in the page, as in a browser", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard, requests } = await run(`
+    const make=()=>{const l=document.createElement("link");l.rel="stylesheet";l.href=url+"x";return l};
+    const early=make();early.onerror=()=>say("early");
+    const late=make();
+    setTimeout(()=>{late.addEventListener("error",()=>say("late"));document.head.append(late);
+      setTimeout(()=>say("done"),100)},100)`, "page: done");
+  assert.deepEqual(heard.filter((x) => x.startsWith("page:")), ["page: late", "page: done"]);
+  assert.deepEqual(requests, []);
+});
+
 test("a live board can't claim to be ready before it has loaded", async (t) => {
   const run = await lab(t);
   if (!run) return;

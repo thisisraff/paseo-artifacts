@@ -108,6 +108,14 @@ const elements = `<script>(() => {
         });
     }
   }
+  // A browser reports a blocked link once it is in the page. Without that, code that waits for
+  // a stylesheet hangs: React draws nothing for a minute.
+  const waiting = new Set();
+  const inserted = new MutationObserver(() => {
+    for (const element of waiting)
+      if (element.isConnected && waiting.delete(element)) element.dispatchEvent(new Event("error"));
+    if (!waiting.size) inserted.disconnect();
+  });
   const name = pattern(/^(?:[^]*:)?(?:${banned})$/i);
   const isBanned = RegExp.prototype.test.bind(name);
   for (const [object, key, at] of [
@@ -117,7 +125,13 @@ const elements = `<script>(() => {
   ]) wrap(object, key, (original, self, args) => {
     if (args.length > at && args[at] !== null) {
       args[at] = "" + args[at];
-      if (isBanned(args[at])) args[at] = "param";
+      if (isBanned(args[at])) {
+        args[at] = "param";
+        const element = apply(original, self, args);
+        waiting.add(element);
+        inserted.observe(document, { childList: true, subtree: true });
+        return element;
+      }
     }
     return apply(original, self, args);
   });
