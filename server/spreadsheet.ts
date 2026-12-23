@@ -483,9 +483,23 @@ function references(formula: string) {
 }
 // Whether these changes stay clear of rows that others wrote: the rows they replace, the rows their
 // formulas refer to and the header above them, which is everything through the first row with two cells.
+// The rows that others' formulas refer to are theirs too.
 function clear({ manifest, sheets }: Workbook, others: Row[], ops: SpreadsheetOp[]) {
   const index = (name: string) => manifest.sheets.findIndex((info) => info.name.toLowerCase() === name.toLowerCase());
   const written = (s: number, from: number, to: number) => others.some((item) => item.s === s && item.row >= from && item.row <= to);
+  if (!ops.every((op) => op.op === "set")) return false;
+  // Nor may they change what a formula that others wrote points at, or it would quietly use another row.
+  const mine = ops.map((op) => ({ s: index(op.sheet), from: parseCell(op.cell).row, to: parseCell(op.cell).row + op.values.length - 1 }));
+  const theirs = others.flatMap(({ s, row }) =>
+    Object.values(sheets[s]?.get(row) ?? {}).filter((input) => /^[=+-]/.test(input)).map((input) => ({ s, refs: references(input) })),
+  );
+  const pointed = theirs.some(({ s, refs }) =>
+    !refs || refs.some(({ sheet, from, to }) => {
+      const t = sheet === undefined ? s : index(sheet);
+      return t < 0 || mine.some((item) => item.s === t && item.from <= to && item.to >= from);
+    }),
+  );
+  if (pointed) return false;
   return ops.every((op) => {
     const s = index(op.sheet);
     if (op.op !== "set" || s < 0) return false;

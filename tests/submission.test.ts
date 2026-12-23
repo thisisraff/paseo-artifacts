@@ -1081,6 +1081,24 @@ test("a stale formula is refused when a row it refers to changed", async (t) => 
     assert.equal((await c.change("b", c.start, c.set("F" + (13 + i), formula))).status, "saved", formula);
 });
 
+test("a stale edit can't change the rows another's new formula points at", async (t) => {
+  // One chat adds a VAT line for row 3 while another, from the older revision, puts a different item in row 3.
+  const sorted = await shared(t);
+  assert.equal((await sorted.change("a", sorted.start, sorted.set("A12", "Item 3 incl. VAT", "=B3*1.2"))).status, "saved");
+  assert.equal((await sorted.change("b", sorted.start, sorted.set("A3", "Item 9", 10, 1, "=B3*C3"))).status, "conflict");
+  assert.equal((await sorted.person(sorted.start, "B3", "99")).status, "conflict");
+  // A row that no new formula names still merges.
+  assert.equal((await sorted.change("b", sorted.start, sorted.set("B5", 5))).status, "saved");
+  // On another sheet too, and a formula whose rows can't be read holds back every stale edit.
+  const rates = await shared(t);
+  await rates.change("a", rates.start, rates.set("F12", "=Rates!B2*2"));
+  assert.equal((await rates.change("b", rates.start, { sheet: "Rates", ...rates.set("B2", 9) })).status, "conflict");
+  assert.equal((await rates.change("b", rates.start, { sheet: "Rates", ...rates.set("B3", 9) })).status, "saved");
+  const unknown = await shared(t);
+  await unknown.change("a", unknown.start, unknown.set("F12", '=INDIRECT("B"&5)'));
+  assert.equal((await unknown.change("b", unknown.start, unknown.set("B7", 5))).status, "conflict");
+});
+
 test("a width someone sets doesn't hold up an edit", async (t) => {
   const c = await shared(t);
   const wide = await c.rpc("artifacts.spreadsheet.width", { key: c.name, sheet: "Costs", column: "A", width: 30 });
