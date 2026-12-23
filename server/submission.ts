@@ -36,7 +36,7 @@ export const checkName = "paseo_artifacts_check";
 const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
 const instead = "even if it's short, not as loose files or a chat answer";
 const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
-const pictures = `A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved.`;
+const pictures = `Draw logos, icons and illustrations yourself as inline SVG, unless the user wants a photo, a painting or a generated picture. A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved. Name an artifact by its title in bold, never as a link.`;
 const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
 const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
@@ -404,7 +404,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         return {
           ...validated, ...(!notChecked.length && { status: "preview-checked" }), screens: result.checked,
           ...(notChecked.length && { notChecked }),
-          next: "Open each image and look at it. This status only says that it was drawn from this revision, not that it looks right." +
+          next: "Each image is a file in this workspace, not part of this reply. Open it with your tool for viewing image files and look at it. This status only says that it was drawn from this revision, not that it looks right." +
             (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
             (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
         };

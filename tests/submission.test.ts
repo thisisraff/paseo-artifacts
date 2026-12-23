@@ -752,6 +752,7 @@ test("a refusal says to go on, and a picture drawn in the chat doesn't count as 
   assert.match(empty.problems[0].fix, /in changes, such as \{"op":"screen"/);
   assert.match(empty.next, /as it was/);
   const policy = c.session().appendSystemPrompt.join("\n");
+  assert.match(policy, /Draw logos.*inline SVG.*never as a link/s);
   assert.match(policy, /picture you generate.*isn’t an artifact.*Copy.*paseo_artifacts_import_image/s);
   const { guide } = await c.call(inspect, { guide: format });
   assert.match(guide, /copy its file into the workspace/);
