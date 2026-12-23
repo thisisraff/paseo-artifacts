@@ -122,7 +122,7 @@ Every call returns a promise. Values are JSON, and a missing key reads as `null`
 - **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run that missed a change from another window, or whose own write failed, saves no still. **Stop** and leaving a slide in Present wait up to two seconds for a change that was just made. Leaving before a board has changed any data doesn’t wait. A second **Stop** doesn’t wait. Stills leave out typed text.
 - **Delete** removes `state.json` and the stored copy with the design.
 
-A page can send data out by navigating itself, and this includes saved data. The [limits on what to open](#boundaries-to-test) apply.
+A page can’t send requests, but it can still make the browser look up and connect to an address, and the host name could carry a little saved data. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
@@ -150,6 +150,6 @@ The internal registry pairs server operations and client editors by format key. 
 
 Resolve and validate all artifact paths on the daemon, including symlinks and nested asset references. Reject escapes, including a redirected artifact root. Verify the target workspace before writing or sending feedback.
 
-The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. Network access is restricted, but a running page can still send a request by navigating itself. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
+The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. A live page never goes into `HtmlFrame` directly. Pass it through `interactiveDocument`, which adds the guard scripts, and then `contained`, which puts it one frame deeper, where Paseo’s `frame-src 'none'` stops it from navigating. Treat the shell’s `leftMessage` as the page having tried to leave. The page can still make the browser look up and connect to an address, without a request. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
 
 This release supports local workspaces. Keep absolute filesystem paths on the daemon.

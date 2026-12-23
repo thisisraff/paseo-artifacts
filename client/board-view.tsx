@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard } from "./fit-board";
+import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
@@ -138,7 +139,9 @@ export function BoardView(props: BoardViewProps | Slide) {
       onMessage={
         onMessage &&
         ((message) => {
-          if (mounted.current) onMessage(message, (value) => live.current?.postMessage(value));
+          if (!mounted.current) return;
+          if (message === leftMessage) return setStatus("failed");
+          onMessage(message, (value) => live.current?.postMessage(value));
         })
       }
       onLoad={() => {

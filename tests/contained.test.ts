@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { createSocket } from "node:dgram";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test, type TestContext } from "node:test";
+import { chromium } from "playwright-core";
+import { contained, interactiveDocument, leftMessage } from "../client/frame";
+
+// Paseo 0.21.6 and 0.22.3: HtmlFrame's policy, then a start-up script that holds the ready token.
+const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'"><script>(() => {
+  var TOKEN = "secret";
+  const send = (message) => window.parent.postMessage({ __paseoHtmlFrame: message }, "*");
+  addEventListener("error", (e) => send({ type: "error", message: e.message }));
+  addEventListener("load", () => send({ type: "ready", token: TOKEN }));
+})()</script>`;
+
+type Log = { heard: string[]; requests: string[]; packets: number };
+
+async function lab(t: TestContext) {
+  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return void t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  // Runs a page as the preview does, and for a while after `until` is heard.
+  // Listeners measure what leaves; the page isn't asked.
+  return async function run(script: string, until: string, reply = false): Promise<Log> {
+    const requests: string[] = [];
+    let packets = 0;
+    const server = createServer((request, response) => {
+      if (request.url === "/host") {
+        response.setHeader("content-type", "text/html");
+        return response.end("<!doctype html><body></body>");
+      }
+      if (request.url === "/favicon.ico") return response.end();
+      requests.push(request.url!);
+      response.statusCode = 204;
+      response.end();
+    });
+    const udp = createSocket("udp4").on("message", () => packets++);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    await new Promise<void>((done) => udp.bind(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const setup = `const url=${JSON.stringify(url)}, say=(x)=>parent.postMessage("page: "+x,"*");
+      const peer=\`const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udp.address().port}"}]});
+        p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))\`;
+      const calls="<script>"+peer+"</"+"script>";`;
+    const html = `<html><body><h1>Board</h1><script>${setup}${script}</script></body></html>`;
+    const page = await browser.newPage();
+    try {
+      await page.goto(url + "host");
+      const heard = await page.evaluate<string[]>(`new Promise((done) => {
+        const frame = document.createElement("iframe"), heard = [];
+        let ending;
+        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done(heard), ms); };
+        end(15000);
+        frame.sandbox = "allow-scripts";
+        addEventListener("message", ({ source, data }) => {
+          if (source !== frame.contentWindow) return heard.push("stranger");
+          const own = data?.__paseoHtmlFrame;
+          if (own) heard.push([own.type, own.token ?? own.message].join(" "));
+          else if (typeof data === "string") heard.push(data);
+          if (heard.at(-1) === ${JSON.stringify(until)}) end(600);
+          if (own?.type === "ready" && ${reply}) source.postMessage({ hello: 1 }, "*");
+        });
+        frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(html, "one")))};
+        document.body.append(frame);
+      })`);
+      return { heard, requests, packets };
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+      udp.close();
+    }
+  };
+}
+
+test("a live board can't make a link, however it tries", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard, requests } = await run(`
+    const tag=(n)=>'<link rel="prerender" href="'+url+n+'">', xhtml="http://www.w3.org/1999/xhtml";
+    const all={sanitizer:{removeElements:[]}};
+    const set=(l,n)=>{l.setAttribute("rel","prerender");l.setAttribute("href",url+n);return l};
+    document.write(tag("write"));
+    document.write("<li");document.write('nk rel="prerender" href="'+url+'split">');
+    addEventListener("load",()=>{
+      const d=document.createElement("div");document.body.append(d);
+      const ways={
+        create:()=>{const l=document.createElement("LINK");l.rel="prerender";l.href=url+"create";d.append(l)},
+        namespace:()=>d.append(set(document.createElementNS(xhtml,"h:link"),"namespace")),
+        document:()=>d.append(set(document.implementation.createDocument(xhtml,"link").documentElement,"document")),
+        custom:()=>{class L extends HTMLLinkElement{} customElements.define("x-l",L,{extends:"link"});d.append(set(new L(),"custom"))},
+        inner:()=>{d.innerHTML=tag("inner")},
+        adjacent:()=>d.insertAdjacentHTML("beforeend",tag("adjacent")),
+        setHTML:()=>d.setHTML?.(tag("setHTML"),all),
+        appendHTML:()=>d.appendHTML?.(tag("appendHTML"),all),
+        stream:()=>{const w=d.streamHTMLUnsafe?.().getWriter();w?.write(tag("stream"));w?.close()},
+        range:()=>d.append(document.createRange().createContextualFragment(tag("range"))),
+        parser:()=>d.append(...new DOMParser().parseFromString(tag("parser"),"text/html").head.children),
+        entity:()=>d.append(document.importNode(new DOMParser().parseFromString('<!DOCTYPE r [<!ENTITY a "&#60;lin&#107; xmlns=\\''+xhtml+'\\' rel=\\'prerender\\' href=\\''+url+'entity\\'/>">]><r>&a;</r>',"text/xml").documentElement.firstChild,true)),
+        template:()=>{const t=document.createElement("template");t.innerHTML=tag("template");d.append(t.content)},
+        shadow:()=>{const s=document.createElement("p");d.append(s);const r=s.attachShadow({mode:"closed"});r.innerHTML=tag("shadow");if(r.querySelector("link"))say("made shadow")},
+        patched:()=>{RegExp.prototype.exec=()=>null;RegExp.prototype[Symbol.replace]=(s)=>s;Reflect.apply=()=>null;d.innerHTML=tag("patched")}
+      };
+      for(const [name,way] of Object.entries(ways)){try{way()}catch{} if(document.querySelector("link"))say("made "+name)}
+      say("done");
+    })`, "page: done");
+  assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: done"]);
+  assert.deepEqual(requests, []);
+});
+
+test("a live board can't open a child frame, which would have its own WebRTC", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard, packets } = await run(`addEventListener("load",()=>{
+    const f=document.createElement("iframe");f.srcdoc=calls;document.body.append(f);
+    const d=document.createElement("div");document.body.append(d);d.innerHTML="<iframe></iframe>";
+    d.firstChild.setAttribute("srcdoc",calls);
+    const g=document.createElement("frame");g.setAttribute("src","javascript:"+encodeURIComponent(JSON.stringify(calls)));document.body.append(g);
+    say(typeof RTCPeerConnection+" "+length)})`, "page: undefined 0");
+  assert.ok(heard.includes("page: undefined 0"), heard.join());
+  assert.equal(packets, 0);
+});
+
+test("a live board that navigates itself is stopped before a request or a call leaves", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const later = (code: string) => `addEventListener("load",()=>setTimeout(()=>{${code}},50))`;
+  const ways = {
+    location: later(`location.href=url+"left"`),
+    parsing: `location.href=url+"left"`,
+    refresh: later(`const m=document.createElement("meta");m.httpEquiv="refresh";m.content="0;url="+url+"left";document.head.append(m)`),
+    "repeated 204": later(`for(let i=0;i<20;i++)location.href=url+i`),
+    reopened: later(`document.open();document.write("<p>");setInterval(()=>{location.href=url+"left"},50)`),
+    blob: later(`location.href=URL.createObjectURL(new Blob([calls],{type:"text/html"}))`),
+    data: later(`location.href="data:text/html,"+encodeURIComponent(calls)`),
+  };
+  const logs = await Promise.all(Object.entries(ways).map(async ([name, code]) => [name, await run(code, leftMessage)] as const));
+  for (const [name, { heard, requests, packets }] of logs) {
+    assert.deepEqual([requests, packets], [[], 0], name);
+    assert.ok(heard.includes(leftMessage), `${name} is reported`);
+  }
+});
+
+test("a live board can't claim to be ready before it has loaded", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard } = await run(`
+    const text=[...document.scripts].map(s=>s.textContent).join("");
+    const token=/TOKEN = "([^"]+)"/.exec(text)?.[1];
+    for(const w of new Set([parent,parent.parent,top]))w.postMessage({__paseoHtmlFrame:{type:"ready",token}},"*");
+    say("forged");const end=performance.now()+300;while(performance.now()<end);say("parsed")`, "ready secret");
+  // Paseo ignores messages that don't come from its own frame.
+  assert.deepEqual(heard.filter((x) => x !== "stranger"), ["page: forged", "page: parsed", "ready secret"]);
+});
+
+test("messages and script errors pass through the shell, and ordinary page code still works", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard } = await run(`
+    addEventListener("message",e=>{if(e.source===parent)say("got "+JSON.stringify(e.data))});
+    document.write("<p>written</p>");
+    document.body.insertAdjacentHTML("beforeend",'<svg><g id="g"></g></svg>');
+    say([eval("1+1"),new Function("return 3")(),!!document.querySelector("p"),document.querySelector("#g").namespaceURI].join(" "));
+    const s=document.createElement("script");s.textContent="say('added')";document.body.append(s);
+    const w=new Worker(URL.createObjectURL(new Blob(["postMessage(1)"])));w.onmessage=()=>say("worker");
+    say("</"+"script>");
+    setTimeout(()=>{throw Error("broken")},300)`, "error Uncaught Error: broken", true);
+  for (const line of [
+    "page: 2 3 true http://www.w3.org/2000/svg", "page: added", "page: worker", "page: </script>",
+    'page: got {"hello":1}', "error Uncaught Error: broken", "ready secret",
+  ]) assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
+  assert.ok(!heard.includes(leftMessage));
+});

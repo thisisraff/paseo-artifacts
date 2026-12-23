@@ -14,7 +14,7 @@ import { dataBridge, useLiveBoard } from "./live-board.web";
 import type { CanvasProps, Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
 import { BoardView } from "./board-view";
-import { interactiveDocument } from "./frame";
+import { contained, interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 
@@ -259,9 +259,8 @@ function display(
   if (!live)
     return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
-  const source = interactiveDocument(
-    script + dataBridge + html,
-    live.remembers ? live.instance : undefined,
+  const source = contained(
+    interactiveDocument(script + dataBridge + html, live.remembers ? live.instance : undefined),
   );
   const onMessage = (message: unknown, reply: (value: unknown) => void) => {
     live.receive(message, true, reply);

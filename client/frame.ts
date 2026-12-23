@@ -53,6 +53,102 @@ const guard = `<script>(() => {
   }
 })();</script>`;
 
+// Paseo's policy doesn't cover link hints (prerender, preconnect, dns-prefetch), and a child
+// frame has its own, unlocked WebRTC. So no link or frame element can be made in a live board.
+// They have no use here: the policy blocks stylesheets, icons and framed pages.
+// Trusted Types sends every string that becomes HTML through one function, in browsers that
+// have it. Everything used later is captured now, because the page can replace any built-in.
+const elements = `<script>(() => {
+  "use strict";
+  const lock = (object, key, value) => Object.defineProperty(object, key, {
+    value, writable: false, configurable: false
+  });
+  const { apply } = Reflect;
+  const pattern = (regexp) => {
+    for (const key of ["exec","flags"]) lock(regexp, key, regexp[key]);
+    return regexp;
+  };
+  const tag = pattern(/<(?:[^\\s<>/]*:)?(?:link|iframe|frame)(?=[\\s/>]|$)|<!ENTITY/gi);
+  const swap = RegExp.prototype[Symbol.replace].bind(tag);
+  const clean = (html) => swap(html, "<param ");
+  const slice = String.prototype.slice;
+  // A tag can be split over several writes.
+  let tail = "";
+  const written = (html) => {
+    if (clean(tail + html) !== tail + clean(html)) return "";
+    html = clean(html);
+    tail = apply(slice, tail + html, [-7]);
+    return html;
+  };
+  globalThis.trustedTypes?.createPolicy("default", {
+    createHTML: (html, type, sink) =>
+      sink === "Document write" || sink === "Document writeln" ? written(html) : clean(html),
+    createScript: (code) => code,
+    createScriptURL: (url) => url
+  });
+  lock(globalThis, "trustedTypes", undefined);
+  lock(globalThis, "XSLTProcessor", undefined);
+
+  const wrap = (object, key, change) => {
+    const original = object[key];
+    lock(object, key, function (...args) { return change(original, this, args); });
+  };
+  // Trusted Types doesn't cover the newer HTML methods.
+  for (const object of [Element.prototype, ShadowRoot.prototype, Document]) {
+    for (const key of Object.getOwnPropertyNames(object)) {
+      if (/^stream.*HTML/.test(key)) lock(object, key, undefined);
+      else if (/HTML(Unsafe)?$/.test(key) && !/^(inner|outer|get|insertAdjacent)/.test(key))
+        wrap(object, key, (original, self, args) => {
+          if (args.length) args[0] = clean("" + args[0]);
+          return apply(original, self, args);
+        });
+    }
+  }
+  const banned = pattern(/^(?:[^]*:)?(?:link|iframe|frame)$/i);
+  const isBanned = RegExp.prototype.test.bind(banned);
+  for (const [object, key, at] of [
+    [Document.prototype, "createElement", 0],
+    [Document.prototype, "createElementNS", 1],
+    [DOMImplementation.prototype, "createDocument", 1]
+  ]) wrap(object, key, (original, self, args) => {
+    if (args.length > at && args[at] !== null) {
+      args[at] = "" + args[at];
+      if (isBanned(args[at])) args[at] = "param";
+    }
+    return apply(original, self, args);
+  });
+  wrap(CustomElementRegistry.prototype, "define", (original, self, [name, type, options]) => {
+    const base = options?.extends;
+    if (base === undefined) return apply(original, self, [name, type]);
+    if (isBanned("" + base)) throw new TypeError("Not available in a live board");
+    return apply(original, self, [name, type, { extends: "" + base }]);
+  });
+})();</script><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types 'none'">`;
+
+// A page can always navigate itself, but a browser checks each navigation of a child frame
+// against its parent's policy before sending anything. Paseo's policy allows no frame addresses.
+// So the page runs one frame deeper, in this shell, and leaving is refused without a request.
+// The page gets the same policy and Paseo's own start-up scripts. The shell passes messages on,
+// except "ready": Paseo hears that from the shell, whose load event waits for the page's.
+export const leftMessage = "artifact-left";
+export function contained(page: string) {
+  return `<style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>
+<iframe sandbox="allow-scripts"></iframe><script>(() => {
+    const frame=document.querySelector("iframe"), host=parent;
+    const paseo=[...document.scripts].slice(0,-1).map(s=>s.outerHTML).join("");
+    const left=()=>host.postMessage("${leftMessage}","*");
+    document.addEventListener("securitypolicyviolation",e=>{if(e.effectiveDirective==="frame-src")left()});
+    // In case a browser let it go after all.
+    let loads=0;
+    frame.onload=()=>{if(++loads>1)left()};
+    addEventListener("message",({source,data})=>{
+      if(source===host)frame.contentWindow.postMessage(data,"*");
+      else if(source===frame.contentWindow&&data?.__paseoHtmlFrame?.type!=="ready")host.postMessage(data,"*");
+    });
+    frame.srcdoc="<!doctype html>"+paseo+${JSON.stringify(page).replace(/</g, "\\u003c")};
+  })()</script>`;
+}
+
 export function previewScale(width: number, available: number, fitWidth: boolean) {
   return fitWidth && available > 0 ? available / width : 1;
 }
@@ -63,7 +159,7 @@ export function playbackPhase(preview: boolean, wasPreview: boolean, continuingL
 }
 
 export function interactiveDocument(html: string, instance?: string, exitKey?: string) {
-  if (!instance) return guard + html;
+  if (!instance) return guard + elements + html;
   // Capture once the page has finished its opening animation, never subsequent user edits:
   // the first press or key takes the still before the page sees it. A page that never
   // settles is taken 2.5 s after load. Endless CSS animations don't hold the still up.
@@ -131,7 +227,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:innerWidth,height:innerHeight,html:html.length<=${posterLimit}?html:""},"*");
     }
   })();</script>`;
-  return guard + escape + capture + html;
+  return guard + elements + escape + capture + html;
 }
 
 export function startupMessage(attempt: number) {

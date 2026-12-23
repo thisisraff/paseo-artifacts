@@ -53,7 +53,7 @@ test("interactive run locks WebRTC and child frame access before page code", asy
   const source = "<script>firstPageScript()</script>";
   const html = interactiveDocument(source);
   assert.ok(html.endsWith(source));
-  const prelude = html.slice(0, -source.length).match(/^<script>([\s\S]+)<\/script>$/)![1];
+  const prelude = html.slice(0, -source.length).match(/^<script>([\s\S]+?)<\/script>/)![1];
   const rtc = [
     "RTCPeerConnection",
     "webkitRTCPeerConnection",
@@ -233,7 +233,7 @@ test("a live board reruns the restored source even when that revision has a stil
 
 test("a still waits for a chart to finish, not for a page at rest, and never holds a user's change", async (t) => {
   const { chromium } = await import("playwright-core");
-  const { interactiveDocument } = await import("../client/frame");
+  const { contained, interactiveDocument } = await import("../client/frame");
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
@@ -257,7 +257,7 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
     await page.route("http://still.test/", (route) =>
       route.fulfill({ contentType: "text/html", body: "<body style='margin:0'></body>" }));
     await page.goto("http://still.test/");
-    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    const html = contained(interactiveDocument(`<html><body>${body}</body></html>`, "one"));
     const shot = page.evaluate<{ ms: number; html: string }>(`new Promise((done) => {
       const frame = document.createElement("iframe");
       let loaded = 0;
@@ -281,13 +281,14 @@ test("a still waits for a chart to finish, not for a page at rest, and never hol
   // Relative, so a slow machine doesn't fail it.
   assert.ok(rest.ms < finished.ms / 2, `at rest ${rest.ms} ms, chart ${finished.ms} ms`);
   assert.ok(busy.ms < finished.ms / 2, `endless animation ${busy.ms} ms`);
-  assert.ok(never.ms >= 2400, `never settles ${never.ms} ms`);
+  // The page loads a little before the frame around it, where this is timed.
+  assert.ok(never.ms >= 2000, `never settles ${never.ms} ms`);
   assert.match(pressed.html, />Before</);
 });
 
 test("saved data gets one still per change, once the page has settled", async (t) => {
   const { chromium } = await import("playwright-core");
-  const { interactiveDocument } = await import("../client/frame");
+  const { contained, interactiveDocument } = await import("../client/frame");
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
@@ -308,7 +309,7 @@ test("saved data gets one still per change, once the page has settled", async (t
     await page.route("http://still.test/", (route) =>
       route.fulfill({ contentType: "text/html", body: "<body></body>" }));
     await page.goto("http://still.test/");
-    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    const html = contained(interactiveDocument(`<html><body>${body}</body></html>`, "one"));
     return page.evaluate<{ seen: number; height: string; ms: number }[]>(`new Promise((done) => {
       const frame = document.createElement("iframe"), shots = [];
       let sent = 0;
@@ -334,7 +335,7 @@ test("saved data gets one still per change, once the page has settled", async (t
 
 test("a board that never settles still gets regular stills while its data keeps changing", async (t) => {
   const { chromium } = await import("playwright-core");
-  const { interactiveDocument } = await import("../client/frame");
+  const { contained, interactiveDocument } = await import("../client/frame");
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
@@ -352,7 +353,7 @@ test("a board that never settles still gets regular stills while its data keeps 
     await page.route("http://still.test/", (route) =>
       route.fulfill({ contentType: "text/html", body: "<body></body>" }));
     await page.goto("http://still.test/");
-    const html = interactiveDocument(`<html><body>${body}</body></html>`, "one");
+    const html = contained(interactiveDocument(`<html><body>${body}</body></html>`, "one"));
     return page.evaluate<number[]>(`new Promise((done) => {
       const frame = document.createElement("iframe"), seen = [];
       frame.sandbox.add("allow-scripts");
@@ -379,7 +380,7 @@ test("a board that never settles still gets regular stills while its data keeps 
 
 test("a still taken at its deadline shows the reply that came just before it", async (t) => {
   const { chromium } = await import("playwright-core");
-  const { interactiveDocument } = await import("../client/frame");
+  const { contained, interactiveDocument } = await import("../client/frame");
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
@@ -393,7 +394,7 @@ test("a still taken at its deadline shows the reply that came just before it", a
     await page.route("http://still.test/", (route) =>
       route.fulfill({ contentType: "text/html", body: "<body></body>" }));
     await page.goto("http://still.test/");
-    const html = interactiveDocument(`<html><body><p>0</p><script>
+    const html = contained(interactiveDocument(`<html><body><p>0</p><script>
       let first=0;
       addEventListener("message",({data})=>{
         setTimeout(()=>{document.querySelector("p").textContent=data.id},30);
@@ -401,7 +402,7 @@ test("a still taken at its deadline shows the reply that came just before it", a
         first=performance.now();
         const ask=()=>performance.now()-first<${at}?setTimeout(ask,0):parent.postMessage("again","*");
         setTimeout(ask,1400);
-      })</script></body></html>`, "one");
+      })</script></body></html>`, "one"));
     return page.evaluate<{ seen: number; shown: number }>(`new Promise((done) => {
       const frame = document.createElement("iframe");
       let id = 0, still;

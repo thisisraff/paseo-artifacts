@@ -12,7 +12,9 @@ import { dataBridge, useLiveBoard } from "./live-board.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 
 import {
+  contained,
   interactiveDocument,
+  leftMessage,
   playbackPhase,
   phaseAfterCheck,
   startupMessage,
@@ -41,7 +43,7 @@ type Phase =
   | "csp";
 const reasons = {
   script: "A script failed. Check the saved source.",
-  navigation: "Navigation detected. A request may have left the preview.",
+  navigation: "Navigation detected. The board tried to open another page, so it was stopped.",
   load: "Preview failed to load.",
   csp: "Preview blocked by the frame policy.",
 };
@@ -198,10 +200,10 @@ export function usePlayback(
       )}
       {info && (
         <div style={{ padding: "8px 12px", lineHeight: 1.5, background: c.surface1 }}>
-          Use trusted code and sample data only. Self-navigation via location.* or a script-added
-          meta refresh can send one GET before Paseo reports it. The public SDK has no known way to
-          block it. Switching boards or updating the running source discards changes the page hasn’t
-          saved.
+          Use trusted code and sample data only. The preview blocks network requests, WebRTC and
+          opening another page. Trying to open one can still make the browser look up and connect
+          to that address, without sending a request. Switching boards or updating the running
+          source discards changes the page hasn’t saved.
         </div>
       )}
       {!playing && !stopped && (
@@ -300,10 +302,11 @@ function Running({
       <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={interactiveDocument(dataBridge + page.html!, live.instance, exitKey)}
+        html={contained(interactiveDocument(dataBridge + page.html!, live.instance, exitKey))}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (!mounted.current) return;
+          if (message === leftMessage) return set("navigation");
           live.receive(message, phase === "running" || phase === "stopping", (reply) =>
             frame.current?.postMessage(reply),
           );
@@ -321,7 +324,9 @@ function Running({
           );
         }}
         onError={({ type }) => {
-          if (mounted.current && type !== "message") set(type);
+          if (!mounted.current || type === "message") return;
+          // The page can't navigate this frame. Paseo also says so when a page starts too slowly.
+          set(type === "navigation" ? "timeout" : type);
         }}
       />
     </>
