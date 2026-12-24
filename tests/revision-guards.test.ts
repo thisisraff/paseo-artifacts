@@ -1,10 +1,13 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
 import { formatSchema } from "../shared/library";
+import { registerCreation } from "../server/creation";
 import { guarded, noteCreated, noteRead } from "../server/guarded";
 import { createDesign, edit, InvalidChanges, preview, reviseDesign, type DesignChange } from "../server/store";
 import { adapters, type Change } from "../server/submission-formats";
@@ -78,4 +81,47 @@ test("adding a slide and moving another take two calls, so the move can be undon
   await d.change({ op: "move", screen: "b", to: 1 });
   assert.deepEqual(await d.ids(), ["b", "c", "a"]);
   assert.equal((await d.now()).undo, true);
+});
+
+test("a failed element read shows no notes or order, so it doesn't count as reading them", async (t) => {
+  const d = await deck(t);
+  const hooks: Record<string, Function> = {};
+  registerCreation({
+    addHook: (name: string, hook: Function) => ((hooks[name] = hook), () => {}),
+    handle() {},
+  } as unknown as PluginServerContext);
+  const target = { workspaceId: "studio", agentId: "chat", key: d.key, rootId: createHash("sha256").update(d.root).digest("hex") };
+  const agent = { id: "chat", workspaceId: "studio", metadata: { "paseo-artifacts.enabled": true, "paseo-artifacts.format": "slides", "paseo-artifacts.attached": target } };
+  const workspace = { directory: d.root, projectId: d.root, name: "Studio", refresh: async () => ({}), current: () => ({}) };
+  const { tools } = await hooks["agent.open.before"]({
+    request: { agentId: "chat", purpose: "interactive", workspaceId: "studio", metadata: agent.metadata, tools: [], capabilities: { tools: true, disabledTools: [] } },
+  }) as { tools: AgentToolDefinition[] };
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((tool) => tool.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), { agent, paseo: { workspaces: { ref: () => workspace } } } as unknown as Parameters<typeof tool.execute>[1]);
+  };
+  const patch = async (op: object) =>
+    call("patch", { design: d.key, id: "a", baseRevision: (await d.now()).revision, ops: [op] });
+  const notes = { op: "notes", text: "Agent" };
+  const move = { op: "moveSlide", to: 1 };
+  const change = async (change: { op: "notes"; text: string } | { op: "moveSlide"; to: number }) =>
+    edit(d.root, d.key, (await d.now()).revision, { kind: "slide", board: "a", change });
+  await change({ op: "notes", text: "Mine" });
+  await change({ op: "moveSlide", to: 2 });
+
+  const failed = await call("read", { id: "a", element: "missing" });
+  assert.ok(failed.isError);
+  assert.match(failed.text!, /No source element/);
+  assert.doesNotMatch(failed.text!, /Mine/);
+  const results = [await patch(notes), await patch(move)];
+  assert.deepEqual(results.map(({ text }) => /read-first/.test(text!)), [true, true]);
+  assert.equal((await d.now()).boards.find(({ id }) => id === "a")!.notes, "Mine");
+  assert.deepEqual(await d.ids(), ["b", "a"]);
+
+  const { text } = await call("read", { id: "a", element: "title" });
+  assert.equal(JSON.parse(text!).notes, "Mine");
+  for (const op of [notes, move]) {
+    const saved = await patch(op);
+    assert.ok(!saved.isError, saved.text);
+  }
 });
