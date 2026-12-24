@@ -131,7 +131,7 @@ const presentation = words(
 );
 const lengths = words("x y x1 y1 x2 y2 width height r rx ry cx cy fx fy fr dx dy offset startOffset textLength markerWidth markerHeight refX refY pathLength");
 // Without effect in an SVG picture, or only on its size, movement or outer edge.
-const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline-(?!style)|color-scheme|print-color|forced-color|transform-box|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|font-variant-numeric$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align|enable-background$|solid-(?:color|opacity)$|shape-(?:padding|margin)$)/;
+const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline-(?!style)|color-scheme|print-color|forced-color|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|font-variant-numeric$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align|enable-background$|solid-(?:color|opacity)$|shape-(?:padding|margin)$)/;
 // Of these, a shape takes only a width, height and outline, and the whole picture only a border and padding.
 const outer = /^(?:background|border|padding|outline|width$|height$)/;
 // The defaults of what it lacks, as drawing programs write them.
@@ -139,7 +139,7 @@ const defaults = { "mask-type": /^luminance$/i, "text-orientation": /^mixed$/i, 
 // Here 0, auto and none replace what the attribute says.
 const geometry = words("width height x y rx ry cx cy r d");
 const known = words(
-  "url rgb rgba hsl hsla matrix translate scale rotate skewx skewy " +
+  "url rgb rgba hsl hsla matrix translate translatex translatey scale scalex scaley rotate skewx skewy " +
   "blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia",
 );
 const units = words("em ex px in cm mm pt pc deg grad rad turn");
@@ -197,6 +197,62 @@ for (const row of Object.values(misread)) row[0] = new RegExp(`^(?:${row[0]})$`)
 const harmless = (name, given) => (misread[name]?.[1] ?? none).test(given.replace(/!\s*important\s*$/i, "").trim());
 // The sizes a browser gives these words. The renderer counts them from the text around.
 const sizes = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48 };
+
+// The primitives of CSS filter functions, and how far they reach. The renderer draws the functions
+// themselves only in a box around the shape without its outline, and a straight line not at all.
+const pixels = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 4 / 3, pc: 16 };
+function effects(list) {
+  let [markup, reach, plain] = ["", 0, false];
+  // Each function names its result, for a shadow after it.
+  let [last, next, count] = ["", "SourceGraphic", 0];
+  const matrix = (...values) => (markup += `<feColorMatrix type="matrix" values="${values.join(" ")} 0 0 0 1 0" result="${next}"/>`);
+  for (const [, name, inside] of list.matchAll(/([a-z-]+)\(([^()]*)\)/g)) {
+    [last, next] = [next, "r" + count++];
+    const words = inside.trim().split(/\s+/).filter(Boolean);
+    if (name === "blur" || name === "drop-shadow") {
+      const sizes = [];
+      let colour;
+      for (const word of words) {
+        const [, n, unit] = /^([-+]?[\d.]+(?:e[-+]?\d+)?)([a-z]*)$/.exec(word) ?? [];
+        if (n === undefined) colour = word;
+        else if (unit ? pixels[unit] : +n === 0) sizes.push(n * (pixels[unit] ?? 1));
+        else return;
+      }
+      const spread = (name === "blur" ? sizes[0] : sizes[2]) ?? 0;
+      if (spread < 0 || (name === "blur" ? sizes.length > 1 || colour : sizes.length < 2 || sizes.length > 3 || words.length > sizes.length + 1)) return;
+      const [x, y] = name === "blur" ? [0, 0] : sizes;
+      if (name !== "blur" && (!colour || colour === "currentcolor")) [colour, plain] = ["black", true];
+      if (name === "blur") markup += `<feGaussianBlur stdDeviation="${spread}" result="${next}"/>`;
+      // As its parts, because the renderer's <feDropShadow> has the wrong colour in sRGB.
+      else markup += `<feGaussianBlur stdDeviation="${spread}"/><feOffset dx="${x}" dy="${y}" result="moved"/><feFlood flood-color="${colour}"/>` +
+        `<feComposite in2="moved" operator="in" result="shadow"/><feMerge result="${next}"><feMergeNode in="shadow"/><feMergeNode in="${last}"/></feMerge>`;
+      reach += Math.max(Math.abs(x), Math.abs(y)) + 3 * spread;
+      continue;
+    }
+    const [, n, unit] = /^([-+]?[\d.]+(?:e[-+]?\d+)?)(%|[a-z]*)$/.exec(words[0] ?? (name === "hue-rotate" ? "0" : "1")) ?? [];
+    if (n === undefined || words.length > 1) return;
+    if (name === "hue-rotate") {
+      const turn = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 }[unit] ?? (+n === 0 ? 1 : undefined);
+      if (!turn) return;
+      markup += `<feColorMatrix type="hueRotate" values="${n * turn}" result="${next}"/>`;
+      continue;
+    }
+    const given = unit === "%" ? n / 100 : +n;
+    if (given < 0 || (unit && unit !== "%")) return;
+    const a = /^(?:grayscale|invert|opacity|sepia)$/.test(name) ? Math.min(1, given) : given;
+    const even = (scale, add) => matrix(scale, 0, 0, 0, add, 0, scale, 0, 0, add, 0, 0, scale, 0, add);
+    // The first weights are what is left of each colour, and the others what it takes from all three.
+    const mix = (left, ...from) => matrix(...from.flatMap((row, i) => [...row.map((part, k) => part * (1 - left) + (i === k ? left : 0)), 0, 0]));
+    const grey = [0.213, 0.715, 0.072];
+    if (name === "brightness") even(a, 0);
+    else if (name === "contrast") even(a, 0.5 - 0.5 * a);
+    else if (name === "invert") even(1 - 2 * a, a);
+    else if (name === "opacity") markup += `<feComponentTransfer result="${next}"><feFuncA type="linear" slope="${a}"/></feComponentTransfer>`;
+    else if (name === "sepia") mix(1 - a, [0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]);
+    else mix(name === "saturate" ? a : 1 - a, grey, grey, grey);
+  }
+  return { markup, reach, plain };
+}
 
 const hex = (n) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, "0");
 // rgb() and hsl() in any notation, as #rrggbbaa.
@@ -313,19 +369,25 @@ function supported(svg, handwritten, size) {
   const missing = new Set();
   const byId = new Map();
   const elements = [];
+  const symbolic = new Set();
   let within = false;
+  let deep = false;
   for (const [tag, , , name, attributes] of svg.matchAll(tags)) {
     if (tag.startsWith("</t")) within = false;
+    if (tag.startsWith("</s")) deep = false;
     if (!name) continue;
     const element = read(name, attributes);
     if (element.id !== undefined && !byId.has(element.id)) byId.set(element.id, element);
     if (name === "text") within = !tag.endsWith("/>");
     elements.push([element, within]);
+    if (deep) symbolic.add(element);
+    if (name === "symbol") deep = !tag.endsWith("/>");
   }
   const top = elements[0][0];
   const target = (element) => byId.get((element.href ?? element["xlink:href"] ?? "").trim().slice(1));
   // What an element is in the table above.
-  function kinds(element, within) {
+  const kinds = (element, within) => (symbolic.has(element) ? [...sort(element, within), "in symbol"] : sort(element, within));
+  function sort(element, within) {
     const { name, x, y, dx, dy } = element;
     if (element === top) return ["root"];
     if (name === "a" && within) return ["text a"];
@@ -345,12 +407,22 @@ function supported(svg, handwritten, size) {
     const sets = (last.match(/[.#]?[^.#]+/g) ?? ["*"]).map((key) => index.get(key) ?? new Set());
     return [...sets[0]].filter((kind) => sets.every((set) => set.has(kind)));
   }
+  // The rules that spread letters, whether something around a text does, and the texts it would make too long.
+  const spread = [];
+  const everywhere = new Set();
+  const fitted = [];
+  // What its transform turns or stretches, and what counts from its own box, in a style sheet.
+  const [turned, boxed] = [new Set(), new Set()];
+  const turns = /(?:rotate|scale|skew|matrix)/i;
   const marked = /marker(?:-start|-mid|-end)?\s*[:=]/.test(svg);
+  const coloured = /(?:^|[^\w-])color\s*[:=]/.test(svg);
   const lined = /underline|overline|line-through/.test(svg);
   const [starts, reversed] = [new Set(), new Set()];
   // The sizes CSS gives the whole picture, and its transform.
   const own = {};
-  let background, turn, layer, pre;
+  // CSS filter functions, by the ID of the filter that replaces them.
+  const functions = new Map();
+  let background, turn, layer, pre, whole, cast;
   const refuse = (what) => void missing.add(what);
 
   // Undefined for what a browser would skip.
@@ -400,6 +472,19 @@ function supported(svg, handwritten, size) {
       },
     );
     if (paint) result = result.trim() || "none";
+    if (name === "transform")
+      result = result.replace(/(translate|scale)([xy])\(([^()]*)\)/g, (_, call, axis, by) =>
+        `${call}(${axis === "x" ? by : call === "scale" ? 1 : 0} ${axis === "y" ? by : call === "scale" ? 1 : 0})`);
+    if (name === "filter" && !odd)
+      result = result.replace(/url\([^)]*\)|(?:(?!url\()[a-z-]+\([^()]*\)\s*)+/g, (list) => {
+        if (list.startsWith("url(")) return list;
+        const made = effects(list);
+        if (!made) return refuse("filter: " + text.slice(0, 40)), list;
+        if (made.plain && coloured) refuse("drop-shadow() without a colour");
+        const id = [...functions].find(([, one]) => one.markup === made.markup)?.[0] ?? "~" + functions.size;
+        functions.set(id, made);
+        return `url(#${id}) `;
+      }).trim();
     if (/^(?:mask|clip-path)$/.test(name) && /^url\(#[^()]*\)\s*\S/.test(result)) refuse(name + ": " + text.slice(0, 40));
     if (keywords[name] && !keywords[name].has(result)) return;
     // It leaves out a clip with the word itself.
@@ -441,6 +526,8 @@ function supported(svg, handwritten, size) {
   function check(kinds, name, given) {
     const kind = kinds.find((kind) => misread[name]?.[0].test(kind));
     if (kind && !harmless(name, given)) refuse(`${name} on <${kind.split(" ").at(-1)}>`);
+    if (name === "filter" && kinds.includes("root") && /drop-shadow|url/i.test(given)) cast = true;
+    if (name === "filter" && kinds.some((kind) => /^(?:root|switch)$/.test(kind))) whole = true;
     // The background isn't part of what these apply to.
     if (kinds.includes("root") && /^(?:opacity|filter|mask|clip-path|mix-blend-mode|display|visibility)$/.test(name) && !(name === "visibility" ? /^visible/i.test(given) : harmless(name, given)))
       layer = name;
@@ -448,7 +535,8 @@ function supported(svg, handwritten, size) {
 
   // root: how much these declarations weigh, if they are for the picture as a whole.
   // kinds: what they are for.
-  function declarations(items, root, kinds) {
+  // selector: undefined in a style attribute.
+  function declarations(items, root, kinds, selector) {
     const kept = [];
     for (const { text } of items) {
       if (text === undefined) {
@@ -476,6 +564,14 @@ function supported(svg, handwritten, size) {
         else if (!/^none$/i.test(given)) refuse("transform on <svg>");
         continue;
       }
+      if (spacing.test(name) && nonzero.test(given)) spreads(name, kinds, selector);
+      if (!kinds.includes("in symbol")) percent(kinds, name, given);
+      if (selector && /%/.test(given) && name.startsWith("stroke-") && kinds.includes("in symbol")) refuse(`CSS ${name} in % in a <symbol>`);
+      if (name === "transform" && turns.test(given)) kinds.forEach((kind) => turned.add(kind));
+      if (name === "transform-box") {
+        if (/^(?:fill|content|stroke|border)-box/i.test(given)) kinds.forEach((kind) => boxed.add(kind));
+        continue;
+      }
       if (!presentation.has(name) && (root || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
       if (name === "font") kept.push(font(given));
       else if (presentation.has(name)) {
@@ -494,6 +590,18 @@ function supported(svg, handwritten, size) {
   }
 
   const inline = 1e9;
+  const texts = /^(?:text|tspan|textPath|text a|in symbol|placed tspan)$/;
+  const outlined = /^stroke-(?:width|dash)/;
+  const nonzero = /[1-9]/;
+  const spacing = /^(?:letter|word)-spacing$/;
+  // A symbol inside would take it of its own size.
+  const percent = (kinds, name, given) => {
+    if (outlined.test(name) && given.includes("%") && symbolic.size && kinds.some((kind) => /^(?:root|svg|g|a|use|switch)$/.test(kind))) refuse(`${name} in % around a <symbol>`);
+  };
+  const spreads = (name, kinds, selector) => {
+    if (selector ? kinds.some((kind) => !texts.test(kind)) : !texts.test(kinds[0])) everywhere.add(name);
+    else if (selector) spread.push([name, selector.split(/[\s>+]+/).at(-1)]);
+  };
   // How specific a selector of one element is, plus one, or 0 if it isn't for this element.
   function weigh(selector, element) {
     const [, name, rest] = /^([\w-]*)((?:[.#][\w-]+)*)$/.exec(selector) ?? [];
@@ -522,7 +630,7 @@ function supported(svg, handwritten, size) {
         // Inside :not() or :is() such a state doesn't rule the selector out.
         const bare = one.replace(/\[[^\]]*\]/g, "").replace(/^([^(]*)\([^]*\)/, "$1");
         if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(bare)) continue;
-        const kept = declarations(inner, one === ":root" ? 1e3 : weigh(one, top), chosen(one));
+        const kept = declarations(inner, one === ":root" ? 1e3 : weigh(one, top), chosen(one), one);
         if (!kept) continue;
         if (handwritten) {
           const odd = one.replace(/\[[\w-]+(?:[~|]?=(?:"[^"]*"|'[^']*'|[\w-]+))?\]/g, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
@@ -544,6 +652,11 @@ function supported(svg, handwritten, size) {
   let space;
   // The width and height of the symbol this is in.
   let box;
+  const shares = (key, given) => given?.replace(/[-+]?[\d.]+%/g, (part) => {
+    const [w, h] = box;
+    if (!(w && h)) refuse("% in a <symbol> without a viewBox");
+    return String((parseFloat(part) / 100) * (/^(?:d?x|x\d|cx|rx|width)$/.test(key) ? w : /^(?:d?y|y\d|cy|ry|height)$/.test(key) ? h : Math.hypot(w, h) / Math.SQRT2));
+  });
   let result = svg.replace(tags,
     (tag, type, css, name, attributes) => {
       if (css !== undefined) {
@@ -561,6 +674,8 @@ function supported(svg, handwritten, size) {
       const root = !at;
       const [element, within] = elements[at++];
       const is = kinds(element, within);
+      // Animations are left out, and their fill isn't a colour.
+      if (/^(?:animate\w*|set)$/.test(name)) return tag;
       // A browser leaves out what needs an extension it lacks, as Illustrator writes for itself.
       if (/^(?:\w+:)?foreignObject$/.test(name) && !/^(?!.*(?:xhtml|MathML)).*\S/s.test(element.requiredExtensions ?? "")) refuse("foreignObject");
       const symbol = name === "use" && target(element);
@@ -571,6 +686,7 @@ function supported(svg, handwritten, size) {
       // It takes this colour for one of linearRGB already.
       let linear = false;
       const own = (key) => element[key] ?? new RegExp("(?:^|[;\\s])" + key + "\\s*:\\s*([^;]+)", "i").exec(element.style ?? "")?.[1].trim();
+      if (name === "text" && stretched && /^\s*spacingAndGlyphs/.test(element.lengthAdjust)) fitted.push([element, own]);
       if (name === "text" && stretched && !/^start$/i.test(own("text-anchor") ?? (anchored ? "" : "start"))) refuse("textLength with text-anchor");
       if (name === "filter") space = own("color-interpolation-filters");
       if (/^fe(?:Diffuse|Specular)Lighting$/.test(name) && !/^sRGB$/i.test(own("color-interpolation-filters") ?? space ?? "")) {
@@ -578,6 +694,13 @@ function supported(svg, handwritten, size) {
         linear = !spaces || (own("color-interpolation-filters") ?? space) !== undefined;
         const light = own("lighting-color") ?? "white";
         if (!/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/i.test(light) && !(linear && /^(?:#|rgb|hsl)/i.test(element["lighting-color"]))) refuse("lighting-color: " + light.slice(0, 40));
+      }
+      // And that of a shadow for one of linearRGB, but only in sRGB.
+      const inside = own("color-interpolation-filters") ?? space;
+      if (name === "feDropShadow" && (inside === undefined ? spaces : /^sRGB$/i.test(inside))) {
+        linear = true;
+        const shade = own("flood-color") ?? "black";
+        if (!/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/i.test(shade) && !(inside && /^(?:#|rgb|hsl)/i.test(element["flood-color"]) && !/flood-color\s*:/.test(svg))) refuse("flood-color: " + shade.slice(0, 40));
       }
       let more = "";
       // Without a size on <use>, a symbol's own counts.
@@ -598,6 +721,9 @@ function supported(svg, handwritten, size) {
         const given = decode(quoted.slice(1, -1));
         let next = given;
         check(is, key, given);
+        if (spacing.test(key) && nonzero.test(given)) spreads(key, is);
+        if (!box) percent(is, key, given);
+        if (key === "transform" && turns.test(given)) is.forEach((kind) => turned.add(kind));
         // Nothing is shown at this size, but the renderer reads it as no size.
         if ((/^(?:width|height)$/.test(key) && (/^(?:svg|fe\w+)$/.test(root ? "" : name) || symbol?.name === "symbol") && parseFloat(given) === 0) || (symbol?.name === "symbol" && given === "auto") ||
           (key === "viewBox" && given.trim().split(/[\s,]+/).slice(2).some((side) => parseFloat(side) === 0))) refuse(`${key}="${given.slice(0, 40)}"`);
@@ -625,27 +751,28 @@ function supported(svg, handwritten, size) {
         } else if (key === "preserveAspectRatio" && (/^\s*defer/.test(given) || (name === "marker" && /^\s*xM.*slice/.test(given)))) refuse(key + ": " + given.slice(0, 40));
         else if (!given.trim() && presentation.has(key)) return "";
         else if (key !== "transform" && (presentation.has(key) || lengths.has(key))) next = value(key, given);
-        if (linear && key === "lighting-color" && next.startsWith("#"))
-          next = "#" + (next.length < 7 ? next.slice(1, 4).replace(/./g, "$&$&") : next.slice(1, 7)).replace(/../g, (part) => {
+        if (linear && /^(?:lighting|flood)-color$/.test(key) && next.startsWith("#"))
+          next = "#" + (next.length < 7 ? next.slice(1).replace(/./g, "$&$&") : next.slice(1)).replace(/../g, (part, at) => {
+            if (at > 5) return key === "flood-color" ? part : "";
             const c = parseInt(part, 16) / 255;
             return hex(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
           });
         // Of the symbol, where the renderer takes the whole picture.
-        if (box && name !== "symbol" && /^[-+\d.]+%$/.test(next) && (key === "stroke-width" || (geometry.has(key) || /^(?:d[xy]|[xy][12])$/.test(key)) && /^(?:rect|circle|ellipse|line|image|use|text|tspan|svg)$/.test(name))) {
-          const [w, h] = box;
-          if (!(w && h)) refuse("% in a <symbol> without a viewBox");
-          next = String((parseFloat(next) / 100) * (/^(?:d?x|x\d|cx|rx|width)$/.test(key) ? w : /^(?:d?y|y\d|cy|ry|height)$/.test(key) ? h : Math.hypot(w, h) / Math.SQRT2));
-        }
+        if (box && (outlined.test(key) || name !== "symbol" && (geometry.has(key) || /^(?:d[xy]|[xy][12])$/.test(key)) && /^(?:rect|circle|ellipse|line|image|use|text|tspan|svg)$/.test(name))) next = shares(key, next);
+        if (box && key === "style") next = next.split(";").map((one) => (outlined.test(one.split(":")[0]) ? shares("", one) : one)).join(";");
         if (next === undefined) return "";
         return next === given ? whole : key + equals + '"' + encode(next) + '"';
       }) + ">";
     },
   );
+  for (const name of ["letter-spacing", "word-spacing"])
+    if (fitted.some(([element, own]) => (own(name) ? nonzero.test(own(name)) : everywhere.has(name) || spread.some(([other, one]) => other === name && (/[^\w.#-]/.test(one) || weigh(one, element)))))) refuse("textLength with " + name);
+  if ([...boxed].some((kind) => turned.has(kind))) refuse("CSS transform-box");
   if ([...reversed].some((id) => starts.has(id))) refuse("auto-start-reverse at the start of a line");
   const { svg: written, wide } = spaced(result);
   if (wide && pre && handwritten) refuse(pre);
   // On a white page a white one looks the same either way.
-  if (background && layer && !/^(?:white|#f+)$/i.test(background)) refuse(layer + " with a background");
+  if (background && layer && (cast || !/^(?:white|#f+)$/i.test(background))) refuse((cast ? "filter" : layer) + " with a background");
   if (turn?.trim() && turn !== "none") {
     // Around the middle, as a browser does. Lengths would be in the page's units, not the picture's.
     const n = "[-+\\d.e]+";
@@ -671,7 +798,229 @@ function supported(svg, handwritten, size) {
       const most = /^([\d.]+)px$/i.exec(given)?.[1];
       if (!most || (limit === "min" ? most > +top[side] : most < +top[side])) refuse("CSS " + name + " without a viewBox");
     }
-  return { svg: written, background, sized, css, turn, missing: [...missing].slice(0, 5).join(", ") };
+  return { svg: written, background, sized, css, turn, functions, whole, top, missing: [...missing].slice(0, 5).join(", ") };
+}
+
+// What the picture shows of the units its shapes are in: from where, and how much.
+function view({ width, height, viewBox, preserveAspectRatio = "" }, sized) {
+  const [x, y, across, down] = sized ? [0, 0, +width, +height] : viewBox.trim().split(/[\s,]+/).map(Number);
+  const [wide, high] = [width / across, height / down];
+  const scale = /slice/.test(preserveAspectRatio) ? Math.max(wide, high) : Math.min(wide, high);
+  const align = /x(Min|Mid|Max)Y(Min|Mid|Max)/.exec(preserveAspectRatio)?.slice(1) ?? ["Mid", "Mid"];
+  const seen = [width / scale, height / scale];
+  const start = [x, y].map((from, i) => from - (seen[i] - [across, down][i]) * { Min: 0, Mid: 0.5, Max: 1 }[align[i]]);
+  return { start, seen, unit: 1 / scale, uneven: /none/.test(preserveAspectRatio) && Math.abs(wide / high - 1) > 0.001 };
+}
+
+// Where the layers are, what is painted in tiles, and what has a filter: which, and with what matrix and box.
+function layers(Resvg, drawing, functions) {
+  const text = drawing.toString();
+  const attribute = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+  const links = (tag, name) => [...(attribute(tag, name) ?? "").matchAll(/url\(#([^)]*)\)/g)].map(([, id]) => id);
+  const numbers = (tag, ...names) => names.map((name) => +(attribute(tag, name) ?? 0));
+  const measure = (shapes) => {
+    if (!shapes) return;
+    const alone = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">${shapes}</svg>`);
+    const box = alone.getBBox();
+    alone.free();
+    return box && [box.x, box.y, box.x + box.width, box.y + box.height];
+  };
+  const path = ([x, y, right, bottom]) => `<path d="M${x} ${y}H${right}V${bottom}H${x}z"/>`;
+  const filters = new Map(text.split(/(?=<filter )/).slice(1).map((one) => {
+    const [tag] = /^<filter (?:"[^"]*"|[^">])*>/.exec(one);
+    const markup = one.slice(tag.length).split("</filter>")[0];
+    // What the renderer lays out along the page, whichever way the shape is turned.
+    const upright = /\sd[xy]="-?[\d.]*[1-9]|<fe(?:Turbulence|Tile|Image|DisplacementMap|ConvolveMatrix|DiffuseLighting|SpecularLighting)\b|<feFlood[^>]*flood-opacity="(?!0")/.test(markup);
+    return [attribute(tag, "id"), { tag, upright, blurs: markup.includes("stdDeviation") }];
+  }));
+  // Filters count the shapes in them without what other filters add: bare without outlines, and ink with them.
+  const measured = [...filters.keys()].some((id) => !id.startsWith("~"));
+  const inside = new Map();
+  const found = { filtered: [], placed: [], tiles: [], unsupported: undefined };
+  const open = [{ shapes: "", bare: "", ink: "", matrix: [1, 0, 0, 1, 0, 0] }];
+  for (const [tag, end, name] of text.matchAll(/<(\/?)(g|mask|pattern|path|image|clipPath)\b(?:"[^"]*"|[^">])*>/g)) {
+    const around = open.at(-1);
+    if (!end) {
+      around.first ??= attribute(tag, "id") ?? "";
+      if (name === "path") {
+        const plain = tag.replace(/url\([^)]*\)/g, "#000");
+        around.shapes += plain;
+        if (measured) [around.bare, around.ink] = [around.bare + plain.replace(/ stroke="[^"]*"/, ' stroke="none"'), around.ink + plain];
+        // A tile is drawn on its own, neither turned nor mirrored.
+        for (const id of [...links(tag, "fill"), ...links(tag, "stroke")]) {
+          const { shapes, holds, scale } = inside.get(id) ?? {};
+          const box = holds && measure(shapes);
+          if (box) found.tiles.push([0, 1].map((i) => -box[i] * scale * Math.hypot(around.matrix[2 * i], around.matrix[2 * i + 1])));
+        }
+      } else if (name === "image") {
+        const [x, y, width, height] = numbers(tag, "x", "y", "width", "height");
+        for (const kind of ["shapes", "bare", "ink"]) around[kind] += path([x, y, x + width, y + height]);
+      } else if (!tag.endsWith("/>")) {
+        const [a, b, c, d, e, f] = around.matrix;
+        const own = (attribute(tag, "transform") ?? "").match(/-?[\d.]+(?:e[-+]?\d+)?/g)?.map(Number) ?? [1, 0, 0, 1, 0, 0];
+        const [p, q, r, s, t, u] = own;
+        open.push({ tag, own, shapes: "", bare: "", ink: "", matrix: [a * p + c * q, b * p + d * q, a * r + c * s, b * r + d * s, a * t + c * u + e, b * t + d * u + f] });
+      }
+      continue;
+    }
+    if (name === "path" || name === "image") continue;
+    const { tag: start, own, matrix, first, ...held } = open.pop();
+    if (name === "clipPath") continue;
+    if (name !== "g") {
+      const turn = (attribute(start, "patternTransform") ?? "").match(/-?[\d.]+(?:e[-+]?\d+)?/g)?.map(Number) ?? [1, 0, 0, 1];
+      inside.set(attribute(start, "id"), { ...held, scale: Math.max(Math.hypot(turn[0], turn[1]), Math.hypot(turn[2], turn[3])) });
+      continue;
+    }
+    let { shapes, bare, ink, holds } = held;
+    const layer = /\s(?:opacity|clip-path|mask|filter)=|mix-blend-mode|isolation:isolate/.test(start);
+    if (layer) {
+      for (const id of links(start, "mask")) {
+        shapes += inside.get(id)?.shapes ?? "";
+        holds ||= inside.get(id)?.holds;
+      }
+      let box = measure(shapes);
+      const used = links(start, "filter");
+      if (box) {
+        for (const id of used) {
+          const { reach } = functions.get(id) ?? {};
+          if (reach !== undefined) {
+            box = [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach];
+            continue;
+          }
+          const { tag = "", upright, blurs } = filters.get(id) ?? {};
+          const [x, y, width, height] = numbers(tag, "x", "y", "width", "height");
+          let region = [x, y, x + width, y + height];
+          if (!attribute(tag, "filterUnits")) {
+            const plain = measure(bare) ?? box;
+            region = region.map((share, i) => plain[i % 2] + share * (plain[(i % 2) + 2] - plain[i % 2]));
+          }
+          // It cuts the shape to that before it blurs it, and a browser after. Neither draws a straight line then.
+          const ours = id.startsWith("~");
+          const past = (box, share) => region[0] < region[2] && region[1] < region[3] &&
+            [0, 1].some((i) => Math.max(region[i] - box[i], box[i + 2] - region[i + 2]) > (box[i + 2] - box[i]) * share);
+          if (blurs && !ours && past(measure(ink) ?? box, 0.25)) found.unsupported ??= `url(#${id}) on a shape larger than the filter`;
+          const [a, b, c, d] = matrix;
+          // Those from above already fit.
+          const askew = Math.abs(b) + Math.abs(c) > 1e-4 * (Math.abs(a) + Math.abs(d));
+          if (!ours && (upright ? a < 0 || d < 0 || askew : askew && past(box, 0.02))) found.unsupported ??= `url(#${id}) on a turned or mirrored shape`;
+          box = region;
+        }
+        // How far the filters around this one reach, in pixels of the picture.
+        const around = used.length ? open.reduce((sum, { tag = "", matrix: [a, b, c, d] }) =>
+          links(tag, "filter").reduce((sum, id) => sum + (functions.get(id)?.reach ?? Infinity) * Math.sqrt(Math.abs(a * d - b * c)), sum), 0) : 0;
+        if (used.length) found.filtered.push({ id: attribute(start, "id") ?? first, used, matrix, box, around });
+        shapes = path(box);
+        const [a, b, c, d, e, f] = matrix;
+        const corners = [0, 2].flatMap((i) => [1, 3].map((k) => [a * box[i] + c * box[k] + e, b * box[i] + d * box[k] + f]));
+        const sides = [0, 1].map((i) => corners.map((corner) => corner[i]));
+        found.placed.push({ holds, from: sides.map((side) => Math.min(...side)), to: sides.map((side) => Math.max(...side)) });
+      }
+    }
+    const parent = open.at(-1);
+    const place = (given) => given && `<g transform="matrix(${own.join(" ")})">${given}</g>`;
+    if (layer && bare) [bare, ink] = [bare, ink].map((given) => path(measure(given) ?? [0, 0, 0, 0]));
+    parent.shapes += place(shapes);
+    parent.bare += place(bare);
+    parent.ink += place(ink);
+    parent.holds ||= layer || holds;
+  }
+  return found;
+}
+
+// Gives every element with a CSS filter function a filter as large as it needs.
+function reaching(Resvg, svg, font, functions, whole, { start, seen, unit }) {
+  const define = (id, one, [x, y, right, bottom], [a, b, c, d]) => {
+    // The renderer moves a shadow along the page, whichever way the shape is turned.
+    const markup = functions.get(one).markup.replace(/dx="([^"]*)" dy="([^"]*)"/g, (_, dx, dy) =>
+      `dx="${(a * dx + c * dy) / Math.hypot(a, b)}" dy="${(b * dx + d * dy) / Math.hypot(c, d)}"`);
+    return `<filter id="${id}" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${right - x}" height="${bottom - y}" color-interpolation-filters="sRGB">${markup}</filter>`;
+  };
+  const finish = (svg, more) => svg.replace(/<\/svg\s*>\s*(?:<!--[^]*?-->\s*)*$/, (end) => "<defs>" + more + "</defs>" + end);
+  // The renderer reports an element by its ID, or by the first one in it, but not the picture or a <switch>.
+  const ids = new Map();
+  let named = svg;
+  if (!whole)
+    named = svg.replace(tags, (tag, type, css, name, attributes) => {
+      if (!name) return tag;
+      const id = read(name, attributes).id ?? "~e" + ids.size;
+      ids.set(id, (ids.get(id) ?? 0) + 1);
+      return /\sid\s*=/.test(attributes) ? tag : `<${name} id="${id}"${attributes}>`;
+    });
+  const all = [-1e5, -1e5, 1e5, 1e5];
+  const drawing = new Resvg(finish(named, [...functions.keys()].map((id) => define(id, id, all, [1, 0, 0, 1])).join("")), { font });
+  const { filtered } = layers(Resvg, drawing, functions);
+  drawing.free();
+  const own = new Map();
+  // What <use> draws has no ID, so all of it shares one filter.
+  const shared = new Map([...functions.keys()].map((id) => [id, { box: [0, 0, 1, 1], matrix: [1, 0, 0, 1], fresh: true }]));
+  let turned = false;
+  const join = (one, { box, matrix }) => {
+    const { box: [x, y, right, bottom], matrix: before } = shared.get(one);
+    const angle = ([a, b, c, d]) => [a / Math.hypot(a, b), b / Math.hypot(a, b), c / Math.hypot(c, d), d / Math.hypot(c, d)];
+    if (/dx=/.test(functions.get(one).markup) && angle(before).some((part, i) => Math.abs(part - angle(matrix)[i]) > 0.01)) turned = true;
+    return { matrix, box: [Math.min(x, box[0]), Math.min(y, box[1]), Math.max(right, box[2]), Math.max(bottom, box[3])] };
+  };
+  for (const { id, used, matrix, box, around } of filtered) {
+    if (!used.some((one) => functions.has(one))) continue;
+    const [a, b, c, d, e, f] = matrix;
+    const area = a * d - b * c;
+    if (used.every((one) => functions.has(one)) && area) {
+      // Only what can reach the picture counts, so that a large shape doesn't take a large layer.
+      const reach = used.reduce((sum, one) => sum + functions.get(one).reach, around / Math.sqrt(Math.abs(area)));
+      const corners = [0, 1].flatMap((i) => [0, 1].map((k) => [start[0] + i * seen[0] - e, start[1] + k * seen[1] - f]))
+        .map(([x, y]) => [(d * x - c * y) / area, (a * y - b * x) / area]);
+      for (const i of [0, 1]) {
+        const [from, to] = [Math.min(...corners.map((at) => at[i])) - reach, Math.max(...corners.map((at) => at[i])) + reach];
+        // At its very edge a moved shadow gets a pixel more, so keep two of them clear.
+        const edge = (2 * unit) / Math.sqrt(Math.abs(area));
+        if (box[i] >= to || box[i + 2] <= from) [box[i], box[i + 2]] = [from, from + edge];
+        else [box[i], box[i + 2]] = [Math.max(box[i], from) - edge, Math.min(box[i + 2], to) + edge];
+      }
+    }
+    if (ids.get(id) === 1) own.set(id, { used, box, matrix });
+    else for (const one of used.filter((one) => functions.has(one))) shared.set(one, shared.get(one).fresh ? { box, matrix } : join(one, { box, matrix }));
+  }
+  // A copy that <use> makes has the filter of its original, so that one must be large enough for it too.
+  for (const entry of own.values())
+    for (const one of entry.used) if (shared.has(one) && !shared.get(one).fresh) entry.box = join(one, entry).box;
+  let more = [...shared].map(([id, { box, matrix }]) => define(id, id, box, matrix)).join("");
+  let count = 0;
+  const result = named.replace(tags, (tag, type, css, name, attributes) => {
+    const { used, box, matrix } = (name && own.get(read(name, attributes).id)) || {};
+    if (!used) return tag;
+    const filter = "filter:" + used.map((one) => {
+      if (!functions.has(one)) return `url(#${one})`;
+      const mine = `~${count++}-`;
+      more += define(mine, one, box, matrix);
+      return `url(#${mine})`;
+    }).join(" ");
+    const styled = attributes.replace(/(\sstyle\s*=\s*)("[^"]*|'[^']*)/, (_, start, given) => start + given + ";" + filter);
+    return `<${name}${styled === attributes ? ` style="${filter}"` : ""}${styled}>`;
+  });
+  return { svg: finish(result, more), turned };
+}
+
+// How much larger the canvas must be, in pixels: twice its width or height from the top left of the layer
+// around it, the renderer leaves out the rest of a layer, and it stops at one that lies past that as a whole.
+function room({ placed, tiles }, { start, seen, uneven }, width, height) {
+  const pixel = width / seen[0];
+  const [before, after] = [[0, 0], [0, 0]];
+  const full = [width, height].map((side, i) => {
+    let [past, last] = [0, side];
+    for (const { holds, from, to } of placed) {
+      const [first, end] = [from[i], to[i]].map((at) => (at - start[i]) * pixel);
+      if (holds) before[i] = Math.max(before[i], -first);
+      past = Math.max(past, -end);
+      last = Math.max(last, first);
+      after[i] = Math.max(after[i], end);
+    }
+    for (const tile of tiles) before[i] = Math.max(before[i], tile[i] * pixel);
+    const need = Math.max((before[i] + last) / 2, past / 2) + 8;
+    return need > side ? Math.ceil(need) : side;
+  });
+  if (full[0] === width && full[1] === height) return;
+  const largest = uneven ? Infinity : Math.max(full[0] * full[1], [0, 1].reduce((area, i) => area * (before[i] + Math.min(2 * full[i], after[i])), 1));
+  return { start, full, pixel, largest };
 }
 
 // Whether anything shows past the right or bottom edge. The outer half of a thin frame may.
@@ -679,7 +1028,8 @@ function cropped(Resvg, drawing) {
   const over = (box, by) => box && (box.x + box.width > drawing.width + by || box.y + box.height > drawing.height + by);
   const box = drawing.getBBox();
   if (!over(box, 2)) return false;
-  const [width, height] = [Math.max(drawing.width, box.x + box.width), Math.max(drawing.height, box.y + box.height)].map(Math.ceil);
+  // Twice as much holds the layers that start before the left or top edge.
+  const [width, height] = [[drawing.width, box.x, box.x + box.width], [drawing.height, box.y, box.y + box.height]].map(([side, from, to]) => Math.ceil(Math.max(side, to, (to - from) / 2 + 4)));
   // That box counts what is clipped or transparent too, so look at the pixels, unless there are too many.
   if (width * height > 4e6) return true;
   const whole = new Resvg(drawing.toString().replace(/^<svg [^>]*?viewBox="[^"]*"/, `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"`));
@@ -689,6 +1039,8 @@ function cropped(Resvg, drawing) {
 }
 
 const largest = 3_000_000;
+// The pixels of the largest layer. A picture may need a few, at 4 bytes each.
+const largestLayer = 40_000_000;
 function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css: used }) {
   const font = {
     fontBuffers: fonts, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
@@ -698,23 +1050,49 @@ function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css
   new Resvg(source, { font }).free();
   const missing = unknown(source);
   if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
-  const { svg: flat, background, sized, css, turn, missing: unsupported } = supported(source, handwritten, size);
+  const { svg: flat, background, sized, css, turn, functions, whole, top, missing: unsupported } = supported(source, handwritten, size);
   // The server lays it out again with these.
   if (!used && Object.keys(css).length) return { css };
   if (unsupported || unread) return { unsupported: unsupported || unread };
+  const shown = view(top, size !== undefined);
   let svg = flat;
+  if (functions.size) {
+    const { svg: larger, turned } = reaching(Resvg, flat, font, functions, whole, shown);
+    if (turned) return { unsupported: "drop-shadow() on a <use> that is turned" };
+    svg = larger;
+  }
   if (turn) {
     // A browser cuts it off at its edges before turning it.
-    const drawing = new Resvg(flat, { font });
+    const drawing = new Resvg(svg, { font });
     const box = drawing.getBBox();
     const outside = box && (box.x < -2 || box.y < -2 || box.x + box.width > drawing.width + 2 || box.y + box.height > drawing.height + 2);
     drawing.free();
     if (outside) return { unsupported: "transform on <svg>" };
-    svg = flat.replace("<svg", () => "<svg" + turn);
+    svg = svg.replace("<svg", () => "<svg" + turn);
   }
+  const least = width / 2;
+  let extent;
   for (;;) {
-    const drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: width } });
+    let drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: width } });
     if (size !== undefined && (size || sized) && cropped(Resvg, drawing)) return { unsupported: (size || sized) + " without a viewBox" };
+    const height = Math.ceil((width * top.height) / top.width);
+    extent ??= layers(Resvg, drawing, new Map());
+    if (extent.unsupported) return { unsupported: extent.unsupported };
+    const more = room(extent, shown, width, height);
+    if (more?.largest > largestLayer) {
+      drawing.free();
+      if (width <= least || more.largest === Infinity) return { unsupported: "shapes too far outside the picture" };
+      width = Math.max(1, Math.floor(least));
+      continue;
+    }
+    if (more) {
+      const box = drawing.getBBox();
+      drawing.free();
+      drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: more.full[0] }, crop: { left: 0, top: 0, right: width, bottom: height } });
+      [box.x, box.y] = more.start;
+      [box.width, box.height] = more.full.map((side) => side / more.pixel);
+      drawing.cropByBBox(box);
+    }
     const image = drawing.render();
     const png = image.asPng();
     image.free();

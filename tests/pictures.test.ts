@@ -1,6 +1,7 @@
 import "./home";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Worker } from "node:worker_threads";
 import { strFromU8, unzipSync } from "fflate";
 import { marked, type Token, type Tokens } from "marked";
 import { drawnPictures, drawPicture } from "../server/pictures";
@@ -341,6 +342,22 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('style="outline:3px solid red"'), "CSS outline"],
     [shape('style="-webkit-mask-image:linear-gradient(red, blue)"'), "CSS mask-image"],
     [shape("", "", '<text style="white-space:pre">a  b</text>'), "white-space: pre"],
+    // The spacing would come on top of the length asked for, wherever it is set.
+    ...[['<text letter-spacing="4" ', ""], ['<text style="letter-spacing:4px" ', ""], ['<text class="t" ', ".t{letter-spacing:4px}"], ['<g letter-spacing="4"><text ', "", "</g>"], ['<g class="t"><text ', ".t{letter-spacing:4px}", "</g>"]].map(
+      ([open, css, close = ""]): [string, string] => [shape("", css, `${open}textLength="60" lengthAdjust="spacingAndGlyphs">REVENUE</text>${close}`), "textLength with letter-spacing"]),
+    [shape("", ".bars{stroke-width:5%}", '<symbol id="s" viewBox="0 0 20 20"><path class="bars" d="M2 5h16" stroke="red"/></symbol>'), "CSS stroke-width in % in a <symbol>"],
+    [shape('style="transform-box:fill-box;transform:rotate(20deg)"'), "CSS transform-box"],
+    [shape('transform="rotate(20)"', "rect{transform-box:fill-box}"), "CSS transform-box"],
+    [shape('style="filter:blur(1em)"'), "filter: blur(1em)"],
+    [shape('color="red" style="filter:drop-shadow(0 2px 1px)"'), "drop-shadow() without a colour"],
+    [shape("", "", '<text word-spacing="4" textLength="60" lengthAdjust="spacingAndGlyphs">A B</text>'), "textLength with word-spacing"],
+    [shape("", "", '<g stroke-width="5%"><symbol id="s" viewBox="0 0 20 20"><path d="M2 5h16" stroke="red"/></symbol><use href="#s"/></g>'), "stroke-width in % around a <symbol>"],
+    [shape("", "", '<filter id="f" color-interpolation-filters="sRGB"><feDropShadow flood-color="orange"/></filter>'), "flood-color: orange"],
+    ['<svg viewBox="0 0 9 9" style="background:#fff;filter:drop-shadow(0 1px 1px red)"/>', "filter with a background"],
+    // The renderer moves a shadow along the page, and cuts a shape to its filter before blurring it.
+    [shape('transform="scale(-1 1)" filter="url(#f)"', "", '<filter id="f"><feOffset dx="4"/></filter>'), "url(#f) on a turned or mirrored shape"],
+    [shape("", "", '<filter id="f"><feGaussianBlur stdDeviation="2"/></filter><path d="M9 20L80 22" stroke="red" stroke-width="20" filter="url(#f)"/>'), "url(#f) on a shape larger than the filter"],
+    [shape("", ".a{filter:drop-shadow(9px 0 0 red)}", '<symbol id="s"><rect class="a" width="9" height="9"/></symbol><use href="#s"/><use href="#s" transform="rotate(90)"/>'), "drop-shadow() on a <use> that is turned"],
     // The background isn't part of what these change.
     ...["opacity:0.5", "filter:blur(2px)", "mask:url(#m)", "clip-path:url(#c)", "visibility:hidden"].flatMap((style): [string, string][] => {
       const [name, given] = style.split(":");
@@ -458,6 +475,22 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
     ['<svg viewBox="0 0 90 40"><switch><g requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"/><text y="20">No</text></switch></svg>', '<svg viewBox="0 0 90 40"/>'],
     ['<svg viewBox="0 0 90 40"><switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><path d="M0 0h9v9z"/></switch></svg>', '<svg viewBox="0 0 90 40"><path d="M0 0h9v9z"/></svg>'],
   ];
+  const stretched = 'textLength="60" lengthAdjust="spacingAndGlyphs"';
+  const symbol = (attributes: string) =>
+    `<svg viewBox="0 0 320 100"><symbol id="s" viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16" stroke="black" ${attributes}/></symbol><use href="#s" width="40" height="40"/></svg>`;
+  pairs.push(
+    // Animations are left out, and here fill says what stays at their end.
+    ...["animate", "set", "animateTransform", "animateMotion"].flatMap((name) => ["freeze", "remove"].map((fill): [string, string] =>
+      [rect("", "", `><${name} fill="${fill}" dur="1s"/><g/`), rect("")])),
+    [text(stretched, "A").replace("</text>", '</text><text letter-spacing="4"/>'), text(stretched, "A")],
+    [text(`letter-spacing="0" ${stretched}`), text(stretched)],
+    [symbol('style="stroke-width:5%"'), symbol('stroke-width="1"')],
+    [symbol('stroke-width="5%"'), symbol('stroke-width="1"')],
+    [rect('style="transform:translateX(4px) translateY(2px)"'), rect('transform="translate(4 2)"')],
+    [rect("", "rect{transform:scaleX(.5) scaleY(2)}"), rect('transform="scale(.5 2)"')],
+    // Turning around its own box changes nothing if nothing turns.
+    [rect('style="transform-box:fill-box;transform:translate(4px, 2px)"'), rect('transform="translate(4 2)"')],
+  );
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
   // White can't show that the background isn't part of the opacity.
@@ -466,6 +499,81 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   assert.equal(await draw(rect('style="margin:0;padding:0"', "svg{width:auto;height:auto}")), await draw(rect("")));
   // Text that only mentions a feature isn't one.
   await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
+});
+
+test("a crash of the renderer isn't called slow", async (t) => {
+  t.mock.method(Worker.prototype, "postMessage", function (this: Worker) {
+    setImmediate(() => this.emit("message", { error: "unreachable", broken: true }));
+  });
+  assert.deepEqual(await drawPicture("crash", svg(good("Crash"))), { reason: "Picture not drawn. The renderer stopped on it. Simplify it." });
+  t.mock.restoreAll();
+  assert.ok("png" in (await drawPicture("crash", svg(good("After")))));
+});
+
+test("a CSS filter function reaches past the shape, and a straight line keeps its ink", async () => {
+  const draw = async (source: string) => {
+    const drawn = await drawPicture("filters", svg(source));
+    assert.ok("png" in drawn, source + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const primitives: [string, string][] = [
+    ["blur(3px)", '<feGaussianBlur stdDeviation="3"/>'],
+    ["drop-shadow(0 4px 2px #ffa500)", '<feGaussianBlur stdDeviation="2"/><feOffset dx="0" dy="4" result="a"/><feFlood flood-color="#ffa500"/><feComposite in2="a" operator="in" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>'],
+    ["drop-shadow(0 4px 2px rgb(255 0 0 / 40%))", '<feDropShadow dx="0" dy="4" stdDeviation="2" flood-color="red" flood-opacity=".4"/>'],
+    ["drop-shadow(red 12px 0)", '<feDropShadow dx="12" dy="0" stdDeviation="0" flood-color="red"/>'],
+    ["opacity(50%)", '<feComponentTransfer><feFuncA type="linear" slope=".5"/></feComponentTransfer>'],
+    ["blur(1px) drop-shadow(0 9px 0 blue)", '<feGaussianBlur stdDeviation="1"/><feDropShadow dx="0" dy="9" stdDeviation="0" flood-color="blue"/>'],
+  ];
+  const shapes = ['<path d="M20 60H180" stroke="#0af" stroke-width="3" $/>', '<path d="M100 20V100" stroke="#0af" stroke-width="16" $/>', '<rect x="20" y="50" width="160" height="4" fill="#07c" $/>', '<g $><path d="M20 60H180" stroke="#0af"/></g>'];
+  const picture = (shape: string, attributes: string, more = "") => `<svg viewBox="0 0 200 120">${more}${shape.replace("$", attributes)}</svg>`;
+  for (const shape of shapes)
+    for (const [css, markup] of primitives) {
+      const plain = await draw(picture(shape, 'filter="url(#f)"', `<filter id="f" filterUnits="userSpaceOnUse" x="-50" y="-50" width="300" height="220" color-interpolation-filters="sRGB">${markup}</filter>`));
+      assert.notEqual(plain, await draw('<svg viewBox="0 0 200 120"/>'));
+      assert.equal(await draw(picture(shape, `style="filter:${css}"`)), plain, shape + css);
+      assert.equal(await draw(picture(shape, `filter="${css}"`)), plain, shape + css);
+      assert.equal(await draw(picture(shape, 'class="a"', `<style>.a{filter:${css}}</style>`)), plain, shape + css);
+    }
+  // A shadow turns with its shape, also where <use> repeats it.
+  const square = (more: string, at = "") => `<svg viewBox="0 0 200 120"${at}><rect x="50" y="40" width="40" height="40" fill="blue" ${more}/></svg>`;
+  const shadow = (x: number, y: number) => `style="filter:drop-shadow(${x}px ${y}px 0 red)"`;
+  assert.equal(await draw(square(`transform="matrix(-1 0 0 1 140 0)" ${shadow(9, 4)}`)), await draw(square(shadow(-9, 4))));
+  assert.equal(await draw(square(`transform="rotate(90 70 60)" ${shadow(9, 4)}`)), await draw(square(shadow(-4, 9))));
+  assert.equal(
+    await draw(`<svg viewBox="0 0 200 120"><symbol id="s"><rect x="50" y="40" width="40" height="40" fill="blue" ${shadow(9, 4)}/></symbol><use href="#s"/></svg>`),
+    await draw(square(shadow(9, 4))),
+  );
+  // The copy shows more of the shape than the first one does.
+  const bar = `<rect x="-900" y="40" width="960" height="20" fill="blue" ${shadow(0, 9)}/>`;
+  assert.equal(
+    await draw(`<svg viewBox="0 0 200 120"><g id="g">${bar}</g><use href="#g" x="50" y="40"/></svg>`),
+    await draw(`<svg viewBox="0 0 200 120">${bar}<g transform="translate(50 40)">${bar}</g></svg>`),
+  );
+  // A filter measured by the shapes in it, with another filter inside, and all of it reaching far outside.
+  const blurred = (inner: string) => `<svg viewBox="0 0 200 120"><filter id="f" x="-.1" y="-1" width="1.2" height="3"><feGaussianBlur stdDeviation="2"/></filter><g filter="url(#f)"><g style="filter:${inner}"><rect x="-1500" y="40" width="1600" height="20"/></g></g></svg>`;
+  assert.equal(await draw(blurred("saturate(1)")), await draw(blurred("none")));
+});
+
+test("a layer inside another is drawn whole, however far outside the picture the outer one starts", async () => {
+  const inner = '<rect x="280" y="90" width="50" height="40" fill="red" opacity=".6"/>';
+  const picture = (open: string, close: string, far: string) =>
+    svg(`<svg viewBox="0 0 400 200"><clipPath id="c"><rect width="400" height="200"/></clipPath>${open}${far}${inner}${close}</svg>`);
+  for (const [open, close] of [['<g clip-path="url(#c)">', "</g>"], ['<g opacity=".9">', "</g>"], ['<svg width="400" height="200">', "</svg>"]]) {
+    const near = await drawPicture("layers", picture(open, close, ""));
+    assert.ok("png" in near);
+    // Cut in part, cut off, a crash, and more than the renderer keeps of any layer.
+    for (const at of ["y=\"-300\"", "y=\"-400\"", "x=\"-500\"", "x=\"-700\"", "x=\"-5000\"", "x=\"-900\" y=\"-900\""])
+      assert.deepEqual(await drawPicture("layers", picture(open, close, `<rect ${at} width="9" height="9"/>`)), near, open + at);
+  }
+  // One that nothing shows of doesn't stop the others.
+  for (const at of ["-900", "2000"]) {
+    const alone = await drawPicture("layers", picture("", "", `<rect x="${at}" width="9" height="9" opacity=".5"/>`));
+    assert.deepEqual(alone, await drawPicture("layers", picture("", "", "")), at);
+  }
+  // Too far for the memory a picture gets. That isn't a matter of time.
+  assert.deepEqual(await drawPicture("layers", picture('<g clip-path="url(#c)">', "</g>", '<rect x="-90000" y="-90000" width="9" height="9"/>')), {
+    reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: shapes too far outside the picture",
+  });
 });
 
 test("a picture whose size can't be read is never cropped without a word", async () => {

@@ -110,8 +110,10 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   if (!result) return refused(kind, slow);
   if (result.missing) return refused(kind, "Artifacts has no font for: " + result.missing);
   if (result.unsupported) return refused(kind, "Artifacts can’t draw what it uses: " + result.unsupported);
+  // A crash says nothing about time.
+  if (result.broken) return refused(kind, "The renderer stopped on it. Simplify it.");
   // The renderer refuses the largest ones itself, before drawing.
-  if (!result.png) return result.broken || result.error?.includes("limit") ? refused(kind, slow) : invalid;
+  if (!result.png) return result.error?.includes("limit") ? refused(kind, slow) : invalid;
   const title = decodeHTMLStrict(image.title) || (kind === "svg" ? "Picture" : "Diagram");
   return { png: Buffer.from(result.png).toString("base64"), width: image.width, height: image.height, title };
 }

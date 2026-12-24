@@ -72,7 +72,7 @@ flowchart LR
 
 Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws them to PNG in a worker with its bundled Mermaid, SVG renderer and fonts. Scripts and event handlers in an SVG do nothing, and nothing is fetched.
 
-A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
+A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more, or makes the renderer crash, stops there and stays as code with a reason, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
 
 Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
 
@@ -89,15 +89,18 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
 - A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` or blend mode on a `<symbol>`. Put them on a `<g>` around it.
 - `opacity`, `filter`, `mask`, `clip-path`, a blend mode or vertical writing on a `<tspan>`, `<textPath>` or link inside `<text>`. They work on the whole `<text>`, and `fill-opacity` works on each part.
-- `textLength` on a `<text>` with a `<tspan>`, `<textPath>` or link in it or with `text-anchor` middle or end, and `baseline-shift` on a whole `<text>`.
+- `textLength` on a `<text>` with a `<tspan>`, `<textPath>` or link in it or with `text-anchor` middle or end, `lengthAdjust="spacingAndGlyphs"` together with `letter-spacing` or `word-spacing`, and `baseline-shift` on a whole `<text>`.
 - `opacity`, `filter`, `mask` or `clip-path` on a `<marker>`, a `filter`, `mask` or `clip-path` on a `<use>` that moves a symbol, `display: none` on a gradient, pattern, mask, clip or filter, and a CSS `transform` on a gradient or pattern.
-- A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead.
-- In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color` other than basic ones such as `white`. Use hex there.
-- Percentages in a `<symbol>` without a `viewBox`.
+- Shapes that reach very far outside the picture, inside a group with `opacity`, a clip, a mask or a filter. The limit depends on the picture’s size: around one of 760 × 500 they can reach four times its size on every side, and further around a smaller one or in one direction only. A picture near the limit may be drawn at half the sharpness.
+- A `url()` filter that moves, tiles, lights or floods, on a turned or mirrored shape, any on a turned shape that reaches past the filter’s region, and one that blurs a shape much larger than its own region. Set a larger `x`, `y`, `width` and `height` on the filter. The CSS functions, such as `blur()` and `drop-shadow()`, work on both.
+- `drop-shadow()` without a colour where the SVG sets `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
+- A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead. With a shadow, a white background too.
+- In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color`, or `flood-color` of a `<feDropShadow>` in sRGB, other than basic ones such as `white`. Use hex there.
+- Percentages in a `<symbol>` without a `viewBox`, and a `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it.
 - A `transform` on the whole picture that moves it, is set in a style sheet, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
 - `<textPath>` with its own `path` or on the right side.
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
-- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
 - Selectors such as `:root`, `:nth-child()`, `:not()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
@@ -105,9 +108,11 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 These look different without a notice:
 
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
-- With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. `baseline-shift: super` and `sub` move text a little less than in a browser.
+- With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. With `textLength`, `letter-spacing` can move letters as much. `baseline-shift: super` and `sub` move text a little less than in a browser.
 - Animations are left out. The picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
+- A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
+- A straight line with markers and a `url()` filter without a size in user units is drawn, where a browser leaves it out.
 - Pictures from other addresses are left out, because nothing is fetched.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
