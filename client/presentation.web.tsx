@@ -72,9 +72,11 @@ function Presentation({
   const [visible, setVisible] = useState(true);
   const label = "Slide " + (index + 1) + " of " + pages.length;
   const page = pages[index];
+  const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   const live = useMemo(
     () => (page.mode === "interactive" && page.html && !page.error ? open(page) : undefined),
-    [page, open],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Retry starts a new page, which needs its own run.
+    [page, open, attempt],
   );
   // Leaving a slide closes its page. Let a change that was just made reach its still, but
   // never wait for a page that hasn't started or has already stopped.
@@ -89,7 +91,7 @@ function Presentation({
     leave.current = move;
   }, [move]);
   const slide = useMemo(
-    () => display(page, move, live, (value) => (running.current = value)),
+    () => display(page, move, live, (value) => (running.current = value), retry),
     [page, move, live],
   );
   const previous = index > 0;
@@ -255,6 +257,7 @@ function display(
   move: (key: string) => void,
   live: LiveBoard | undefined,
   onRunning: (running: boolean) => void,
+  retry: () => void,
 ) {
   if (!html || error) return unavailable;
   if (!live)
@@ -269,7 +272,7 @@ function display(
     if (key) move(key);
   };
   return (
-    <Session key={id} onRunning={onRunning}>
+    <Session key={live.instance} onRunning={onRunning} retry={retry}>
       {(onStatus) => (
         <HoldLoad key={source}>
           {(ready) => (
@@ -289,9 +292,11 @@ function display(
 function Session({
   children,
   onRunning,
+  retry,
 }: {
   children: (onStatus: (status: SlideStatus) => void) => ReactNode;
   onRunning: (running: boolean) => void;
+  retry: () => void;
 }) {
   const [phase, set] = useState<"starting" | "running" | "stopped">("starting");
   const onStatus = useCallback(
@@ -310,7 +315,7 @@ function Session({
           style={control}
           onClick={(event) => {
             event.stopPropagation();
-            set("starting");
+            retry();
           }}
         >
           Retry
