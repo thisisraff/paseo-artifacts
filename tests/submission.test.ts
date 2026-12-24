@@ -222,6 +222,47 @@ test("with automatic creation off, importing a spreadsheet waits for the person'
   assert.equal((await c.call(inspect, {})).artifacts.length, 1);
 });
 
+test("one yes covers each offered artifact, also when they share a title", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const document = { request: "plan", format: "document", markdown: "# Launch Plan\n\nWe launch in May." };
+  const deck = { request: "deck", format: "slides", title: "Launch Plan", screens: [{ ...screen("intro"), width: 1920, height: 1080 }] };
+  for (const input of [document, deck]) assert.equal((await c.call(create, input)).status, "needs-approval");
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
+  c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
+  // The person may have asked for another title.
+  assert.equal((await c.call(create, { ...document, markdown: "# Launch\n\nWe launch in May." })).status, "saved");
+  assert.equal((await c.call(create, deck)).status, "saved");
+  assert.equal((await c.call(create, { ...deck, request: "third" })).status, "needs-approval");
+});
+
+test("offering one request again, also under a new title, still covers one artifact", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const input = { request: "logos", format, title: "Logo concepts", screens: [screen("mark")] };
+  for (const title of ["Logo concepts", "Logo concepts", "Logos"])
+    assert.equal((await c.call(create, { ...input, title })).status, "needs-approval");
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
+  c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
+  assert.equal((await c.call(create, input)).status, "saved");
+  assert.equal((await c.call(create, { ...input, request: "other" })).status, "needs-approval");
+});
+
+test("one yes covers each offered import, also when the files share a name", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const tool = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === "paseo_artifacts_import_spreadsheet")!;
+  const workspace = { directory: c.directory, projectId: c.directory, refresh: async () => ({}) };
+  const paseo = { workspaces: { ref: () => workspace }, agents: { ref: () => c.agent } };
+  const run = async (path: string) => JSON.parse((await tool.execute({ path } as never, { agent: c.agent, paseo } as never)).text!);
+  for (const folder of ["may", "june"]) {
+    await mkdir(join(c.directory, folder));
+    await writeFile(join(c.directory, folder, "costs.csv"), "Item,Cost\nTram,3\n");
+  }
+  for (const path of ["may/costs.csv", "may/costs.csv", "june/costs.csv"]) assert.equal((await run(path)).status, "needs-approval", path);
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo });
+  c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
+  for (const path of ["may/costs.csv", "june/costs.csv"]) assert.equal((await run(path)).title, "costs", path);
+  assert.equal((await run("may/costs.csv")).status, "needs-approval");
+});
+
 test("only interactive workspace chats get the tools, with one line on when to use them", async (t) => {
   const c = await chat(t);
   const names = (result: { tools?: AgentToolDefinition[] } | undefined) => (result?.tools ?? []).map((tool) => tool.name);

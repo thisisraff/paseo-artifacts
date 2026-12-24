@@ -5,26 +5,28 @@ import type { creating } from "../shared/settings";
 // when called again in the turn that the person's next message starts. What that message says is for
 // the agent to judge. Offers live in memory: after a restart the agent has to offer again.
 export function consent(settings: Pick<PluginSettings<typeof creating.schema>, "read">) {
-  const offers = new Map<string, { titles: Set<string>; asked: number; ended?: number }>();
+  const offers = new Map<string, { requests: Set<string>; asked: number; ended?: number }>();
   // A setting that can't be read must not create anything.
   const automatic = () =>
     settings.read().then((state) => state.status === "ready" && state.values.automatic, () => false);
   return {
     automatic,
     // What to tell the agent instead of making this artifact, or nothing when it may be made.
-    async ask(title: string, tool: string, { agent, paseo }: Pick<AgentToolContext, "agent" | "paseo">) {
+    // `source` is what the tool makes it from: a create's request or an import's path. Titles can repeat.
+    async ask(source: string, title: string, tool: string, { agent, paseo }: Pick<AgentToolContext, "agent" | "paseo">) {
       if (await automatic()) return;
+      const request = tool + "\n" + source;
       const chat = paseo.agents.ref(agent.id);
       await chat.refresh();
       const answered = Date.parse(chat.current()?.lastUserMessageAt ?? "");
       let offer = offers.get(agent.id);
-      if (offer?.ended && answered > offer.ended && offer.titles.size) {
-        // The person may have asked for another title. Each yes still covers one artifact per offer.
-        offer.titles.delete(offer.titles.has(title) ? title : [...offer.titles][0]);
+      if (offer?.ended && answered > offer.ended && offer.requests.size) {
+        // The person may have asked for something else. Each yes still covers one artifact per offer.
+        offer.requests.delete(offer.requests.has(request) ? request : [...offer.requests][0]);
         return;
       }
-      if (!offer || offer.ended) offers.set(agent.id, (offer = { titles: new Set(), asked: 0 }));
-      offer.titles.add(title);
+      if (!offer || offer.ended) offers.set(agent.id, (offer = { requests: new Set(), asked: 0 }));
+      offer.requests.add(request);
       offer.asked = Date.now();
       return `Nothing was made. The user wants to be asked first. In your reply, ask in one short line whether to make ${JSON.stringify(title)} as an artifact, then end your turn. If they say yes, call ${tool} again in that turn. If not, answer in chat and don’t write a file instead.`;
     },

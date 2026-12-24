@@ -276,7 +276,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               throw reject("interrupted", "An earlier call with this request was interrupted and left an unusable folder.", "Send it again with a new request.");
             });
           const title = titleOf(input);
-          const ask = await consent.ask(title, createName, context);
+          const ask = await consent.ask(input.request, title, createName, context);
           if (ask) return { status: "needs-approval", next: ask };
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again with the same request if the user still wants it.");

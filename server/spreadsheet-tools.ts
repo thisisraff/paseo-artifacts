@@ -192,7 +192,7 @@ const importTool = (consent?: Consent) => defineAgentTool({
     try {
       const { root, project } = await workspace(paseo, agent.workspaceId);
       const file = await readImport(root, path, signal);
-      const ask = await consent?.ask(file.title, importName, { agent, paseo });
+      const ask = await consent?.ask(path, file.title, importName, { agent, paseo });
       if (ask) return { text: JSON.stringify({ status: "needs-approval", next: ask }) };
       const result = await saveImport(root, project, file, signal, agent.id);
       // A chat opened before a plugin reload may lack read and edit. Reloading now would
