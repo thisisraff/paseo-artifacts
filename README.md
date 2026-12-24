@@ -18,20 +18,31 @@ The `paseo` CLI must be on your `PATH` to talk to the local daemon. The daemon n
 
 Install only from a source you trust. Plugin code runs with your daemon’s permissions.
 
+Artifacts is listed on the [Paseo plugin registry](https://paseo.sh/plugins/thisisraff/paseo-artifacts). Install the reviewed version with:
+
 ```sh
-paseo plugin install git:thisisraff/paseo-artifacts --ref v0.1.0
-paseo plugin ls
+paseo plugin add thisisraff/paseo-artifacts
 ```
 
-Paseo prepares the checkout with `npm ci --omit=dev --ignore-scripts` and compiles the plugin. Check that `paseo-artifacts` shows **running**. Choose **Allow** when prompted, or go to **Settings → Plugins → Artifacts → Allow on this device**.
+Paseo prepares the plugin with `npm ci --omit=dev --ignore-scripts` and compiles it. Choose **Allow** when prompted, or go to **Settings → Plugins → Artifacts → Allow on this device**. If Artifacts doesn’t appear, `paseo plugin ls` shows whether `paseo-artifacts` is **running**.
 
-You can also install in Paseo. Open **Settings → Plugins → ⋯ → Install from source**, paste `https://github.com/thisisraff/paseo-artifacts` and choose **Install**. Use the CLI to pick a specific tag or commit.
+The registry pins each release after review, so a registry install can lag behind the newest tag here. `paseo plugin update paseo-artifacts` moves it to the latest approved release.
+
+### Install from Git
+
+To pick a specific tag or commit, install from this repository instead:
+
+```sh
+paseo plugin install git:thisisraff/paseo-artifacts --ref v0.1.0
+```
+
+You can also install in Paseo. Open **Settings → Plugins → ⋯ → Install from source**, paste `https://github.com/thisisraff/paseo-artifacts` and choose **Install**.
 
 For a local checkout, use `paseo plugin install file:///absolute/path/to/repo --ref <commit>`. Paseo 0.21.6 rejects `git:` followed by a local path, even if the directory exists.
 
 > Plugin source is neither an existing directory nor a Git URL: `<path>`
 
-To install a later release, replace `<tag>` in `paseo plugin update paseo-artifacts --ref <tag> --yes`. The original install ref only selects the initial version.
+To move a Git install to a later release, replace `<tag>` in `paseo plugin update paseo-artifacts --ref <tag> --yes`. The original install ref only selects the initial version.
 
 ## Create your first artifact
 

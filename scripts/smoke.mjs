@@ -2,10 +2,10 @@ import { chmod, readFile, mkdir, readdir, rename, stat, writeFile } from "node:f
 import { dirname, join } from "node:path";
 import { strict as assert } from "node:assert";
 import { connection } from "./connection.mjs";
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 
 export async function smoke(url, manifest, sample) {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchChrome();
   try {
     const page = await browser.newPage({ colorScheme: "light" });
     page.setDefaultTimeout(15000);
