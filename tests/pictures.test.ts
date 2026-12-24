@@ -104,6 +104,44 @@ test("a picture in a list leaves Preview the same numbers as Word", async () => 
   );
 });
 
+test("an item that starts with a picture stays an item, and the text above it stays text", () => {
+  const pic = (indent: string) => `\`\`\`svg\n${indent}<svg/>\n${indent}\`\`\`\n`;
+  // The tags and text around the pictures. A picture ends its list and quote, and the next piece goes on with them.
+  const outline = (texts: string[]) =>
+    texts.map((text) => marked.parse(text, { async: false })).join("")
+      .replace(/<pre>[^]*?<\/pre>|&nbsp;|\s+(?=<|$)/g, "")
+      .replaceAll("</blockquote><blockquote>", "")
+      .replace(/<\/(ul|ol)><\1(?: start="\d+")?>/g, "");
+  const check = (markdown: string, read = (html: string) => html) => {
+    const parts = documentParts(markdown);
+    assert.ok(parts.some((p) => p.picture), markdown);
+    const shown = outline(parts.filter((p) => !p.picture).map((p) => p.text));
+    assert.equal(read(shown), read(outline([markdown])), markdown);
+  };
+  for (const marker of ["-", "*", "+", "1.", "1)"]) {
+    const pad = " ".repeat(marker.length + 1);
+    const item = `${marker} ${pic(pad)}`;
+    const nested = `${marker} Parent\n${pad}${marker} ${pic(pad + pad)}`;
+    for (const markdown of [
+      `Steps:\n${item}`,
+      `Steps:\n${item}${marker} B\n`,
+      `Steps:\n${item}${item}${marker} C\n`,
+      `Steps:\n${marker} A\n${item}${marker} C\n`,
+      `Steps:\n${marker} A\n${item}`,
+      `Steps:\n\n${item}`,
+      nested,
+      `Steps:\n${nested}${marker} B\n`,
+      `${marker} Parent\n${pad}${marker} A\n${pad}${marker} ${pic(pad + pad)}`,
+    ]) {
+      check(markdown);
+      check(markdown.replace(/^(?=.)/gm, "> ").replace(/^$(?=\n)/gm, ">"));
+    }
+    // A piece with one item can't show that its list was loose.
+    for (const markdown of [`Steps:\n${item}\n${marker} B\n\n${marker} C\n`, `Steps:\n${marker} A\n\n${item}\n${marker} C\n`, `Steps:\n${marker} A\n\n${item}`])
+      check(markdown, (html) => html.replace(/<\/?p>/g, ""));
+  }
+});
+
 test("Preview and Word stop at the same hundred pictures", async () => {
   const many = Array.from({ length: 101 }, (_, i) => `\`\`\`svg\n<svg id="n${i}"/>\n\`\`\`\n`).join("\n");
   const shown = documentParts(many).filter((p) => !p.over).map((p) => p.picture!.source);

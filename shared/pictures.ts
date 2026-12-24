@@ -80,7 +80,8 @@ function split(tokens: Token[]): Part[] {
           add({ text: (marker + text.replace(/\n(?=[^\n])/g, "\n" + " ".repeat(marker.length))).trimEnd() + "\n" }, true);
         if (!blocks([item]).length) return write(item.tokens.map((t) => t.raw).join(""));
         split(item.tokens).forEach((part, i) => {
-          if (!i) write(part.picture ? "" : part.text);
+          // Right under text, an empty first item would be read as that text, or make it a heading.
+          if (!i) write(!part.picture ? part.text : !at && parts.length ? "&nbsp;" : "");
           if (part.picture) parts.push(part);
           else if (i) parts.push({ text: part.text.trimEnd() + "\n\n" });
         });
