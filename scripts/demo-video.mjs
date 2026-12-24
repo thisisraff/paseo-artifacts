@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 import { createPaseoClient } from "@getpaseo/client";
 import { screencast } from "./demo-film.mjs";
 import { crewQuestion, forRecording, pinText, playbackLabel, playbackProvider } from "./demo.mjs";
@@ -55,7 +55,7 @@ export async function recordDemo(url) {
   } finally {
     await client.close();
   }
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchChrome();
   try {
     // Give the pin and composer more space at README playback widths.
     const page = await browser.newPage({

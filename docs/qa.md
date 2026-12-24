@@ -164,7 +164,7 @@ To check the Library over two disposable computers, see [One Library across comp
 
 For desktop QA on macOS with Paseo 0.21.6 installed in Applications, run `npm run qa -- --desktop`. This launches the executable directly with a separate Electron user-data directory, temporary HOME and PASEO_HOME and the disposable daemon’s assigned PASEO_LISTEN. Use only the new window with **Travel / Studio** and **Workshop / Sandbox**. Press Ctrl+C in the QA terminal to stop the QA desktop and daemon together. Do not change host settings in your usual app.
 
-For an automated pass with Google Chrome installed, run `npm run qa -- --smoke`. It uses a fresh browser profile, saves screenshots under the ignored `.qa/` directory and exits.
+For an automated pass with Google Chrome installed, run `npm run qa -- --smoke`. It uses a fresh browser profile, saves screenshots under the ignored `.qa/` directory and exits. Tests and headless QA scripts start Chrome through `scripts/chrome.mjs`, which stops one that can’t open a page within 30 seconds and says so.
 
 Run `npm run qa -- --demo` with Chrome and the Codex CLI installed to capture the Northwind release screenshots under `.qa/demo/`. The default demo uses the Northwind sample in `fixtures/northwind.json` without a login. It attaches a pin to an empty QA chat with Ask and leaves it unsent. The compact editor capture excludes the host header, which can show your computer name.
 
