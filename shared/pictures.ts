@@ -48,38 +48,44 @@ export const pictureBlocks = (markdown: string) =>
 
 export type Part = { text: string; picture?: Picture; over?: boolean };
 
-const lines = (text: string, first: string, rest: string) =>
-  text.replace(/^(?=[^\n])/gm, (_, at: number) => (at ? rest : first));
-
 // Split where a preview draws a picture. Text between pictures stays together. A picture ends the
 // list item or quote it is in, and what follows continues below it with its own numbers.
 function split(tokens: Token[]): Part[] {
   const parts: Part[] = [];
-  const add = (part: Part) => {
+  // The last piece ends in a nested list, which the next item of the outer list would join.
+  let nested = false;
+  const add = (part: Part, item = false) => {
     const last = parts.at(-1);
-    if (last && !last.picture && !part.picture) last.text += part.text;
+    if (last && !last.picture && !part.picture && !(item && nested)) last.text += part.text;
     else if (part.picture || part.text.trim()) parts.push(part);
+    nested = false;
   };
   for (const token of tokens as MarkedToken[]) {
     const kind = pictureKind(token);
     if (kind) add({ text: token.raw, picture: { kind, source: (token as Tokens.Code).text } });
     else if (token.type === "def") continue;
     else if (token.type === "blockquote" && blocks([token]).length)
-      for (const part of split(token.tokens))
-        add(part.picture ? part : { text: lines(part.text, "> ", "> ") + "\n\n" });
+      split(token.tokens).forEach((part, i) => {
+        // Blank lines are quoted too, or each would start another quote and another list.
+        const text = part.text.trimEnd().replace(/^/gm, "> ") + "\n\n";
+        if (part.picture || i) parts.push(part.picture ? part : { text });
+        else add({ text });
+      });
     else if (token.type === "list" && blocks([token]).length)
-      for (const item of token.items) {
-        const [marker] = /^\s*(?:[-*+]|\d+[.)])[ \t]*/.exec(item.raw) ?? [""];
-        if (!blocks([item]).length) add({ text: item.raw.trimEnd() + "\n" });
-        else
-          split(item.tokens).forEach((part, i) => {
-            if (part.picture) {
-              if (!i) add({ text: marker.trimEnd() + "\n" });
-              add(part);
-            } else if (i) add({ text: part.text.trimEnd() + "\n\n" });
-            else add({ text: lines(part.text, marker, " ".repeat(marker.length)) + "\n" });
-          });
-      }
+      token.items.forEach((item, at) => {
+        // A renderer numbers only from the first item of a piece, so write the number each item has.
+        const [, sign = "-"] = /^\s*\d*([-*+.)])/.exec(item.raw) ?? [];
+        const marker = (token.ordered ? Number(token.start) + at : "") + sign + " ";
+        const write = (text: string) =>
+          add({ text: (marker + text.replace(/\n(?=[^\n])/g, "\n" + " ".repeat(marker.length))).trimEnd() + "\n" }, true);
+        if (!blocks([item]).length) return write(item.tokens.map((t) => t.raw).join(""));
+        split(item.tokens).forEach((part, i) => {
+          if (!i) write(part.picture ? "" : part.text);
+          if (part.picture) parts.push(part);
+          else if (i) parts.push({ text: part.text.trimEnd() + "\n\n" });
+        });
+        nested = item.tokens.filter((t) => t.type !== "space" && t.type !== "def").at(-1)?.type === "list";
+      });
     else add({ text: token.raw });
   }
   return parts;

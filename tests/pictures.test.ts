@@ -1,8 +1,11 @@
 import "./home";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { strFromU8, unzipSync } from "fflate";
+import { marked, type Token, type Tokens } from "marked";
 import { drawnPictures, drawPicture } from "../server/pictures";
 import { documentExcerpt, documentText } from "../server/gallery-text";
+import { wordFile } from "../server/word";
 import { documentId, documentParts, pictureBlocks, svgImage } from "../shared/pictures";
 
 test("a document without pictures stays one untouched piece", () => {
@@ -29,6 +32,76 @@ test("a picture inside a list or quote is drawn there, and the numbers go on", (
   assert.deepEqual(show(`> Quote\n>\n${block("> ")}> Rest\n`), ["> Quote", "[graph TD]", "> Rest"]);
   assert.deepEqual(show(`- ${block("  ").trimStart()}`), ["-", "[graph TD]"]);
   assert.deepEqual(show(`- A\n  - B\n\n${block("    ")}`), ["- A\n  - B", "[graph TD]"]);
+});
+
+// Every numbered item as "number text", as a Markdown renderer counts them.
+function previewNumbers(markdown: string) {
+  const read = (tokens: Token[]): string[] =>
+    tokens.flatMap((token) => {
+      if (token.type === "blockquote") return read(token.tokens!);
+      if (token.type !== "list") return [];
+      const { items, ordered, start } = token as Tokens.List;
+      return items.flatMap((item, i) => {
+        const first = item.tokens.find((t) => t.type === "text" || t.type === "paragraph");
+        return [...(ordered ? [`${Number(start) + i} ${first?.raw.trimEnd() ?? ""}`] : []), ...read(item.tokens)];
+      });
+    });
+  return documentParts(markdown).flatMap((part) => (part.picture ? [] : read(marked.lexer(part.text))));
+}
+async function wordNumbers(markdown: string) {
+  const { data } = await wordFile(markdown, () => Promise.reject(new Error("none")), new Map());
+  const files = unzipSync(data);
+  const numbering = strFromU8(files["word/numbering.xml"]);
+  const next = new Map<string, number>();
+  return [...strFromU8(files["word/document.xml"]).matchAll(/<w:p>[^]*?<\/w:p>/g)].flatMap(([p]) => {
+    const [, level, id] = /<w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"/.exec(p) ?? [];
+    if (!id) return [];
+    const abstract = new RegExp(`<w:num w:numId="${id}"[^>]*><w:abstractNumId w:val="(\\d+)"`).exec(numbering)![1];
+    const list = new RegExp(`<w:abstractNum w:abstractNumId="${abstract}"[^]*?</w:abstractNum>`).exec(numbering)![0];
+    const [, start, format] = new RegExp(`<w:lvl w:ilvl="${level}"[^>]*><w:start w:val="(\\d+)"/><w:numFmt w:val="(\\w+)"`).exec(list)!;
+    if (format === "bullet") return [];
+    const number = next.get(id) ?? Number(start);
+    next.set(id, number + 1);
+    const text = [...p.matchAll(/<w:t[ >][^<]*/g)].map(([t]) => t.replace(/^[^>]*>/, "")).join("");
+    return [`${number} ${text.replace("&lt;svg/&gt;", "")}`];
+  });
+}
+
+test("a picture in a list leaves Preview the same numbers as Word", async () => {
+  const pic = (indent: string) => `\n${indent}\`\`\`svg\n${indent}<svg/>\n${indent}\`\`\`\n`;
+  const lists: [string, string[]][] = [
+    [`1. A\n1. B\n${pic("   ")}1. C\n1. D\n`, ["1 A", "2 B", "3 C", "4 D"]],
+    [`1. A\n2. B\n${pic("   ")}3. C\n`, ["1 A", "2 B", "3 C"]],
+    [`5. A\n${pic("   ")}5. B\n9. C\n`, ["5 A", "6 B", "7 C"]],
+    [`0. A\n${pic("   ")}0. B\n`, ["0 A", "1 B"]],
+    [`1) A\n${pic("   ")}1) B\n1) C\n`, ["1 A", "2 B", "3 C"]],
+    [`1. A\n\n${pic("   ")}\n1. B\n\n   More\n\n1. C\n`, ["1 A", "2 B", "3 C"]],
+    // A wider number moves what is nested below it.
+    [`8. A\n${pic("   ")}8. B\n8. C\n\n   1. D\n   1. E\n8. F\n`, ["8 A", "9 B", "10 C", "1 D", "2 E", "11 F"]],
+    // So does a narrower one, and markers that drift to the right.
+    [`1. A\n${pic("   ")}1000. B\n\n      1. C\n1. D\n`, ["1 A", "2 B", "1 C", "3 D"]],
+    [`1. A\n${pic("   ")}  1. B\n   3. C\n`, ["1 A", "2 B", "3 C"]],
+    [`1.\tA\n\n\t1. B\n${pic("\t")}1.\tC\n`, ["1 A", "1 B", "2 C"]],
+    // The end of a nested list is not the start of the outer one.
+    [`1. A\n   1. B\n${pic("      ")}   1. C\n1. D\n1. E\n`, ["1 A", "1 B", "2 C", "2 D", "3 E"]],
+    [`1. A\n${pic("   ")}\n   1. B\n   1. C\n\n1. D\n`, ["1 A", "1 B", "2 C", "2 D"]],
+    [`1. A\n   1. B\n      1. C\n${pic("         ")}      1. D\n   1. E\n1. F\n`, ["1 A", "1 B", "1 C", "2 D", "2 E", "2 F"]],
+    [`- A\n  1. B\n${pic("     ")}  1. C\n- D\n  1. E\n`, ["1 B", "2 C", "1 E"]],
+    [`- A\n${pic("  ")}- B\n`, []],
+    [`> 1. A\n>\n> 1. B\n${pic("> ").replace("\n", ">\n")}>\n> 1. C\n>\n> 1. D\n`, ["1 A", "2 B", "1 C", "2 D"]],
+    [`1. [ ] A\n${pic("   ")}1. [x] B\n`, ["1 A", "2 B"]],
+    [`1. A\n1. ${pic("   ").trimStart()}1. C\n`, ["1 A", "2 ", "3 C"]],
+  ];
+  const plain = (numbers: string[]) => numbers.map((n) => n.replace(/ (?:\[[ x]\]|[\u2610\u2612]) /, " "));
+  for (const [markdown, numbers] of lists) {
+    assert.deepEqual(plain(await wordNumbers(markdown)), numbers, "Word: " + markdown);
+    assert.deepEqual(plain(previewNumbers(markdown)), numbers, "Preview: " + markdown);
+  }
+  // The source of each item stays, and only its number is written again.
+  assert.deepEqual(
+    documentParts(`9. A\n${pic("   ")}9. B\n\n   \`\`\`js\n     x\n   \`\`\`\n`).map((p) => p.text.trimEnd()),
+    ["9. A", "```svg\n<svg/>\n```", "10. B\n\n    ```js\n      x\n    ```"],
+  );
 });
 
 test("Preview and Word stop at the same hundred pictures", async () => {
