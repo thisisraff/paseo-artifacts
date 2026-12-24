@@ -773,6 +773,92 @@ test("a rule for the picture as a whole counts, however it is selected", async (
   assert.deepEqual(await draw("*", "outline:1px solid"), named("CSS outline"));
 });
 
+test("a background or transform of the whole picture can be cancelled", async () => {
+  const draw = (root: string, css: string) => drawPicture("cancelled", svg(`<svg viewBox="0 0 90 40" dir="ltr" class="a" ${root}><style>${css}</style><path fill="red" d="M9 9h20v9z"/></svg>`));
+  const plain = await draw("", "");
+  assert.ok("png" in plain);
+  for (const [root, css] of [
+    ...["svg", ".a", ":root", 'svg[dir="ltr"]', "svg:first-child"].map((selector) => ['transform="scale(-1 1)"', selector + "{transform:none}"]),
+    ['transform="scale(-1 1)" style="transform:none"', ""], ['style="transform:none" transform="translate(5 5)"', ""], ['transform="scale(-1 1)" style="transform: NONE !important"', ""],
+    ...["none", "transparent", "NONE", "0"].flatMap((none) => [["", `.a{background:${none}}svg{background:#111}`], ["", `svg{background-color:#111}svg{background:${none}}`], [`style="background:${none}"`, "svg{background:#111}"], ['style="background:#111"', `svg{background:${none}!important}`]]),
+    ["", "svg{background:#111;background:none}"], ["", "svg{background:#111;background-color:transparent}"],
+  ]) assert.deepEqual(await draw(root!, css!), plain, root + css!);
+  // The stronger one still counts.
+  const turned = await draw('transform="scale(-1 1)"', "");
+  assert.ok("png" in turned && turned.png !== plain.png);
+  assert.deepEqual(await draw('style="transform:scale(-1,1)"', "svg{transform:none}"), turned);
+  const dark = await draw('style="background:#111"', "");
+  for (const css of ["svg{background:none}", ".a{background:#111}svg{background:red}", "svg{background:none}svg{background:#111}", "svg{background:#111;background-color:none}"]) assert.deepEqual(await draw(css.includes("#111") ? "" : 'style="background:#111"', css), dark, css);
+  assert.deepEqual(await draw('style="background:#111;opacity:1"', "svg{opacity:.5}"), dark);
+  // One rule for everything would stop the turn that is added here, and whether this selector fits isn't known.
+  const refused = (what: string) => ({ reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what });
+  assert.deepEqual(await draw('style="transform:scale(-1,1)"', "*{transform:none}"), refused("transform on <svg>"));
+  assert.deepEqual(await draw('style="background:#111"', "svg:not(.b){background:none!important}"), refused("the selector svg:not(.b)"));
+});
+
+test("what is inherited counts where it is used, as in a browser", async () => {
+  const draw = async (source: string) => {
+    const drawn = await drawPicture("inherited", svg(source));
+    assert.ok("png" in drawn, source + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const picture = (inside: string, root = "") => `<svg viewBox="0 0 200 60" ${root}>${inside}</svg>`;
+  const [tick, cross] = ["M9 20l9 9l20-20", "M60 9l20 20M80 9l-20 20"];
+  const plain = picture(`<path fill="none" stroke="green" d="${tick}"/><path fill="none" stroke="red" d="${cross}"/>`);
+  const paint = 'fill="none" stroke="currentColor" color="#111"';
+  const paths = (green: string, red: string) => `<g ${green}><path d="${tick}"/></g><path d="${cross}" ${red}/>`;
+  const symbols = `<symbol id="t"><path d="${tick}"/></symbol><defs><g id="c"><path d="${cross}"/></g></defs>`;
+  for (const source of [
+    picture(paths('color="green"', 'color="red"'), paint),
+    picture(paths('style="color:green"', 'style="color:blue;color:red"'), paint),
+    picture("<style>.ok{color:green}g + .bad{color:red}path{color:blue}g > path{color:inherit}</style>" + paths('class="ok"', 'class="bad"'), paint),
+    picture("<style>svg{fill:none;stroke:currentColor}</style>" + paths('color="green"', 'color="red"')),
+    picture(symbols + '<use href="#t" color="green"/><use href="#c" style="color:red"/>', paint),
+    picture(symbols + `<g ${paint}><use href="#t" color="green"/><g color="red"><use href="#c"/></g></g>`),
+    picture(`<g stroke="inherit">${paths('stroke="inherit" color="green"', 'color="red"')}</g>`, paint),
+  ]) assert.equal(await draw(source), await draw(plain), source);
+  // In a text, and one shape that takes another paint from each <use>.
+  const words = (more: string, root = "") => picture(`<text x="9" y="30">Total <tspan ${more}>42</tspan></text>`, root);
+  assert.equal(await draw(words('color="red"', 'fill="currentColor"')), await draw(words('fill="red"')));
+  const twice = (color: string) => picture(`<defs><path id="p" d="${tick}" ${color}/></defs><use href="#p" fill="currentColor"/><use href="#p" x="60" fill="blue"/>`);
+  assert.deepEqual(await drawPicture("inherited", svg(twice('color="red"'))), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: currentColor in what several <use> elements draw" });
+  await draw(twice(""));
+
+  // A baseline is that of the whole line, however deep its parts are.
+  const line = (own: string, parts = own) => `<text x="9" y="30" ${own}>Total <tspan ${parts}>42<tspan ${parts}>kg</tspan></tspan><a href="#x" ${parts}>!</a></text>`;
+  for (const baseline of ["middle", "hanging", "central"]) {
+    const own = `dominant-baseline="${baseline}"`;
+    const straight = await draw(picture(line(own)));
+    for (const source of [
+      picture(`<g ${own}>${line("")}</g>`), picture(line(""), own), picture(line(own, "")), picture(line(own, 'dominant-baseline="auto"')), picture(line(own, 'dominant-baseline="inherit"')),
+      picture(`<style>g{dominant-baseline:${baseline}}</style><g><g>${line("")}</g></g>`), picture(`<g style="dominant-baseline:${baseline}">${line("")}</g>`),
+      picture(`<defs>${line("").replace("<text", '<text id="t"')}</defs><use href="#t" ${own}/>`), picture(`<switch ${own}>${line("")}</switch>`),
+    ]) assert.equal(await draw(source), straight, source);
+    assert.equal(await draw(picture(`<g ${own}><g dominant-baseline="auto">${line("")}</g></g>`)), await draw(picture(line(""))));
+    assert.notEqual(await draw(picture(line("", own))), straight);
+  }
+
+  // The same size again, not once more as large.
+  const size = (font: string, more: string) => picture(`<g font-size="${font}"><text x="9" y="30" ${more}>A</text></g>`);
+  for (const font of ["1.5em", "150%", "larger"]) assert.equal(await draw(size(font, 'font-size="inherit"')), await draw(size(font, "")), font);
+  for (const [source, what] of [
+    [picture('<g paint-order="stroke"><path d="M9 9h9" stroke="red" paint-order="inherit"/></g>'), "paint-order: inherit"],
+    [picture('<text writing-mode="vertical-rl">A<tspan writing-mode="horizontal-tb">42</tspan></text>'), "writing-mode on <tspan>"],
+  ] as const) assert.deepEqual(await drawPicture("inherited", svg(source)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what }, source);
+});
+
+test("a selector that ends in an attribute is for what has it, not for what is around that", async () => {
+  const draw = (css: string, inside: string) => drawPicture("targets", svg(`<svg viewBox="0 0 90 40"><style>${css}</style>${inside}</svg>`));
+  const inner = '<g><svg data-icon="a.b" width="20" height="20"><rect width="20" height="20" fill="red"/></svg></g>';
+  const words = '<text y="20">42<tspan data-unit="">kg</tspan></text>';
+  for (const [css, inside, what] of [
+    ["g [data-icon]{transform:translateX(9px)}", inner, "transform on <svg>"], ["g > [data-icon]{transform:translateX(9px)}", inner, "transform on <svg>"], ['g [data-icon="a.b"]{opacity:.5}', inner, "opacity on <svg>"],
+    ["[data-icon]:first-child{opacity:.5}", inner, "opacity on <svg>"], ["text [data-unit]{opacity:0}", words, "opacity on <tspan>"],
+  ] as const) assert.deepEqual(await draw(css, inside), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what }, css);
+  // Other elements don't count.
+  for (const css of ["g [data-a]{opacity:.5}", "[data-a]{opacity:.5}"]) assert.ok("png" in (await draw(css, '<g><path data-a="" d="M0 0h9v9z"/></g>' + words)), css);
+});
+
 test("a marker or image that would be drawn in the wrong place is named", async () => {
   const line = (d: string, css = "", attributes = 'marker-mid="url(#m)"', open = "<g>") =>
     `<svg viewBox="0 0 200 120"><style>${css}</style><linearGradient id="g"/><marker id="m" markerWidth="4" markerHeight="4"><path d="M0 0h4v4z"/></marker>${open}<path class="a" d="${d}" fill="none" stroke="red" ${attributes}/></g></svg>`;
@@ -780,7 +866,7 @@ test("a marker or image that would be drawn in the wrong place is named", async 
   const [half, wave] = ["M40 80A60 60 0 0 1 160 80L170 30", "M20 60C60 -60 90 60 100 60S180 100 180 20"];
   const arc = "marker-mid on an arc over a quarter turn or a path with a closed part";
   for (const [source, reason] of [
-    [line(half), arc], [line("m40 80a60 60 0 01120 0"), arc], [line(half, "", 'style="marker:url(#m)"'), arc], [line(half, ".a{marker-mid:url(#m)}", ""), arc], [line(half, "", "", '<g marker-mid="url(#m)">'), arc],
+    [line(half), arc], [line("m40 80a60 60 0 01120 0"), arc], [line(half, "", 'style="marker:url(#m)"'), arc], [line(half, "", 'style="marker:none;marker-mid:url(#m)"'), arc], [line(half, ".a{marker-mid:url(#m)}", ""), arc], [line(half, "", "", '<g marker-mid="url(#m)">'), arc],
     [line("M9 9h9v9zM40 40h9v9"), arc], [line("M9 9M20 20h9v9"), "a marker on a path with an empty part"],
     [line(wave, "", 'marker-mid="url(#m)" stroke="url(#g)"').replace('stroke="red" ', ""), "marker-mid on a curve whose size counts for a paint, clip, mask or filter"],
     [image('width="80" height="auto"'), "<image> without a height"], [image('width="AUTO" height="40"'), "<image> without a width"], [image('width="80" height=""'), "<image> without a height"], [image('width="80" height="-4"'), "<image> without a height"],
@@ -792,8 +878,12 @@ test("a marker or image that would be drawn in the wrong place is named", async 
   for (const [name, shape] of Object.entries(one)) {
     const reason = { reason: `Picture not drawn. Artifacts can\u2019t draw what it uses: a marker on a <${name}> with one point` };
     for (const source of [dot(shape, end), dot(shape, 'style="marker:url(#m)"'), dot(shape, "", ".a{marker:url(#m)}"), dot(shape, "", "", `<g ${end}>`), dot(shape.replace("50", "50 60"), end),
-      ...(name === "polygon" ? [dot(shape, 'marker-start="url(#m)"')] : [])]) assert.deepEqual(await drawPicture("places", svg(source)), reason, source);
-    for (const source of [dot(shape, 'marker-mid="url(#m)"'), dot(shape, ""), dot(shape, 'style="marker-end:none"', "", `<g ${end}>`), dot(name === "path" ? 'path d="M100,50Z"' : `${name} points="100,50 100,50"`, end),
+      ...(name === "polygon" ? [dot(shape, 'marker-start="url(#m)"')] : []),
+      dot(shape, 'style="marker:none;marker-end:url(#m)"'), dot(shape, "", ".a{marker-end:url(#m)}path,polyline,polygon{marker:none}")]) assert.deepEqual(await drawPicture("places", svg(source)), reason, source);
+    for (const source of [dot(shape, 'marker-mid="url(#m)"'), dot(shape, ""), dot(shape, 'style="marker-end:none"', "", `<g ${end}>`), dot(shape, 'style="marker-end:url(#m);marker:none"'),
+      // A marker on something else says nothing about this one.
+      dot(shape, "", "", `<g ${end}><path d="M0 0h9"/></g><g>`), dot(shape, "", ".b .a, .b{marker:url(#m)}"),
+      dot(name === "path" ? 'path d="M100,50Z"' : `${name} points="100,50 100,50"`, end),
       dot(shape.replace(/"[^"]*"/, '""'), end), dot(name, end), ...(name === "polygon" ? [] : [dot(shape, 'marker-start="url(#m)"')])]) assert.ok("png" in (await drawPicture("places", svg(source))), source);
   }
   // None of these gets a marker in the wrong place.
@@ -953,6 +1043,11 @@ test("checking hostile CSS takes time in proportion to its size", async () => {
     await drawPicture("css", svg(`<svg viewBox="0 0 9 9"><style>${css}</style></svg>`));
     assert.ok(performance.now() - start < 2500, css.slice(0, 9));
   }
+  // A long selector that doesn't fit, with many ways to try it.
+  const start = performance.now();
+  const nested = `<svg viewBox="0 0 9 9" fill="currentColor"><style>${".z " + "g ".repeat(4)}path{color:red}</style>${"<g>".repeat(12)}<path d="M0 0h9v9"/>${"</g>".repeat(12)}</svg>`;
+  assert.ok("png" in (await drawPicture("css", svg(nested))));
+  assert.ok(performance.now() - start < 2500);
 });
 
 test("Export finds nested blocks once each", () => {
