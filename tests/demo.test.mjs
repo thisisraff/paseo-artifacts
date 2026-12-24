@@ -1,10 +1,10 @@
 import "./home.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { seedDemo } from "../scripts/demo.mjs";
+import { generateDemo, seedDemo } from "../scripts/demo.mjs";
 import { manifestSchema } from "../shared/design.ts";
 import { validateBoard } from "../server/board.ts";
 import { readSpreadsheet } from "../server/spreadsheet.ts";
@@ -64,6 +64,16 @@ test("the release demo seeds a static pinnable board, five slides, Markdown and 
   assert.equal(rows.at(-1).cells.F, "=SUM(F2:F17)");
   const booked = rows.slice(1, -1).reduce((sum, row) => sum + Number(row.cells.E), 0);
   assert.equal(rows.at(-1).values.F, "$" + (booked * 28).toLocaleString("en-US"));
+});
+
+test("demo generation runs Codex with its apps turned off", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "northwind-codex-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const log = join(root, "argv");
+  // Drains stdin so the prompt write cannot hit a closed pipe.
+  await writeFile(join(root, "codex"), '#!/bin/sh\n/bin/cat >/dev/null\nprintf "%s\\n" "$@" >"$ARGV_LOG"\nexit 1\n', { mode: 0o755 });
+  await assert.rejects(generateDemo(root, { PATH: root, ARGV_LOG: log }), /Demo generation failed/);
+  assert.match(await readFile(log, "utf8"), /^--disable\napps$/m);
 });
 
 test("the video starts without a design so New artifact creates the only board", async (t) => {
