@@ -79,7 +79,8 @@ export async function drawScreens(
     boards.map(async ({ html, mode, width, height }) => {
       const live = mode === "interactive";
       const page = await embedImages(html!);
-      return { html: live ? guard + page : page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
+      // The viewer's frame puts a doctype first too. Without it the guard, or a page that has none, means quirks mode.
+      return { html: "<!doctype html>" + (live ? guard : "") + page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
     }),
   );
   let drawn;
