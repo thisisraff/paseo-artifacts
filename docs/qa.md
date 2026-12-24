@@ -80,10 +80,11 @@ Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and th
 
 The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
-- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`, also under the wrong one of these types. CMYK and damaged ones, photos turned by their EXIF data, and a GIF whose first frame is smaller than the image stay as code.
+- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`, other than `auto`, also under the wrong one of these types. CMYK and damaged ones, photos turned by their EXIF data, and a GIF whose first frame is smaller than the image stay as code.
 - CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
 - Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours.
 - Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
+- `marker-mid` on a path with an arc of more than a quarter turn, or with a closed part and another one. Also on a curve that bulges past its ends, if it or something around it has a gradient, pattern, clip, mask or filter that counts from the shape’s size. Any marker on a path with a part that only starts, such as `M0 0M9 9h9`.
 - References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
@@ -104,7 +105,7 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - `<textPath>` with its own `path` or on the right side.
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
 - CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
-- Selectors such as `:root`, `:nth-child()`, `:not()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text or around it, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
 
@@ -120,6 +121,8 @@ These look different without a notice:
 - Embedded images lose their colour profile and gamma, so strong colours of a Display P3 photo or screenshot look paler. Only the first frame of an animated one shows. A JPEG damaged in the middle can break off differently.
 - The tiles of a pattern can be up to a pixel off.
 - On a whole picture with a `transform`, a shadow that reaches past the picture’s edge is drawn whole, where a browser cuts it off before turning it.
+- On a closed path, `orient="auto"` turns a marker at the start or end along one side, where a browser turns it halfway between the first and last sides. On a curve that starts with a control point at its start, a marker there follows the curve, where a browser may point it elsewhere.
+- A style rule that reaches a shape through what is around it, such as `.icons path`, also styles the copies `<use>` makes of it. A browser leaves those without that style.
 - A straight line with markers and a `url()` filter without a size in user units is drawn, where a browser leaves it out.
 - Pictures from other addresses are left out, because nothing is fetched.
 

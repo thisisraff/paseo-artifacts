@@ -156,5 +156,6 @@ export function svgImage(source: string, css: { width?: string; height?: string 
   const svg = `<svg${names} width="${width}" height="${height}"${rest}` + source.slice(start + root.length);
   // Still escaped, as in the source.
   const [, title = ""] = /^[^>]*>([^<]*)</.exec(source.split(/<title(?=[\s>])/, 2)[1] ?? "") ?? [];
-  return { svg, width, height, size, unread, title: title.trim() };
+  // root: the attributes the source gives the picture as a whole, for the rules that read them.
+  return { svg, width, height, size, unread, root: root.slice(4, -1), title: title.trim() };
 }

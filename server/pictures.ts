@@ -80,7 +80,7 @@ const slow = "It takes too long to draw. Simplify it.";
 
 async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const start = performance.now();
-  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean; size?: string; unread?: string; css?: Size }) {
+  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean; root: string; size?: string; unread?: string; css?: Size }) {
     const answer = reply(worker!, ms - (performance.now() - start));
     worker!.postMessage(job);
     const result = await answer;
@@ -99,10 +99,10 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   let image = svgImage(svg);
   const invalid = refused(kind, "Check that the SVG is complete and valid.");
   if (!image) return invalid;
-  const render = ({ svg, width, height, size, unread }: NonNullable<typeof image>, css?: Size) => {
+  const render = ({ svg, width, height, size, unread, root }: NonNullable<typeof image>, css?: Size) => {
     // Twice the size it has in Preview, which is at most 760 px across, and 4 million pixels.
     const scale = Math.min(2, 1520 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
-    return ask({ svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg", size, unread, css });
+    return ask({ svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg", root, size, unread, css });
   };
   let result = await render(image);
   // Only the worker reads CSS. A size it finds there needs the picture laid out again.

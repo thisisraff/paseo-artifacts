@@ -672,6 +672,96 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
 });
 
+test("a curve is as large as what it draws, not as the points that make it", async () => {
+  const draw = async (inside: string) => {
+    const drawn = await drawPicture("curves", svg(`<svg viewBox="0 0 220 130">${inside}</svg>`));
+    assert.ok("png" in drawn, inside + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  // The same curves, and as pieces whose points stay inside.
+  const curves = [
+    ["M20 110Q110 -70 200 110z", "M20 110C50 50 80 20 110 20C140 20 170 50 200 110z"],
+    ["m20 110q90-180 180 0z", "M20 110C50 50 80 20 110 20C140 20 170 50 200 110z"],
+    ["M20 120C60-40 140-40 180 120", "M20 120C40 40 70 0 100 0C130 0 160 40 180 120"],
+    ["M100 120S140-40 180 120", "M100 120S140-40 180 120"],
+  ];
+  const stops = '<stop stop-color="red"/><stop offset="1" stop-color="blue"/>';
+  const uses = [
+    ['<linearGradient id="a" x2="0" y2="1">' + stops + "</linearGradient>", 'fill="url(#a)"'],
+    ['<radialGradient id="a">' + stops + "</radialGradient>", 'fill="none" stroke="url(#a)" stroke-width="6" stroke-dasharray="9 4"'],
+    ['<pattern id="a" width=".25" height=".25"><rect width="9" height="9"/></pattern>', 'fill="url(#a)"'],
+    ['<clipPath id="a" clipPathUnits="objectBoundingBox"><rect width="1" height=".5"/></clipPath>', 'clip-path="url(#a)"'],
+    ['<mask id="a" maskContentUnits="objectBoundingBox"><rect width="1" height=".5" fill="#fff"/></mask>', 'mask="url(#a)"'],
+    ['<filter id="a"><feGaussianBlur stdDeviation="2"/></filter>', 'opacity=".5" filter="url(#a)"'],
+  ];
+  for (const [curve, pieces] of curves)
+    for (const [define, use] of uses)
+      for (const shape of [`<path d="$" ${use}/>`, `<g ${use}><path d="$" transform="rotate(15 100 60)" opacity=".9"/><circle cx="150" cy="60" r="20" opacity=".5"/></g>`, `<defs><path id="p" d="$"/></defs><use href="#p" ${use}/>`])
+        assert.equal(await draw(define + shape.replace("$", curve)), await draw(define + shape.replace("$", pieces)), curve + use + shape);
+  // A turned shape far outside, straight or not, doesn't cut off what else is in its layer.
+  const clip = '<clipPath id="c"><rect width="220" height="130"/></clipPath>';
+  const inner = '<rect x="120" y="80" width="80" height="40" opacity=".5"/>';
+  for (const far of ["M-565 60L-600 -300L-500 -200", "M-100 20C-780 20-780 100-100 100", "M300 -100Q400-900 480-100", "M-300 -300H-20V-20z"])
+    assert.equal(await draw(`${clip}<g clip-path="url(#c)"><path d="${far}" transform="rotate(25 100 60)" stroke="red"/>${inner}</g>`), await draw(clip + inner), far);
+});
+
+test("a rule that reads an attribute sees it as it was written", async () => {
+  const draw = async (css: string, inside: string, root: string) => {
+    const drawn = await drawPicture("selectors", svg(`<svg viewBox="0 0 90 40"${root}><style>${css}{fill:blue;stroke:lime}</style>${inside}</svg>`));
+    assert.ok("png" in drawn, css + inside + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const defs = '<clipPath id="c"><rect width="50" height="50"/></clipPath><marker id="m"/><linearGradient id="g"/>';
+  const same = async (selector: string, inside: string, fits: boolean, root = "") =>
+    assert.equal(await draw(selector, defs + inside, root), await draw(fits ? ".own" : ".none", defs + inside, root), selector + inside);
+  for (const [name, given, element = "path", more = ""] of [
+    ["fill", "#FF0000"], ["fill", "rgb(255,0,0)"], ["fill", "Red"], ["fill", "url('#g')"], ["stroke", "#F00"], ["style", "stroke-width:2PX"], ["opacity", " .5 "], ["stroke-width", "4PX"], ["transform", "none"],
+    ["clip-path", "url('#c')"], ["marker-end", "url('#m')"], ["requiredFeatures", "x"], ["d", "M9 30Q40 -30 70 30z", "path", 'clip-path="url(#c)"'], ["x", "1E1", "rect"], ["width", "3E1", "rect"], ["rx", "auto", "rect"], ["r", "9PX", "circle"],
+    ["dx", "1E1", "text"], ["font-size", "x-large", "text"], ["data-x", "A b"], ["class", "own"],
+  ]) {
+    const defaults = { path: "M9 9h20v20z", rect: "", circle: "", text: "" }[element]!;
+    const inside = `<${element} class="own" ${name === "class" ? "" : `${name}="${given}"`} ${name === "d" || !defaults ? "" : `d="${defaults}"`} ${name === "width" ? "" : 'width="30"'} height="20" y="20" ${name === "r" ? "" : 'r="9"'} ${more}>${element === "text" ? "AB" : ""}</${element}>`;
+    for (const how of [`[${name}]`, `[${name}="${given}"]`, `${element}[${name}][${name}="${given}"]`, `svg > [${name}|="${given}"]`, `[${name}~="${given.trim().split(" ")[0]}"]`]) await same(how, inside, true);
+    await same(`[${name}="${given + "x"}"]`, inside, false);
+  }
+  // What is added here isn't in the source, and neither is the size the picture gets.
+  const plain = '<path class="own" d="M9 9h20v20z"/>';
+  await same("rect[style]", '<g marker-end="url(#m)"><rect class="own" width="9" height="9"/></g>', false);
+  await same("path[id]", plain + '<circle r="9" style="filter:blur(1px)"/>', false);
+  await same("svg[width] > path", plain, false);
+  await same('svg[width="100%"] > path', plain, true, ' width="100%"');
+  await same("path:first-child", '<g><style type="text/x">a{}</style><path class="own" d="M9 9h20v20z"/></g>', false);
+  await same('[data-a~=""]', '<path class="own" data-a="" d="M9 9h20v20z"/>', false);
+  for (const selector of ['[fill^="R"]', '[fill$="d"]', '[fill*="e"]', '[fill="red" i]', "path:not([fill])", ":is([fill])", "[data-a=1]", '[data-a="\\31"]'])
+    assert.deepEqual(await drawPicture("selectors", svg(`<svg viewBox="0 0 90 40"><style>${selector}{fill:blue}</style>${plain}</svg>`)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: the selector " + selector });
+});
+
+test("a marker or image that would be drawn in the wrong place is named", async () => {
+  const line = (d: string, css = "", attributes = 'marker-mid="url(#m)"', open = "<g>") =>
+    `<svg viewBox="0 0 200 120"><style>${css}</style><linearGradient id="g"/><marker id="m" markerWidth="4" markerHeight="4"><path d="M0 0h4v4z"/></marker>${open}<path class="a" d="${d}" fill="none" stroke="red" ${attributes}/></g></svg>`;
+  const image = (attributes: string) => `<svg viewBox="0 0 90 40"><image ${attributes} href="data:image/png;base64,${red.toString("base64")}"/></svg>`;
+  const [half, wave] = ["M40 80A60 60 0 0 1 160 80L170 30", "M20 60C60 -60 90 60 100 60S180 100 180 20"];
+  const arc = "marker-mid on an arc over a quarter turn or a path with a closed part";
+  for (const [source, reason] of [
+    [line(half), arc], [line("m40 80a60 60 0 01120 0"), arc], [line(half, "", 'style="marker:url(#m)"'), arc], [line(half, ".a{marker-mid:url(#m)}", ""), arc], [line(half, "", "", '<g marker-mid="url(#m)">'), arc],
+    [line("M9 9h9v9zM40 40h9v9"), arc], [line("M9 9M20 20h9v9"), "a marker on a path with an empty part"],
+    [line(wave, "", 'marker-mid="url(#m)" stroke="url(#g)"').replace('stroke="red" ', ""), "marker-mid on a curve whose size counts for a paint, clip, mask or filter"],
+    [image('width="80" height="auto"'), "<image> without a height"], [image('width="AUTO" height="40"'), "<image> without a width"], [image('width="80" height=""'), "<image> without a height"], [image('width="80" height="-4"'), "<image> without a height"],
+    ['<svg viewBox="0 0 9 9"><ellipse rx="foo" ry="3"/></svg>', "rx on <ellipse>"],
+  ]) assert.deepEqual(await drawPicture("places", svg(source)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + reason }, source);
+  // None of these gets a marker in the wrong place.
+  for (const source of [line("M40 100A60 60 0 0 1 100 40L160 50"), line("M9 9h9v9z"), line(wave), line(half, "", 'marker-end="url(#m)"'), line(half, ".b{marker-mid:url(#m)}", ""), line(half, "", 'marker-mid="none"'), image(""), image('width="80" height="40"'), image('width="50%" height="1E1px"')])
+    assert.ok("png" in (await drawPicture("places", svg(source))), source);
+});
+
+test("checking the curves of a long path takes time in proportion to its size", async () => {
+  for (const curve of ["q9 9-9 0 ", "a5 5 0 01 3 4", "M0 0Z"]) {
+    const start = performance.now();
+    await drawPicture("long", svg(`<svg viewBox="0 0 9 9"><linearGradient id="g"/><marker id="m"/><path fill="url(#g)" marker-end="url(#m)" d="M0 0${curve.repeat(300_000 / curve.length)}"/></svg>`));
+    assert.ok(performance.now() - start < 2500, curve);
+  }
+});
+
 test("a crash of the renderer isn't called slow", async (t) => {
   t.mock.method(Worker.prototype, "postMessage", function (this: Worker) {
     setImmediate(() => this.emit("message", { error: "unreachable", broken: true }));
