@@ -47,7 +47,10 @@ export function storedFile<T extends object>(
   };
 }
 
-export const designFile = storedFile(design);
+// Version 2 only while a design holds an App, so other designs stay readable in Artifacts 0.1.0.
+export const designFile = storedFile(design, undefined, ({ boards }) =>
+  Array.isArray(boards) && boards.some((board) => board?.mode === "component"),
+);
 export const spreadsheetFile = storedFile(sheet);
 
 // Incomplete designs can still have a usable title while a board is being written.

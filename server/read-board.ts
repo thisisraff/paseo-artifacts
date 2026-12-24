@@ -1,3 +1,4 @@
+import { runs } from "../shared/design";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
 import { validateBoard } from "./board";
@@ -11,7 +12,7 @@ export async function readBoard(root: string, key: string, index: number) {
   const design = designFile.read(await read(join(dir, "design.json")));
   const board = design.boards[index];
   if (!board) throw Error("Choose an available board.");
-  const interactive = board.mode === "interactive";
+  const interactive = runs(board.mode);
   let capture = null;
   try {
     const html = await read(join(dir, board.file));

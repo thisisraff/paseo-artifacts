@@ -64,7 +64,7 @@ export async function verifySiblings(page, shot, { hang = false } = {}) {
     await frame.waitFor();
     await page.getByText("Starting preview…").waitFor({ state: "detached" });
     assert.equal(await live.count(), 1);
-    return frame.contentFrame().locator("button");
+    return frame.contentFrame().frameLocator("iframe").locator("button");
   };
   const exercise = async (id) => {
     const el = await start(id);
@@ -131,13 +131,13 @@ export async function verifyHangCases(page, shot, { retain = false } = {}) {
   const results = [];
   for (const name of ["siblings", "solo"]) {
     if (name === "siblings") {
-      await live.contentFrame().locator("main").waitFor();
+      await live.contentFrame().frameLocator("iframe").locator("main").waitFor();
       assert.equal(await page.locator("[data-art-board] [role=alert]").count(), 0);
       await click("Run click");
     } else {
       await choose(/Solo hang/);
     }
-    const hang = live.contentFrame().locator("button");
+    const hang = live.contentFrame().frameLocator("iframe").locator("button");
     await hang.waitFor();
     if (name === "siblings")
       await page
@@ -197,7 +197,7 @@ export async function verifyHangCases(page, shot, { retain = false } = {}) {
     }
     const target =
       name === "solo"
-        ? live.contentFrame().locator(".stop").first()
+        ? live.contentFrame().frameLocator("iframe").locator(".stop").first()
         : page.locator('[data-art-board="reference"] iframe').contentFrame().locator("h1");
     const success = await target.waitFor({ timeout: 24000 }).then(
       () => true,

@@ -10,6 +10,14 @@ Open **Artifacts** in the sidebar and choose a design or Markdown document in th
 
 The board menu and arrows step through one board at a time. Boards fit the pane width. Swipe vertically to read long pages. Interactive boards show only a saved still. If one is missing, open that version on desktop or web to capture it, then tap **Retry** on Android. A version archived without a still may have no preview. Creation, editing, feedback and export remain on desktop and web.
 
+## Make an App with a real agent
+
+Start `npm run qa -- --agent`, open the printed URL in a private window and choose **New artifact**. Leave the type on **Auto** and describe something that works, such as “a loan calculator with a payoff chart”. The type reads **Auto · App**. Click **Create**. The App opens running in the studio beside the chat, and its Library card says **App**.
+
+Choose **Comment**, click a chart and type “Make this a line chart”. Press Enter, choose **Ask** and send the message. Only that chart changes and its pin shows a check mark.
+
+`scripts/qa-app.mjs` checks running, failing, repairing and pinning Apps without an agent. See [Errors](architecture.md#errors) for how to run it.
+
 ## Run the Lisbon interactive preview
 
 Use `npm ci` and `npm run qa -- --lisbon`. Open the printed loopback URL in a private window. Allow Artifacts, then choose **Artifacts → Travel / Studio → Lisbon workspace**. The itinerary starts automatically on first open. If you return to a saved still in **Inspect**, choose **Run** to make it live. The workspace and its chat inside the frame are a simulation with synthetic data.
@@ -17,11 +25,11 @@ Use `npm ci` and `npm run qa -- --lisbon`. Open the printed loopback URL in a pr
 1. Select lunch on day two. Choose **Edit stop**, type a draft title and leave it unapplied. Switch the prototype’s file picker to **Budget.xlsx**, edit a planned amount and press Enter. Return to **Lisbon itinerary**.
 2. Maximize the real Paseo pane, leave a draft in the simulated composer, switch themes and restore the pane. At compact width use the prototype’s **Chat** and **Artifact** controls. Check the draft and lunch selection.
 3. Choose **Ask** on the lunch inspector and send “Move lunch to 13:30.” inside the prototype. Check that the museum stays at 15:00 and try **Undo**.
-4. **Stop** removes the running frame and shows a still. **Run** and **Restart** start a fresh session. After a source change, including Undo or Redo, the focused board opens in **Inspect** if a validated still matches that version. Otherwise it runs automatically to capture one. In-preview changes are ephemeral. Open the info control beside **Restart** for the navigation warning.
+4. **Stop** removes the running frame and shows a still. **Run** and **Restart** start a fresh session. After a source change, including Undo or Redo, the focused board opens in **Inspect** if a validated still matches that version and its saved data. Otherwise it runs automatically to capture one. In-preview changes are lost unless the page saves them with [`boardData`](architecture.md#board-data). The Lisbon prototype doesn’t. Open the info control beside **Restart** for the navigation warning.
 
 Choose **Preview** for a fresh live session at the board’s authored size. Scroll to see the rest or toggle **Fit width** without restarting. Paseo’s **Maximize pane** gives the preview more room. **Restart** resets the session. **Stop**, **Canvas** and Escape return to the same canvas view in Inspect. In a mixed design, a static screen’s link can open an interactive board live. **Back** stops it and returns to the preceding screen.
 
-After **Stop**, Inspect lays out the validated startup snapshot at the board’s authored size. Page scripts are absent. Finite animations and transitions show their end state. Infinite animations stay paused. Only the static editor’s measurement code runs. An unfocused board without a still shows its title and **Run**. If a capture fails, **Stop** still ends the run.
+After **Stop**, Inspect lays out the latest validated snapshot at the board’s authored size. Page scripts are absent. Finite animations and transitions show their end state. Infinite animations stay paused. Only the static editor’s measurement code runs. An unfocused board without a still shows its title and **Run**. If a capture fails, **Stop** still ends the run.
 
 Click a block in Inspect. Source elements with a stable `data-art-id` support normal editing. Each capture keeps up to five distinct source versions for undo and redo. Hand edits can retain up to 16 previous versions between captures. The combined history is limited to 1.5 MB per board. Generated blocks support **Pin** and **Ask** only. Feedback includes a rendered ID when available, tag, role, short visible text, nearest named ancestor and a zero-based child path. Without a rendered ID, changing the text or removing the element can leave a missing target. For generated pins, resolution checks that the generator script changed. Check the next capture to verify the result.
 
@@ -29,9 +37,9 @@ In the Artifacts toolbar, choose **Ask**. A single interactive board is selected
 
 The Lisbon fixture in `fixtures/lisbon` is a self-contained interactive board. It uses inline CSS and JavaScript and stable `data-art-id` values for feedback.
 
-**Run only trusted, self-contained prototypes with sample data.** Static HTML remains the default. A render must explicitly declare `screen.mode: "interactive"` for a scripted board. This is stored on the board in `design.json`. Opening or focusing an interactive board can execute page scripts immediately if that version has no valid still. The Library and file picker never start a run. Focusing another board returns the previous board to Inspect. One interactive board runs at a time. Switching discards in-preview state. There is no editor runtime or command bridge inside the running page. Both HtmlFrame domain lists are empty. Before page scripts run, the preview disables WebRTC constructors and access through child frame handles. CSP alone does not stop WebRTC. Self-navigation remains a known limit. On Chrome, setting `location.href` and inserting a meta refresh with JavaScript each sent one GET to the test endpoint before Paseo reported navigation. No public SDK hook was found to cancel these requests before dispatch. Keep secrets out of the page and its inputs.
+**Run only trusted, self-contained prototypes with sample data.** Static HTML remains the default. A render must explicitly declare `screen.mode: "interactive"` for a scripted board. This is stored on the board in `design.json`. Opening or focusing an interactive board can execute page scripts immediately if that version has no valid still. So can a change to the focused board’s saved data, unless you pressed **Stop**. The Library and file picker never start a run. Focusing another board returns the previous board to Inspect. One interactive board runs at a time. Switching discards in-preview state the page hasn’t saved. There is no editor runtime inside the running page. Its only bridge is [`boardData`](architecture.md#board-data), which reads and writes that design’s saved data. Both HtmlFrame domain lists are empty. CSP alone does not stop WebRTC, so the preview disables its constructors before page scripts run. It also makes sure the page can’t create `link`, `iframe`, `frame`, `object`, `embed` or `fencedframe` elements: link hints such as `prerender` and `preconnect` escape the CSP, and a child frame has its own WebRTC. The page itself runs one frame inside a small shell, where the browser refuses every attempt to open another page before it sends a request, and the preview stops with “Navigation detected”. One limit remains: **a board can still send data out in DNS lookups and connection attempts to host names it makes up.** Chrome looks up and connects to each address before it refuses to open it. No request is sent, but a page that kept trying made almost 1,000 connections in one burst, each to a host name of about 200 characters. That is about 190 KB of data. This was measured in Chrome 159 with loopback listeners and Chrome’s network log. Blocking elements in inserted HTML relies on Trusted Types, so a browser without it only blocks elements made with `createElement` and the newer HTML methods. Keep secrets out of the page and its inputs.
 
-The Library and file picker show the first interactive board’s validated startup snapshot or an **Interactive** label. Each loaded frame can supply one untrusted still, up to 256,000 characters. The capture strips scripts and clears form values. The daemon checks the board and source hash, validates the snapshot as static HTML and caches it under `$PASEO_HOME/plugin-data/paseo-artifacts/posters/`. On every read the daemon checks the current source hash and validates the still again. If the current version has no valid snapshot, the old one stays hidden. Posters are inert SVG images with no browsing context. They scale from the captured viewport size. Opening a poster or receiving a source or capture change triggers a read. Where directory watches are unavailable, the daemon checks file timestamps locally. In-preview changes after capture are not saved.
+The Library and file picker show the first interactive board’s latest validated snapshot or an **Interactive** label. Each loaded frame can supply one untrusted still at startup and one after each answered `boardData` request, up to 256,000 characters each. The capture strips scripts, clears typed text and keeps ticked boxes. The daemon checks the board and source hash, validates the snapshot as static HTML and caches it under `$PASEO_HOME/plugin-data/paseo-artifacts/posters/`. On every read the daemon checks the current source hash and validates the still again. If the current version has no valid snapshot, the old one stays hidden. Posters are inert SVG images with no browsing context. They scale from the captured viewport size. Opening a poster or receiving a source or capture change triggers a read. Where directory watches are unavailable, the daemon checks file timestamps locally. Changes after the last capture don’t appear in the still.
 
 A page can supply a misleading but valid snapshot. Treat posters as untrusted illustrations. They do not prove what the program runs.
 
@@ -54,6 +62,49 @@ For generation, read the [sign-in details](#create-a-design-with-a-real-agent) a
 3. Watch the document refresh and try **Undo** and **Redo**. The editor checks the file every 1.5 seconds while open. Tool writes show **Updated by agent**. Direct file edits, including an agent writing outside the tool, show **Updated from disk**.
 4. Make an unsaved edit and change the same file on disk. **Compare** shows both versions. **Keep editing** leaves the conflict marked and **Review** reopens it. **Keep mine** asks for confirmation before replacing the disk version. **Take theirs** stores your draft in history and keeps the current disk file. **Undo** restores that draft to disk and **Redo** brings back the other version.
 5. Return to the Library and reopen the document and the design. In Paseo 0.21.5 ordinary file links in chat open the native file viewer. The plugin SDK has no handler to redirect those links into the workspace panel, so the agent is asked to identify the document by its title in Artifacts.
+
+### Diagrams and SVG
+
+Add these two blocks to a document and open **Preview**.
+
+````md
+```mermaid
+flowchart LR
+  A[Merge] --> B{Checks pass?} -->|Yes| C[Deploy]
+```
+
+```svg
+<svg viewBox="0 0 320 120"><title>Blue circle</title><circle cx="160" cy="60" r="50" fill="#2563eb"/></svg>
+```
+````
+
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws them to PNG in a worker with its bundled Mermaid, SVG renderer and fonts. Scripts and event handlers in an SVG do nothing, and nothing is fetched.
+
+A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more stops there and stays as code, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
+
+Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
+
+Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
+
+The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
+
+- HTML inside `<foreignObject>`.
+- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
+- Units such as `rem` and `vw`, and percentages in a CSS `transform`.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes set in CSS.
+- Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- Right-to-left `direction`, small caps and `paint-order` on text.
+- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji.
+
+These look different without a notice:
+
+- All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour.
+- Animations are left out. The picture shows each shape without them.
+- Rounded corners and shadows on the picture as a whole are left out.
+- Pictures from other addresses are left out, because nothing is fetched.
+
+For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
 
 ## Try the Design Studio demo
 

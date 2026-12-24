@@ -13,6 +13,7 @@ export const galleryItem = z.object({
   edited: z.number(),
   openedAt: z.number().optional(),
   kind: z.literal("deck").optional(),
+  app: z.literal(true).optional(),
   boards: z.number().int().nonnegative().optional(),
   poster: slugSchema.optional(),
   interactive: z.boolean().optional(),

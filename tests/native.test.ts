@@ -87,7 +87,7 @@ async function libraryHost(os: "android" | "web") {
     // A menu entry.
     if (typeof props.title === "string" && typeof props.onClick === "function")
       actions.set(props.title, props.onClick as () => void);
-    return [element, props.accessibilityLabel, props.children];
+    return [element, props.accessibilityLabel, props.children ?? props.html];
   };
   const members: { id: string; projectId?: string | null }[] = [{ id: "live" }];
   const queries = new Map<string, string>();
@@ -124,6 +124,7 @@ async function libraryHost(os: "android" | "web") {
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
+            useMemo: (make: () => unknown) => make(),
             useSyncExternalStore: () => "",
             useRef: () => ({}),
             useId: () => "id",
@@ -492,6 +493,27 @@ test("phone cards and documents expose navigation, never creation or mutation ac
   );
   assert.doesNotMatch(restored, /Keep mine|Take theirs|Local draft|Save|Export/);
   assert.match(restored, /Packing list/);
+});
+
+test("a document shows diagrams and SVG as images, or says why not, on the phone", async () => {
+  const { module, props, pages } = await libraryHost("android");
+  const show = (markdown: string) => {
+    pages.document = { key: "flow.md", markdown, revision: "abc" };
+    return JSON.stringify(module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } }));
+  };
+  const diagram = "```mermaid\nflowchart LR\n A --> [\n```";
+  pages.picture = { reason: "Artifacts can’t draw this diagram. Error at line 2" };
+  assert.match(show("# Flow\n\n" + diagram), /A --> \[.*can’t draw this diagram. Error at line 2/);
+  pages.picture = { png: "UE5H", width: 90, height: 40, title: "Flow" };
+  assert.match(show("Before\n\n" + diagram + "\n\nAfter"), /Before.*Flow.*HtmlFrame.*data:image\/png;base64,UE5H.*After/);
+  assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
+  pages.picture = { reason: "Word will show this as code. The pictures before it took too long.", again: true };
+  assert.match(show(diagram), /took too long.*Try again/);
+  pages.picture = undefined;
+  assert.match(show(diagram), /Drawing diagram/);
+  // The computer can't be asked. Paseo's own renderer gets the block.
+  pages.failed = "picture";
+  assert.match(show(diagram), /Markdown.*A --> \[/);
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

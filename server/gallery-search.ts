@@ -58,7 +58,7 @@ async function designText(file: (name: string) => Promise<string | null>) {
   for (const board of manifest.boards) {
     parts.push(board.title ?? "");
     const html = await file(board.file).catch(() => null);
-    if (html) parts.push(boardText(html));
+    if (html && board.mode !== "component") parts.push(boardText(html));
     if (manifest.kind === "deck" && board.notes) notes.push(board.notes);
   }
   const text = parts.join(" ");

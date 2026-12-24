@@ -24,6 +24,7 @@ const web: {
   Poster: ComponentType<{ address: PosterRef; height: number; children?: React.ReactNode }>;
 } | null = Platform.OS === "web" ? require("./canvas.web") : null;
 const Canvas = web?.Canvas;
+const Apps: typeof Canvas = Platform.OS === "web" ? require("./app.web").Apps : undefined;
 const Slides: typeof Canvas = Platform.OS === "web" ? require("./slides.web").Slides : undefined;
 export const LibraryPoster = web?.Poster;
 export function FilePicker({ theme, value, options, onSelect }: PickerProps) {
@@ -88,6 +89,7 @@ export function Brief({
       <View
         style={{
           flexDirection: "row",
+          flexWrap: "wrap",
           alignSelf: "flex-start",
           gap: 2,
           padding: 3,
@@ -242,7 +244,7 @@ export function Editor({
   const agent = useAgent(chatId ?? "", (a) =>
     a.workspaceId === workspaceId ? { title: a.title || a.provider, status: a.status } : null,
   );
-  const pages = data?.boards.filter((b) => b.html || b.error) ?? [];
+  const pages = data?.boards.filter((b) => b.html || b.error || b.source) ?? [];
   const error = board.isError
     ? storageMessage(board.error) ?? "Couldn’t read the design. Check design.json. Retrying automatically."
     : (data?.error ?? null);
@@ -271,7 +273,8 @@ export function Editor({
         )}
       </View>
     );
-  const Surface = data?.kind === "deck" ? Slides : Canvas;
+  const Surface =
+    data?.kind === "deck" ? Slides : pages.some((b) => b.mode === "component") ? Apps : Canvas;
   const approval = data?.status === "approval";
   const waiting = !!key && !error && !pages.length && (!data || data.status === "working");
   const status = (listError ||

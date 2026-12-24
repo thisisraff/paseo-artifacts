@@ -22,6 +22,97 @@ test("each registered format supplies its own Auto hints and a manual choice alw
   assert.equal(suggestFormat("Create a landing page"), formatSchema.enum.design);
 });
 
+test("Auto picks App for something that works, unless the brief names another kind", () => {
+  const expected: Record<string, string[]> = {
+    app: [
+      "A sales dashboard with three charts", "Loan calculator with a table of payments",
+      "habit tracker", "A budget tracker with charts", "unit converter for cooking",
+      "An interactive tool to compare ferry prices", "A dashboard with a list of notes",
+      "a React component for a price picker", "un tableau de bord des ventes",
+      "A habit tracker", "A unit converter", "A tip calculator", "A currency converter", "A mood tracker",
+      "A calculator page for mortgage payments", "Mortgage calculator with a spreadsheet-like table",
+      "An interactive timeline of the project", "A dashboard for our support tickets",
+      // Another kind that only describes the App.
+      "Interactive dashboard with a nice design", "Build a dashboard from this CSV data",
+      "A dashboard on one screen", "A sales dashboard, report style", "Dashboard for our letter delivery",
+      // "App" and "tool" when they are what to make.
+      "A to-do app", "a timer app", "A React app for split bills", "Build me an app that splits a bill",
+      "Create a tool to rename photos", "I need a small packing list app", "a unit converter tool",
+      "Make an app that turns notes into a checklist",
+    ],
+    design: [
+      "A mockup of a sales dashboard", "Wireframe for a loan calculator", "Design a habit tracker",
+      "An interactive prototype of our landing page", "Onboarding screens for a travel app",
+      "A page about our Q3 numbers", "A project timeline",
+      "A dashboard mockup for our support tickets", "Mock up an analytics dashboard",
+      "High-fidelity dashboard screen for a fintech", "Clickable prototype of the settings page",
+      // Made for an app or a tool, not one itself.
+      "App icon for a meditation app", "Settings page for a mobile app", "An onboarding flow for a fitness app",
+      "Pricing page for our analytics tool", "A login form for our app", "Homepage for an AI tool",
+      "Redesign the checkout of our food delivery app", "Empty state for our budgeting tool",
+      "A landing page for our booking app", "Create an app logo", "Homepage with an interactive map",
+    ],
+    document: [
+      "A report on our sales dashboard", "Write a guide to the booking app",
+      "A README for our CLI tool", "Release notes for the app", "Release notes for version 2 of the app",
+      "An FAQ for our app", "Checklist for the app launch", "A plan for launching the app",
+      "Meeting notes about the dashboard", "Write a spec for a habit tracker",
+    ],
+    slides: ["Slides about our new dashboard", "A pitch deck for our app", "Slides with charts about Q3"],
+    spreadsheet: [
+      "A spreadsheet with charts of Q3 sales", "Invoice table with a total calculator", "A budget tracker",
+      "Invoice tracker with client, date and amount", "A spreadsheet for our loan calculator"],
+  };
+  for (const [format, briefs] of Object.entries(expected))
+    for (const brief of briefs) assert.equal(suggestFormat(brief), format, brief);
+  for (const { prompt } of formatTable.app.examples) assert.equal(suggestFormat(prompt), "app", prompt);
+});
+
+test("a brief for something about an app isn't an App, whatever it asks for", () => {
+  const app = [
+    "I want to build a dashboard with a clean design",
+    "I'd like a loan calculator with a printable report",
+    "Can you make a dashboard for my running data?",
+    "Make me a mortgage calculator. It should have a design like Stripe.",
+    "For our sales team, make a dashboard with a screen per region",
+    "Help me create a savings calculator", "A small web app to split restaurant bills",
+    "Make a color contrast checker tool", "An app for tracking my reading",
+    "Build an interactive map of our ferry routes", "I need a tool for comparing phone plans",
+    "Please create a carbon footprint calculator with a guide to the numbers",
+    "Turn this CSV into a dashboard", "Dashboard: revenue, churn, signups",
+    "A weather dashboard using made-up data", "Eine interaktive Karte / an interactive quiz",
+    "Let's build a pace calculator for runners",
+    "One dashboard showing orders and a report of refunds", "A Pomodoro timer",
+    "A quiz about European capitals", "A memory game for kids", "A kanban board for our team",
+    "I'd love to have a timer for my workouts", "A trivia quiz for our game night",
+    "Turn my notes into a quiz", "Something with interactive charts",
+    "I run a bakery. Build me a dashboard of daily orders", "For kids, make a memory game",
+  ];
+  const other = [
+    "Press release for our calculator app", "Privacy policy for a habit tracker",
+    "Email announcing our new dashboard", "Newsletter about our dashboard",
+    "Test plan for the loan calculator", "Blog post on building a React app",
+    "Roadmap for our analytics dashboard", "User interview questions for a mood tracker",
+    "Job description for a React developer", "A tutorial on making charts in Excel",
+    "Requirements for a budget calculator", "How to use the new tracker",
+    "A changelog for our converter", "Flyer for our React meetup",
+    "Business card for a dashboard company", "Hero section for a habit tracker",
+    "Onboarding for a unit converter app", "Sign-up flow for our tracker",
+    "Empty state for a dashboard", "Navigation bar for a dashboard",
+    "Sidebar for our analytics dashboard", "App store screenshots for a tracker",
+    "Splash art for a tool company", "Three color palettes for a dashboard",
+    "Icons for a dashboard", "Table component for a dashboard",
+    "Slide deck pitching a loan calculator", "Budget with charts per month",
+    "Excel sheet for a loan calculator", "Poster for a quiz night", "Quiz night poster",
+    "Game night invitation", "Box art for a memory game", "Write a guide to kanban",
+    "For our dashboard launch, a press release", "Turn this dashboard into a poster",
+    "I want to write a report about our dashboard",
+    "Flyer for our dashboard. I need a version with charts", "Game plan for Q3",
+  ];
+  const wrong = (briefs: string[], isApp: boolean) => briefs.filter((brief) => (suggestFormat(brief) === "app") !== isApp);
+  assert.deepEqual([wrong(app, true), wrong(other, false)], [[], []]);
+});
+
 test("only Create sends, destination switches preserve input and clear incompatible chat, failed requests can retry", async () => {
   const initial: BriefState = {
     key: "press-0123456789",

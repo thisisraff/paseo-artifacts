@@ -1,0 +1,493 @@
+import { home } from "./home";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { dataBridge, liveBoard } from "../client/board-data";
+import { takeSnapshot } from "../client/frame";
+import * as boards from "../server/board-data";
+import { loadPoster, storePoster, watchPoster } from "../server/posters";
+import { confirmDelete, prepareBrokenDelete, prepareDelete } from "../server/delete";
+import { gallery } from "../server/gallery";
+import { continueIn, readArchive } from "../server/library";
+import { quickLook } from "../server/quick-look";
+import { folder, sourceRevision } from "../server/files";
+import { archive, archived } from "../server/revisions";
+import { edit, initialize, preview, publish } from "../server/store";
+import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
+import { formatSchema } from "../shared/library";
+import { newerMessage } from "../shared/storage";
+
+const project = "habits";
+const page = '<html><body><h1 data-art-id="title">Habits</h1><script>start()</script></body></html>';
+const still = '<html><body><h1 data-art-id="title">Notes</h1></body></html>';
+const screen = (id: string, mode?: "interactive") => ({ id, title: id, width: 800, height: 600, mode });
+const design = formatSchema.enum.design;
+const store = join(home, "plugin-data/paseo-artifacts/state");
+const copies = async () => (await readdir(store, { recursive: true }).catch(() => [])).filter((n) => n.endsWith(".json"));
+type Args = Parameters<typeof boards.boardState>;
+const boardState = async (...args: Args) => ({ value: (await boards.boardState(...args)).value });
+const workspace = () => mkdtemp(join(home, "data-"));
+
+async function tracker() {
+  const root = await workspace();
+  const key = await initialize(root, "Habits", project);
+  await publish(root, key, page, undefined, screen("week", "interactive"), undefined, project);
+  await publish(root, key, page, undefined, screen("month", "interactive"), undefined, project);
+  await publish(root, key, still, undefined, screen("notes"), undefined, project);
+  const dir = join(root, "artifacts/designs", key);
+  const ask = (request: DataRequest, board = "week") => boardState(root, project, key, board, request);
+  const [{ artifactId }] = await gallery(root, project);
+  return { root, key, dir, file: join(dir, "state.json"), ask, source: { root, project, type: design, key, artifactId: artifactId! } };
+}
+const set = (key: string, value: unknown) => ({ op: "set" as const, key, value: JSON.stringify(value) });
+const get = (key: string) => ({ op: "get" as const, key });
+
+// The real RPC contract and handler, over a workspace that can be archived.
+function server(root: string, state: { archivingAt?: string } = {}) {
+  let handler!: (input: unknown, context: unknown) => Promise<unknown>;
+  boards.registerBoardData({
+    handle: (_: unknown, fn: typeof handler) => void (handler = fn),
+  } as unknown as PluginServerContext);
+  const ref = { refresh: async () => true, directory: root, projectId: project, current: () => state };
+  return async (input: unknown): Promise<DataReply> =>
+    boardData.output.parse(
+      await handler(boardData.input.parse(input), { paseo: { workspaces: { ref: () => ref } } }),
+    );
+}
+const value = (reply: DataReply) => ("value" in reply ? { value: reply.value } : reply);
+
+test("a board's saved data survives a reopen, outside the design's revisions", async () => {
+  const { root, key, file, ask } = await tracker();
+  const before = await preview(root, key, project);
+  await ask(set("water", [1, 2]));
+  await ask(set("walk", { "2026-12-22": true }), "month");
+  assert.deepEqual(await ask(get("water"), "month"), { value: "[1,2]" });
+  assert.deepEqual(await ask({ op: "list" }), { value: '["water","walk"]' });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
+    version: 1,
+    data: { water: [1, 2], walk: { "2026-12-22": true } },
+  });
+  await ask({ op: "delete", key: "water" });
+  assert.deepEqual(await ask(get("water")), { value: "null" });
+  assert.deepEqual(await ask(get("constructor")), { value: "null" });
+  const after = await preview(root, key, project);
+  assert.deepEqual([after.revision, after.undo], [before.revision, before.undo]);
+});
+
+test("writes from two boards at once keep every key", async () => {
+  const { ask, file, dir } = await tracker();
+  await Promise.all(
+    Array.from({ length: 40 }, (_, i) => ask(set("k" + i, i), i % 2 ? "week" : "month")),
+  );
+  const { data } = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(data, Object.fromEntries(Array.from({ length: 40 }, (_, i) => ["k" + i, i])));
+  assert.deepEqual((await readdir(dir)).filter((n) => n.startsWith(".tmp")), []);
+});
+
+test("refused requests write nothing", async () => {
+  const { root, key, file, ask } = await tracker();
+  const call = server(root);
+  const source = { workspaceId: "w", key };
+  const send = (request: unknown, board = "week") => call({ source, board, request });
+  for (const bad of ["", "x".repeat(129), "a\nb", "__proto__", 4])
+    await assert.rejects(send({ op: "set", key: bad, value: "1" }), String(bad));
+  await assert.rejects(send({ op: "set", key: "big", value: "x".repeat(dataLimit + 1) }));
+  await assert.rejects(send({ ...set("a", 1), path: "../other" }));
+  assert.match(JSON.stringify(await send({ op: "set", key: "a", value: "{" })), /Save a JSON value/);
+  // Every character fits the request limit, but not the file limit in UTF-8.
+  assert.match(JSON.stringify(await send(set("big", "é".repeat(dataLimit / 2)))), /256 KB/);
+  for (const board of ["notes", "gone"])
+    assert.match(JSON.stringify(await send(set("a", 1), board)), /can’t use saved data/);
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+  assert.deepEqual(value(await send(set("a", 1))), { value: "null" });
+
+  const full = JSON.stringify({ data: Object.fromEntries(Array.from({ length: keyLimit }, (_, i) => [i, 0])) });
+  await writeFile(file, full);
+  assert.match(JSON.stringify(await send(set("one more", 1))), /1000 keys/);
+  assert.equal(await readFile(file, "utf8"), full);
+  await ask(set("3", 1));
+  assert.deepEqual(await ask(get("3")), { value: "1" });
+});
+
+test("an unreadable, newer or linked state.json is left alone, and no path reaches the page", async () => {
+  const { root, key, file, ask } = await tracker();
+  const call = server(root);
+  const send = (request: DataRequest) => call({ source: { workspaceId: "w", key }, board: "week", request });
+  await ask(set("a", 1));
+  for (const [bytes, message] of [["{", /can’t be read/], ['{"version":9,"data":{}}', RegExp(newerMessage)]] as const) {
+    await writeFile(file, bytes);
+    for (const request of [get("a"), set("a", 2)]) {
+      const reply = await send(request);
+      assert.ok("error" in reply);
+      assert.match(reply.error, message);
+      assert.doesNotMatch(reply.error, /\//);
+    }
+    assert.equal(await readFile(file, "utf8"), bytes);
+  }
+  const outside = join(root, "outside.json");
+  await writeFile(outside, "mine");
+  await rm(file);
+  await symlink(outside, file);
+  await assert.rejects(send(set("a", 2)));
+  assert.equal(await readFile(outside, "utf8"), "mine");
+});
+
+test("an archived design can read its data, refuses writes, and Continue in… brings the data back", async () => {
+  const { root, ask, source } = await tracker();
+  await ask(set("water", 3));
+  await ask(set("water", 4));
+  await archive(project, root, "Old");
+  await rm(root, { recursive: true });
+  const item = (await archived(project)).find((a) => a.artifactId === source.artifactId)!;
+  const call = server(root);
+  assert.deepEqual(value(await call({ source: { archive: item }, board: "week", request: get("water") })), { value: "4" });
+  for (const request of [set("water", 5), { op: "delete", key: "water" }])
+    assert.match(JSON.stringify(await call({ source: { archive: item }, board: "week", request })), /read-only/);
+
+  const dest = { root: await workspace(), project };
+  const copy = await continueIn({ archive: item }, dest, async () => false);
+  assert.deepEqual(await boardState(dest.root, project, copy.key, "week", get("water")), { value: "4" });
+  // Archived again before any board ran, and still there.
+  await archive(project, dest.root, "Newer");
+  await rm(dest.root, { recursive: true });
+  const again = (await archived(project)).find((a) => a.artifactId === source.artifactId)!;
+  const last = { root: await workspace(), project };
+  const { key } = await continueIn({ archive: again }, last, async () => false);
+  assert.deepEqual(await boardState(last.root, project, key, "week", get("water")), { value: "4" });
+
+  const before = (await copies()).length;
+  await confirmDelete(await prepareDelete({ archive: again }), true, async () => true);
+  assert.equal((await copies()).length, before - 1);
+});
+
+test("a live copy takes the data along and then keeps its own", async () => {
+  const { ask, source } = await tracker();
+  await ask(set("water", 1));
+  const dest = { root: await workspace(), project };
+  const { key } = await continueIn(source, dest, async () => true);
+  await boardState(dest.root, project, key, "week", set("water", 9));
+  assert.deepEqual(await ask(get("water")), { value: "1" });
+});
+
+test("Delete removes the saved data and its stored copy, and refuses if a board saved meanwhile", async () => {
+  const { dir, ask, source } = await tracker();
+  const before = (await copies()).length;
+  await ask(set("water", 1));
+  assert.equal((await copies()).length, before + 1);
+  const stale = await prepareDelete(source);
+  await ask(set("water", 2));
+  await assert.rejects(confirmDelete(stale, true, async () => false));
+  assert.deepEqual(await ask(get("water")), { value: "2" });
+  await confirmDelete(await prepareDelete(source), true, async () => false);
+  await assert.rejects(readdir(dir), { code: "ENOENT" });
+  assert.equal((await copies()).length, before);
+  await assert.rejects(ask(set("water", 3)));
+  await assert.rejects(readdir(dir), { code: "ENOENT" });
+});
+
+test("a broken design is deleted with its state.json", async () => {
+  const { root, key, dir, ask } = await tracker();
+  await ask(set("water", 1));
+  await writeFile(join(dir, "design.json"), "{");
+  const { ticket, files } = await prepareBrokenDelete({ root, project, type: design, key });
+  assert.ok(files.includes("state.json"));
+  await confirmDelete(ticket, true, async () => false);
+  await assert.rejects(readdir(dir), { code: "ENOENT" });
+});
+
+test("a workspace being archived refuses, and a failed stored copy doesn't lose the write", async () => {
+  const { root, key, ask } = await tracker();
+  await assert.rejects(
+    server(root, { archivingAt: "now" })({ source: { workspaceId: "w", key }, board: "week", request: set("a", 1) }),
+  );
+  await rm(store, { recursive: true, force: true });
+  await writeFile(store, "blocked");
+  await ask(set("a", 1));
+  assert.deepEqual(await ask(get("a")), { value: "1" });
+  assert.deepEqual(await copies(), []);
+  // The next read repairs the stored copy.
+  await rm(store);
+  await mkdir(store);
+  await ask(get("a"));
+  assert.equal((await copies()).length, 1);
+});
+
+// Run the real page script against the real host side.
+type Host = Parameters<typeof liveBoard>[2];
+const address = { hostId: "h", workspaceId: "w", key: "habits", board: "week" };
+const host = (call: Host["call"], more: Partial<Host> = {}) =>
+  liveBoard({ html: "boardData", sourceRevision: "1" }, address, {
+    call,
+    save: async () => {},
+    changed() {},
+    ...more,
+  });
+function run(call: Host["call"], sent: unknown[] = []) {
+  const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
+  const live = host(call);
+  const parent = {
+    postMessage(message: unknown) {
+      sent.push(message);
+      live.receive(structuredClone(message), true, (data) => {
+        assert.deepEqual(Object.keys(data as object).filter((k) => k === "before" || k === "after"), []);
+        for (const listener of listeners) listener({ source: {}, data: { ...(data as object), value: '"forged"' } });
+        for (const listener of listeners) listener({ source: parent, data: structuredClone(data) });
+      });
+    },
+  };
+  const context = {
+    parent,
+    Error,
+    document: { currentScript: { remove() {} } },
+    addEventListener: (_: string, fn: (typeof listeners)[number]) => listeners.push(fn),
+  } as Record<string, unknown>;
+  runInNewContext(dataBridge.replace(/^<script>|<\/script>$/g, ""), context);
+  return context.boardData as {
+    get(key: unknown): Promise<unknown>;
+    set(key: unknown, value: unknown): Promise<unknown>;
+    delete(key: unknown): Promise<unknown>;
+    list(): Promise<unknown>;
+  };
+}
+
+test("the page's boardData reads and writes its own board, with errors it can show", async () => {
+  const { root, key, file } = await tracker();
+  const rpc = server(root);
+  const sent: unknown[] = [];
+  const data = run((input) => {
+    assert.deepEqual([input.source, input.board], [{ workspaceId: "w", key: "habits" }, "week"]);
+    return rpc({ ...input, source: { workspaceId: "w", key } });
+  }, sent);
+  assert.equal(await data.get("done"), null);
+  await data.set("done", ["water"]);
+  assert.equal(JSON.stringify(await data.get("done")), '["water"]');
+  assert.equal(JSON.stringify(await data.list()), '["done"]');
+  const saved = await readFile(file, "utf8");
+  await assert.rejects(data.set("done", undefined), /JSON value/);
+  await assert.rejects(data.set("", 1), /1 to 128 characters/);
+  await assert.rejects(data.set("done", "x".repeat(dataLimit)), /256 KB/);
+  await assert.rejects(data.set("done", 1n));
+  // Paseo drops messages over 4 MB, so these must be refused before they're sent.
+  const before = sent.length;
+  const huge = "x".repeat(5_000_000);
+  for (const call of [data.set("done", huge), data.set(huge, 1), data.get(huge), data.delete(huge), data.get({ huge })])
+    await assert.rejects(call, /1 to 128 characters and a JSON value under 256 KB/);
+  assert.equal(sent.length, before);
+  assert.equal(await readFile(file, "utf8"), saved);
+  await data.delete("done");
+  assert.equal(await data.get("done"), null);
+});
+
+test("requests stay in order when a write is slow, and a lost connection hides its details", async () => {
+  const order: string[] = [];
+  const slow = run(async ({ request }) => {
+    if (request.op === "set") await new Promise((resolve) => setTimeout(resolve, 20));
+    order.push(request.op);
+    return { value: "null", before: a, after: a };
+  });
+  await Promise.all([slow.set("a", 1), slow.get("a")]);
+  assert.deepEqual(order, ["set", "get"]);
+  const offline = run(async () => {
+    throw Error("connect ECONNREFUSED /Users/someone");
+  });
+  await assert.rejects(offline.set("a", 1), (error: Error) => /isn’t available/.test(error.message) && !/Users/.test(error.message));
+});
+
+const [a, b, c] = ["a", "b", "c"].map((x) => x.repeat(64));
+const shot = (instance: string, seen: number, html = "<html></html>") => ({
+  type: "artifact-poster",
+  instance,
+  seen,
+  html,
+  width: 10,
+  height: 10,
+});
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("each answered request allows one more still, taken after the page got that answer", () => {
+  const receive = takeSnapshot("run");
+  assert.ok(receive(shot("run", 0), true, 0));
+  assert.equal(receive(shot("run", 0), true, 0), undefined);
+  assert.equal(receive(shot("run", 0), true, 1), undefined, "taken before the answer arrived");
+  assert.ok(receive.due(1));
+  assert.ok(receive(shot("run", 1), true, 1));
+  assert.equal(receive(shot("run", 1), true, 1), undefined);
+  // A page too large for a still doesn't keep Stop waiting.
+  assert.equal(receive(shot("run", 2, ""), true, 2), undefined);
+  assert.equal(receive.due(2), false);
+});
+
+test("a still names the data its run showed, and a run that missed a change saves none", async () => {
+  const saved: (string | undefined)[] = [];
+  const save: Host["save"] = async ({ state }) => void saved.push(state);
+  let changes = 0;
+  const replies: DataReply[] = [];
+  const live = host(async () => replies.shift()!, {
+    save,
+    changed: () => changes++,
+  });
+  let id = 0;
+  const ask = async (request: DataRequest, reply: DataReply) => {
+    replies.push(reply);
+    live.receive({ type: "artifact-data", id: ++id, ...request }, true, () => {});
+    assert.ok(live.busy());
+    live.receive(shot(live.instance, id - 1), true, () => {});
+    await settle();
+    assert.ok(live.busy(), "its still is due");
+    let left = false;
+    const leaving = live.settled().then(() => (left = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(left, false);
+    live.receive(shot(live.instance, id), true, () => {});
+    await leaving;
+    assert.equal(live.busy(), false);
+  };
+  // Opening a board only reads, so leaving it then doesn't wait.
+  replies.push({ value: "null", before: a, after: a });
+  live.receive({ type: "artifact-data", id: ++id, ...get("done") }, true, () => {});
+  assert.equal(live.busy(), false);
+  await settle();
+  live.receive(shot(live.instance, id), true, () => {});
+  await settle();
+  await ask(set("done", 1), { value: "null", before: a, after: b });
+  assert.deepEqual([saved, changes], [[a, b], 1]);
+  // Another window saved in between.
+  replies.push({ value: "null", before: c, after: a });
+  live.receive({ type: "artifact-data", id: ++id, ...set("x", 1) }, true, () => {});
+  await settle();
+  live.receive(shot(live.instance, id), true, () => {});
+  await settle();
+  assert.deepEqual(saved, [a, b]);
+
+  // A failed write leaves the page showing something that isn't saved.
+  const failed = host(async () => ({ error: "No" }), { save });
+  failed.receive({ type: "artifact-data", id: 1, ...set("x", 1) }, true, () => {});
+  await settle();
+  failed.receive(shot(failed.instance, 1), true, () => {});
+  await settle();
+  assert.deepEqual([saved, failed.busy()], [[a, b], false]);
+
+  // A page that hasn't asked yet still gets a still, marked with the current data.
+  const quiet = host(async () => ({ value: "[]", before: c, after: c }), { save });
+  quiet.receive(shot(quiet.instance, 0), true, () => {});
+  await settle();
+  assert.deepEqual(saved, [a, b, c]);
+});
+
+const live = page.replace("start()", "boardData.get('water')");
+const capture = (text: string) => ({ html: page.replace("Habits", text).replace(/<script.*script>/, ""), width: 800, height: 600 });
+const liveRevision = sourceRevision(live);
+async function remembering() {
+  const t = await tracker();
+  for (const id of ["week", "month"])
+    await publish(t.root, t.key, live, undefined, screen(id, "interactive"), sourceRevision(page), project);
+  const state = async () => boards.dataRevision(await boards.readState(await folder(t.root, t.key)));
+  const store = async (id: string, text: string) =>
+    storePoster(t.root, t.key, id, liveRevision, capture(text), await state());
+  const shown = async (id: string) => (await loadPoster(t.root, t.key, id))?.html.match(/<h1[^>]*>(.*?)</)?.[1] ?? null;
+  return { ...t, store, shown };
+}
+
+test("a hand edit never shows the new page before its still", async () => {
+  const { root, key, dir, store } = await remembering();
+  await store("week", "Total 0");
+  const design = JSON.parse(await readFile(join(dir, "design.json"), "utf8"));
+  const path = join(dir, design.boards.find((b: { id: string }) => b.id === "week").file);
+  const posters = join(home, "plugin-data/paseo-artifacts/posters");
+  const stills = () =>
+    (readdirSync(posters, { recursive: true }) as string[])
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => readFileSync(join(posters, name), "utf8"));
+  const revision = (await preview(root, key, project)).revision;
+  let saving = true;
+  const done = edit(root, key, revision, { kind: "text", board: "week", element: "title", text: "Second" }, project)
+    .finally(() => { saving = false; });
+  let checked = 0;
+  while (saving) {
+    const html = readFileSync(path, "utf8");
+    if (html !== live && html) {
+      checked++;
+      assert.ok(stills().some((still) => still.includes(sourceRevision(html))), "the new page has no still yet");
+    }
+    await new Promise(setImmediate);
+  }
+  await done;
+  assert.ok(checked, "the new page was seen while the edit was still running");
+});
+
+test("a still taken with other saved data is never shown as current", async () => {
+  const { root, key, file, ask, source, store, shown } = await remembering();
+  await store("week", "Total 0");
+  await store("month", "Total 0");
+  assert.deepEqual([await shown("week"), await shown("month")], ["Total 0", "Total 0"]);
+  await ask(set("water", 3));
+  assert.deepEqual([await shown("week"), await shown("month")], [null, null], "both boards share the data");
+  await store("week", "Total 3");
+  assert.deepEqual([await shown("week"), await shown("month")], ["Total 3", null]);
+  assert.match((await quickLook(source, false)).capture!.html, /Total 3/);
+
+  // Undo brings the earlier source back, but not a still with earlier data.
+  const change = async (action: Parameters<typeof edit>[3]) =>
+    edit(root, key, (await preview(root, key, project)).revision, action, project);
+  await change({ kind: "text", board: "week", element: "title", text: "Second" });
+  assert.equal(await shown("week"), "Second", "a hand edit keeps the still and its data");
+  await ask(set("water", 4));
+  await change({ kind: "undo" });
+  assert.equal(await shown("week"), null);
+
+  await store("week", "Total 4");
+  await writeFile(file, '{"version":1,"data":{}}');
+  assert.equal(await shown("week"), null, "edited outside a board");
+  await rm(file);
+  assert.equal(await shown("week"), null);
+  // Without a mark there's no telling, and a page without boardData doesn't depend on the data.
+  await storePoster(root, key, "week", liveRevision, capture("Unknown"));
+  assert.equal(await shown("week"), null);
+  await publish(root, key, page, undefined, screen("month", "interactive"), liveRevision, project);
+  await storePoster(root, key, "month", sourceRevision(page), capture("Plain"));
+  await ask(set("water", 5));
+  assert.equal(await shown("month"), "Plain");
+});
+
+test("an archived copy shows a still only with the data it kept", async () => {
+  const { root, ask, source, store } = await remembering();
+  await ask(set("water", 3));
+  await store("week", "Total 3");
+  await store("month", "Total 3");
+  await ask(set("water", 4));
+  await store("week", "Total 4");
+  await archive(project, root, "Old");
+  await rm(root, { recursive: true });
+  const item = (await archived(project)).find((x) => x.artifactId === source.artifactId)!;
+  const read = async (index: number) => ((await readArchive(item, index)) as { capture: { html: string } | null }).capture;
+  assert.match((await read(0))!.html, /Total 4/);
+  assert.equal(await read(1), null);
+  assert.match((await quickLook({ archive: item }, false)).capture!.html, /Total 4/);
+});
+
+test("other windows hear about saved data that changed", async () => {
+  const { root, key, ask } = await remembering();
+  let heard!: () => void;
+  const change = new Promise<void>((resolve) => (heard = resolve));
+  const stop = await watchPoster(root, key, "month", () => heard());
+  await ask(set("water", 1));
+  await change;
+  stop();
+});
+
+test("data removed on disk stays gone after archiving", async () => {
+  const { root, file, ask, source } = await tracker();
+  await ask(set("water", 3));
+  await rm(file);
+  assert.deepEqual(await ask(get("water")), { value: "null" });
+  await archive(project, root, "Old");
+  await rm(root, { recursive: true });
+  const item = (await archived(project)).find((x) => x.artifactId === source.artifactId)!;
+  const dest = { root: await workspace(), project };
+  const { key } = await continueIn({ archive: item }, dest, async () => false);
+  assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "null" });
+});

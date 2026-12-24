@@ -34,7 +34,8 @@ type Status = {
   detail?: string;
   agent?: string;
 };
-export function pinStatus(pin: Pin, removed = false): Status {
+// "hidden" is a block that an App has but isn't showing, such as on another tab.
+export function pinStatus(pin: Pin, removed: boolean | "hidden" = false): Status {
   if (pin.undone)
     return {
       label: "Undone",
@@ -51,7 +52,7 @@ export function pinStatus(pin: Pin, removed = false): Status {
       done: false,
       detail: "The agent has it and is working.",
     };
-  if (removed)
+  if (removed === true)
     return {
       label: "Element removed",
       tone: "danger",
@@ -79,6 +80,13 @@ export function pinStatus(pin: Pin, removed = false): Status {
       tone: "check",
       done: false,
       detail: "We can’t tell if the agent read this. Check the chat, then Ask again.",
+    };
+  if (removed)
+    return {
+      label: "Not showing",
+      tone: "check",
+      done: false,
+      detail: "The App isn’t showing this right now. You can still Ask.",
     };
   return { label: "To send", tone: "send", done: false };
 }

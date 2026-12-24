@@ -2,7 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { boardIndex } from "./slides";
 import { source } from "./library";
-import { snapshot } from "./poster";
+import { poster } from "./poster";
 
 export const inspectVersion = defineRpc({
   name: "artifacts.gallery.preview",
@@ -16,7 +16,7 @@ export const inspectVersion = defineRpc({
     at: z.number().optional(),
     compare: z.boolean(),
     labels: z.array(z.string()).optional(),
-    capture: snapshot.nullable().optional(),
+    capture: poster.nullable().optional(),
     markdown: z.string().optional(),
     agent: z.string().optional(),
     agentId: z.string().optional(),

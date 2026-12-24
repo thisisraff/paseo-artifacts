@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { snapshot } from "../shared/poster";
+import { poster as posterSchema } from "../shared/poster";
 import type { Shown } from "../shared/one-library";
 import { StillImage } from "./poster.web";
 
@@ -9,7 +9,7 @@ export function RemotePoster({ item, height, children }: { item: Shown; height: 
   const { data } = useQuery({
     queryKey: ["paseo-artifacts", "computer", computer.id, "poster", id, key, poster, edited],
     queryFn: async () =>
-      snapshot.nullable().parse(await computer.poster!({ workspaceId: id, key, board: poster! })),
+      posterSchema.nullable().parse(await computer.poster!({ workspaceId: id, key, board: poster! })),
     enabled: !!computer.poster && !!poster,
     retry: false,
     refetchOnWindowFocus: false,

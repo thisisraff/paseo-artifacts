@@ -7,8 +7,10 @@ import { workingFiles } from "./library";
 import { archived, version } from "./revisions";
 import { rememberBrief } from "./gallery-metadata";
 import { readPoster, savePoster, posterChanged } from "../shared/poster";
-import { loadPoster, storePoster, watchPoster } from "./posters";
-import { formatSchema, formats, storedFormat, type Format } from "../shared/library";
+import { crashPoster, loadPoster, readStill, storePoster, watchPoster } from "./posters";
+import { appRuntime } from "./app-runtime";
+import { appCrashed, openApp as openAppRpc } from "../shared/app-runtime";
+import { displayFormat, formatSchema, formats, opensApp, storedFormat, type Format } from "../shared/library";
 import {
   askDocument,
   documentRequest,
@@ -18,6 +20,8 @@ import {
   saveDocument as saveDocumentRpc,
 } from "../shared/document";
 import { operations } from "./formats";
+import { drawPicture } from "../shared/pictures";
+import { drawPicture as draw } from "./pictures";
 import { exportWord } from "./export";
 import { DocumentError, serialize } from "./files";
 import { spreadsheetBrief, stopWorking, touch } from "./spreadsheet-tools";
@@ -33,7 +37,7 @@ import {
   writeBriefDocument,
 } from "./gallery-source";
 import { inspectDocument, saveDocument } from "./documents";
-import { attachment, designScope, pinLines, prepareAsk, feedback, lookup } from "../shared/feedback";
+import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup, type AppContext, type Pin } from "../shared/feedback";
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -62,6 +66,7 @@ import {
   patchInput,
   sizeAdvice,
 } from "./board-patch";
+import { appBlocks, checkApp } from "./app";
 import { BoardValidationError } from "./board";
 import {
   briefChoice,
@@ -76,6 +81,7 @@ import {
   sourceRevision,
   ChangedDesign,
   moveBoard,
+  openApp,
   preview,
   publish,
   unknownBoard,
@@ -127,8 +133,8 @@ const writingInstructions =
 const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
-Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every screen.
-Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. No dependencies, links, navigation, frames, storage, network or messaging. If denied or unavailable stop.`;
+Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values in html declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every html screen.
+Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. A request to remember, save or track what a person enters counts as an interactive prototype. A static page can’t remember anything, so never say it does. No dependencies, links, navigation, frames, browser storage, network or messaging. To remember what a person enters, use the built-in boardData, which returns promises and stores JSON: const done = (await boardData.get("done")) ?? []; await boardData.set("done", done). It also has delete(key) and list(). Show an error if saving fails. If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
 // Paseo can hang while it opens a chat whose agent died, and then never pauses the brief.
@@ -380,7 +386,7 @@ function briefContext(key: string, format: Format) {
         : "The accompanying message is the complete brief for a new Artifacts design (" +
           key +
           "). Create it on this first turn. Call paseo_artifacts_render directly for the first screen without baseRevision. Follow the tool guide. Do not write files directly. " +
-          (format === "slides" ? deckBrief : ""),
+          (format === "slides" ? deckBrief : format === "app" ? "Make it one App: screen.mode component with source." : ""),
   };
 }
 
@@ -427,15 +433,23 @@ export function registerCreation(server: PluginServerContext) {
   });
   server.handle(readPoster, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
     const { root } = await resolveWorkspace(paseo, workspaceId);
-    return loadPoster(root, key, board, sourceRevision);
+    return sourceRevision ? loadPoster(root, key, board, sourceRevision) : readStill(root, key, board);
   });
   server.handle(
     savePoster,
-    async ({ workspaceId, key, board, sourceRevision, ...data }, { paseo }) => {
+    async ({ workspaceId, key, board, sourceRevision, state, ...data }, { paseo }) => {
       const { root } = await resolveWorkspace(paseo, workspaceId);
-      return storePoster(root, key, board, sourceRevision, data);
+      return storePoster(root, key, board, sourceRevision, data, state);
     },
   );
+  server.handle(openAppRpc, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
+    const { root, project } = await resolveWorkspace(paseo, workspaceId);
+    return { ...(await openApp(root, key, board, sourceRevision, project)), runtime: appRuntime().hash };
+  });
+  server.handle(appCrashed, async ({ workspaceId, key, board, sourceRevision }, { paseo }) => {
+    const { root } = await resolveWorkspace(paseo, workspaceId);
+    return crashPoster(root, key, board, sourceRevision);
+  });
   server.handle(listModels, async (input, { paseo }) => {
     const { root } = await ("project" in input
       ? resolveProject(paseo, input.project)
@@ -516,7 +530,7 @@ export function registerCreation(server: PluginServerContext) {
   // One at a time per chat, so an update never rewrites a request the agent just read.
   server.handle(prepareAsk, (input, { paseo }) => serialize("ask", input.agentId, () => prepareRequest(input, paseo)));
   async function prepareRequest(
-    { workspaceId, key, agentId, target: requested, revision, update }: z.output<typeof prepareAsk.input>,
+    { workspaceId, key, agentId, target: requested, revision, update, failure }: z.output<typeof prepareAsk.input>,
     paseo: PluginHandlerContext["paseo"],
   ) {
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
@@ -530,13 +544,16 @@ export function registerCreation(server: PluginServerContext) {
     )
       throw Error("Choose an available chat in this workspace.");
     const current = await preview(root, key, project);
-    const pins = current.pins.filter((p) => !p.sent);
+    // Fix with agent carries one error. Pins wait for their own Ask.
+    const pins = failure ? [] : current.pins.filter((p) => !p.sent);
     const held = requestSchema.safeParse(agent.metadata?.[prepared]).data;
     // The chat may already be running because the user sent this request. Until the agent
     // reads it, the same ID can still deliver the current pins.
     const updated = !!update && held?.id === update && held.key === key && pins.length > 0;
     if (!updated) requireIdle(agent);
     if (current.revision !== revision) throw new ChangedDesign();
+    const failed = failure && current.boards.find((b) => b.id === failure.board && b.mode === "component");
+    if (failure && !failed) throw new ChangedDesign();
     const target = requested?.kind === "slide" ? undefined : requested;
     const slide = current.kind === "deck" && requested
       ? current.boards.find(b => b.id === requested.board && b.html)
@@ -564,7 +581,7 @@ export function registerCreation(server: PluginServerContext) {
             workspaceId,
             key,
             revision,
-            pins.length && !board ? undefined : context ?? requested,
+            pins.length && !board ? undefined : context ?? requested ?? failure,
           ]),
         ).slice(0, 24);
     const request = {
@@ -578,8 +595,10 @@ export function registerCreation(server: PluginServerContext) {
       ...(selected ? { selectedBoard: selected.id } : {}),
       pins: pins.map(({ pin, generation }) => ({ pin, generation })),
     };
-    await ensureTools(agent, current.kind === "deck" ? "slides" : "design");
+    const format = displayFormat({ type: "design", kind: current.kind, ...opensApp(current.boards) });
+    await ensureTools(agent, format);
     await agent.setMetadata({ [prepared]: request });
+    if (failed) return failureAttachment(id, current.title, key, failed.file, failure);
     return attachment(
       id,
       current.title,
@@ -588,7 +607,25 @@ export function registerCreation(server: PluginServerContext) {
       context,
       pinned.slice(1).map((b) => ({ board: b.id, file: b.file })),
       slide,
+      await appContext(current.boards, pins, format === "app"),
     );
+  }
+  async function appContext(boards: Awaited<ReturnType<typeof preview>>["boards"], pins: Pin[], app: boolean) {
+    const found: AppContext[] = [];
+    for (const board of boards) {
+      const own = pins.filter((p) => p.board === board.id);
+      if (!("source" in board) || !(own.length || (app && !pins.length))) continue;
+      const blocks = await appBlocks(board.source, own.map((p) => p.element));
+      found.push({
+        board: board.id,
+        file: board.file,
+        pins: own.flatMap(({ pin, element }) => {
+          const block = blocks?.[element];
+          return block ? [{ pin, lines: block.lines, uses: block.uses }] : [];
+        }),
+      });
+    }
+    return found;
   }
   // The SDK user_message omits attachment text. A read echoing the
   // attachment-only request ID is positive evidence of delivery. Removing a
@@ -775,10 +812,13 @@ export function registerCreation(server: PluginServerContext) {
             "\nCurrent pins. They replace the pins listed in the attachment:\n" +
             pinLines(pins.filter((p) => p.sent === job.receipt)).join("\n");
         const board = boards.find((b) => b.id === id);
-        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null;
+        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null && !("source" in boards[0]);
         if (id !== undefined && !board)
           throw unknownBoard(id, target.key, title, empty ? [] : boards);
-        if (!empty && id && !board?.html) throw Error();
+        // An App's source stays readable even when it can't run, so the agent can repair it.
+        const app = board && "source" in board ? board.source : undefined;
+        const content = app ?? board?.html;
+        if (!empty && id && !content) throw Error();
         if (job) {
           job.inspected = true;
           job.failedScreens.delete(":read");
@@ -803,12 +843,13 @@ export function registerCreation(server: PluginServerContext) {
               controls,
             }),
           };
-        if (!board?.html) throw new ChangedDesign();
-        const { html, sourceRevision } = board;
-        const bytes = Buffer.byteLength(html);
+        if (!board || !content) throw new ChangedDesign();
+        const { sourceRevision } = board;
+        const bytes = Buffer.byteLength(content);
+        const problem = app && (await checkApp(app)).problem;
         const renderBytes = argumentBytes({
           screen: screenSchema.parse({ ...board, title: board.title ?? id }),
-          html,
+          [app ? "source" : "html"]: content,
           baseRevision: sourceRevision,
         });
         const canRender = renderBytes <= argumentBudget;
@@ -827,14 +868,17 @@ export function registerCreation(server: PluginServerContext) {
           renderBytes,
           canRender,
           advice: canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
+          ...(problem ? { problem } : {}),
         };
         if (element) {
-          const { startOffset, endOffset } = elementRange(html, element);
+          if (app)
+            throw new BoardValidationError("An App has no HTML elements. Read it with find and exact source text.");
+          const { startOffset, endOffset } = elementRange(content, element);
           return {
-            text: JSON.stringify({ ...info, outerHTML: html.slice(startOffset, endOffset) }),
+            text: JSON.stringify({ ...info, outerHTML: content.slice(startOffset, endOffset) }),
           };
         }
-        if (find) return { text: JSON.stringify({ ...info, ...excerpts(html, find) }) };
+        if (find) return { text: JSON.stringify({ ...info, ...excerpts(content, find) }) };
         if (summary) return { text: JSON.stringify(info) };
         // Keep the verified identity and revision authoritative over loose manifest fields.
         return { text: JSON.stringify({ ...board, ...info, controls }) };
@@ -869,11 +913,17 @@ export function registerCreation(server: PluginServerContext) {
       .max(argumentBudget, sizeAdvice)
       .describe(
         "Complete HTML for a new screen or small rewrite. Use paseo_artifacts_patch for edits.",
-      ),
+      )
+      .optional(),
+    source: z
+      .string()
+      .max(argumentBudget, sizeAdvice)
+      .optional()
+      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. The default export is a component that imports only from react and recharts."),
     controls: controlsSchema
       .optional()
       .describe(
-        "Required on first render whenever the brief asks for adjustable colors, spacing or other customizable values. Provide accent as #rrggbb and spacing as pixels.",
+        "Only with html, never with source. Required on first render whenever the brief asks for adjustable colors, spacing or other customizable values. Provide accent as #rrggbb and spacing as pixels.",
       ),
     baseRevision: z
       .string()
@@ -881,9 +931,23 @@ export function registerCreation(server: PluginServerContext) {
       .describe(
         "Required for replacement. Copy sourceRevision from paseo_artifacts_read. Omit for new screens.",
       ),
-    screen: renderScreen.optional(),
+    // Agents sometimes put source in here and then believe the refusal is about something else.
+    screen: renderScreen
+      .extend({ source: z.string().max(argumentBudget, sizeAdvice).optional().describe("Leave out. source goes beside screen.") })
+      .optional(),
     title: z.string().trim().min(1).max(64).describe("Short design name, not the brief").optional(),
   });
+  // Exactly one of html and source, matching the screen's mode.
+  function screenContent({ html, screen, source = screen?.source, controls }: z.infer<typeof renderInput>) {
+    if (html !== undefined && source === undefined && screen?.mode !== "component") return html;
+    if (html !== undefined || source === undefined || screen?.mode !== "component")
+      throw new BoardValidationError(
+        "Send html for a screen, or source with screen.mode component for an App. Never both.",
+      );
+    if (controls)
+      throw new BoardValidationError("Apps don't use controls. Leave them out and put adjustable values in the App.");
+    return source;
+  }
   async function saveBoard(
     input: z.infer<typeof renderInput> | z.infer<typeof patchToolInput>,
     { agent, paseo, signal }: AgentToolContext,
@@ -942,7 +1006,7 @@ export function registerCreation(server: PluginServerContext) {
         publish(
           root,
           job.key,
-          "ops" in input ? { ...input, design: job.key, ops: patchInput.shape.ops.parse(input.ops) } : input.html,
+          "ops" in input ? { ...input, design: job.key, ops: patchInput.shape.ops.parse(input.ops) } : screenContent(input),
           title,
           screen,
           baseRevision,
@@ -1218,6 +1282,7 @@ export function registerCreation(server: PluginServerContext) {
       };
     }
   });
+  server.handle(drawPicture, ({ document, ...picture }) => draw(document, picture));
   server.handle(saveDocumentRpc, ({ workspaceId, key, base, markdown }, { paseo }) =>
     change(paseo, workspaceId, key, base, markdown),
   );
@@ -1292,7 +1357,9 @@ export function registerCreation(server: PluginServerContext) {
         );
     const format = document
       ? "document"
-      : request.metadata[selectedFormat] === "slides" ? "slides" : "design";
+      : request.metadata[selectedFormat] === "slides" || request.metadata[selectedFormat] === "app"
+        ? request.metadata[selectedFormat]
+        : "design";
     // Decks use design tools, but switching the instructions requires a fresh session.
     const required = operations[storedFormat(format)].tools;
     if (required.every((name) => tools.some((tool) => tool.name === name)))
@@ -1304,11 +1371,14 @@ export function registerCreation(server: PluginServerContext) {
       : "This chat is linked to an Artifacts design" +
         (current ? " (" + current.key + ")" : "") +
         ". A new brief attachment selects the new design for subsequent work. " +
-        drawingInstructions +
+        (format === "app" ? "" : drawingInstructions) +
         " Follow the render guide. Never write files directly.";
+    const writer = tools.findIndex((tool) => tool.name === (document ? documentTool : toolName));
+    // The rest of the render guide is about HTML.
+    if (format === "app" && tools[writer])
+      tools[writer] = { ...tools[writer], description: tools[writer].description.replace(guide, guide.split("\n")[0]) };
     // Some providers only accept instructions in tool descriptions.
     if (!request.capabilities.appendSystemPrompt) {
-      const writer = tools.findIndex((tool) => tool.name === (document ? documentTool : toolName));
       const tool = tools[writer];
       if (tool) tools[writer] = { ...tool, description: tool.description + "\n" + direction };
     }
@@ -1777,12 +1847,13 @@ export function registerCreation(server: PluginServerContext) {
       throw error;
     });
     const interrupted = !job && generating;
+    const saved = boards.filter((b) => b.html || b.error || "source" in b);
     const notice = failure && typeof failure !== "string"
-      ? editNotice(failure.edit, kind === "deck", boards.filter((b) => b.html || b.error))
+      ? editNotice(failure.edit, kind === "deck", saved)
       : failure;
     const error =
       notice ??
-      (!interrupted && !job?.working && boards.every((b) => !b.html && !b.error)
+      (!interrupted && !job?.working && !saved.length
         ? "No artboard was saved. Submit the brief again."
         : null);
     return {

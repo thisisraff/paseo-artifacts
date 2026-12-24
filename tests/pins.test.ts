@@ -22,6 +22,10 @@ test("each pin state has one plain label, and only finished pins fold away", () 
   assert.deepEqual(labels({ sent: "a", noChange: "One fare" }), ["No change", true]);
   assert.deepEqual(labels({ sent: "a", resolution: "Cut", undone: true }), ["Undone", false]);
   assert.deepEqual(labels({}, true), ["Element removed", false]);
+  // A block that the App has, on a tab nobody has open. It doesn't hide what the agent did.
+  assert.equal(pinStatus(pin(1), "hidden").label, "Not showing");
+  assert.equal(pinStatus(pin(1), "hidden").done, false);
+  assert.equal(pinStatus(pin(1, { sent: "a", resolution: "Cut" }), "hidden").label, "Resolved");
   // Removing the element can be exactly what the pin asked for.
   assert.deepEqual(labels({ sent: "a", resolution: "Cut" }, true), ["Resolved", true]);
   assert.equal(pinStatus(pin(1, { sent: "a", resolution: "Cut" })).agent, "Cut");

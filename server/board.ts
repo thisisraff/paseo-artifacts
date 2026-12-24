@@ -1,18 +1,26 @@
 import { linkSchema, type Artboard } from "../shared/design";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
+import { BoardValidationError } from "./files";
+export { BoardValidationError };
 
-// Only these fixed diagnostics may cross the tool boundary.
-export class BoardValidationError extends Error {}
+// Spell out CSS escapes, as in Tailwind's .py-2\.5, so the checks read what a browser reads.
+// An escaped quote, # or space is only text to a browser, so it must not pass for syntax here:
+// url(\"#x) loads a file named "#x. Those become a character no check accepts.
+const unescaped = (css: string) =>
+  css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|\s)?|([^]))/gi, (_, hex?: string, literal?: string) => {
+    const code = hex ? parseInt(hex, 16) : 0;
+    const char = literal ?? (code <= 0x10ffff ? String.fromCodePoint(code) : "");
+    return /^[\w@(-]$/.test(char) ? char : "\ufffd";
+  });
 
-function inlineOnly(css: string) {
-  if (css.includes("\\"))
-    throw new BoardValidationError("Use literal CSS rules without backslash escapes.");
+function inlineOnly(source: string) {
+  const css = unescaped(source);
   if (/@import\b|image-set\s*\(/i.test(css) || /url\((?!\s*["']?#)/i.test(css)) {
     throw new BoardValidationError("Use inline styles and local SVG fragments only.");
   }
 }
 
-// Each artboard is self-contained. The host frame also enforces its own CSP.
+// HTML only. server/app.ts checks Apps. Each artboard is self-contained. The host frame also enforces its own CSP.
 export function validateBoard(
   html: string,
   ids = new Set<string>(),
@@ -61,8 +69,8 @@ export function validateBoard(
       }
       if (node.tagName === "script") onScript?.(node);
       if (node.tagName === "style") {
-        for (const child of node.childNodes)
-          if (child.nodeName === "#text" && "value" in child) inlineOnly(child.value);
+        // The browser joins text split by comments (e.g. inside SVG), so check it joined.
+        inlineOnly(node.childNodes.map((child) => ("value" in child ? child.value : "")).join(""));
       }
       const target = node.attrs.find((a) => a.name === "data-art-to");
       if (target) {

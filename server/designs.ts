@@ -1,3 +1,5 @@
+import { runs } from "../shared/design";
+import { opensApp } from "../shared/library";
 import { artifactsFolder } from "./files";
 import { designListing, NewerArtifacts } from "./storage-format";
 import { read } from "./store";
@@ -29,10 +31,11 @@ export async function listDesigns(workspace: string) {
         const path = join(folder, "design.json");
         if (!(await inspect(path))) continue;
         const { title, manifest } = designListing(await read(path));
-        const poster = manifest?.boards.find((b) => b.mode === "interactive")?.id;
+        const poster = manifest?.boards.find((b) => runs(b.mode))?.id;
         items.push({
           key, type: "design" as const, title,
           ...(manifest?.kind ? { kind: manifest.kind } : {}),
+          ...opensApp(manifest?.boards),
           ...(poster ? { poster } : {}),
         });
       } catch (error) {

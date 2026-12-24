@@ -8,6 +8,7 @@ import { DocumentError, safe, serialize } from "./files";
 import { exportName } from "./exports";
 import { wordFile, type Picture } from "./word";
 import { documentName } from "../shared/document";
+import { drawnPictures } from "./pictures";
 
 function localPictures(dir: string) {
   let remaining = 20_000_000;
@@ -54,8 +55,10 @@ async function checkDestination(path: string) {
 
 // A generated sibling never enters the Markdown revision log. Stage beside
 // the destination so a failed export cannot truncate an earlier Word file.
-export function exportWord(root: string, key: string, base: string) {
+export async function exportWord(root: string, key: string, base: string) {
   documentName.parse(key);
+  // Before taking the document's turn, so a slow picture doesn't hold up saving it.
+  const pictures = await drawnPictures((await documentContent(root, key)).markdown);
   return serialize(root, key, async () => {
     const dir = await documentRoot(root);
     const file = await exportName(root, "document", key, (await documentContent(root, key)).title, dir, ".docx");
@@ -67,7 +70,7 @@ export function exportWord(root: string, key: string, base: string) {
       return doc.markdown;
     };
     await checkDestination(destination);
-    const { data, warnings } = await wordFile(await current(), localPictures(dir));
+    const { data, warnings } = await wordFile(await current(), localPictures(dir), pictures);
     const temp = join(await safe(dir, true), ".tmp-" + randomUUID());
     try {
       await writeFile(temp, data, { flag: "wx", mode: 0o644 });

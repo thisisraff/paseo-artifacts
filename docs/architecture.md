@@ -25,6 +25,7 @@ artifacts/
   designs/
     travel-planner/
       design.json
+      state.json
       trips.html
       itinerary-list.html
       itinerary-map.html
@@ -51,7 +52,7 @@ Each workspace has its own working copy. Removing a Git worktree can discard unc
 Renaming any of these requires a migration for existing files, history or chats. Keep old names readable until migration is complete.
 
 - The manifest `paseo-plugin.json` identifies the plugin as `paseo-artifacts`. Its store is `$PASEO_HOME/plugin-data/paseo-artifacts/`. Preserve artifact IDs, project and workspace hashes, `log.json`, `objects/`, `archived/` markers and `personal.json`.
-- The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
+- The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` or, for Apps, `.tsx` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
 - The agent tool prefix is `paseo_artifacts_`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
 - Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
 
@@ -61,17 +62,18 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 The workspace is the editable copy. The daemon owns the plugin’s writes to the workspace and history. Keep the plugin ID `paseo-artifacts` stable across releases and installations. The `location` constant in `server/revisions.ts` selects `$PASEO_HOME/plugin-data/paseo-artifacts/` for the active daemon profile. Tests and QA set an isolated home.
 
-The five durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
+The six durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
 
 | File | Contents | Reader |
 | --- | --- | --- |
 | Workspace `design.json` | Design or deck metadata, board filenames and artifact ID | `designFile` |
 | Workspace `spreadsheet.json` | Workbook metadata, sheet filenames and artifact ID | `spreadsheetFile` |
+| Workspace `state.json` beside `design.json` | [Data saved by interactive boards](#board-data) | `stateFile` in `server/board-data.ts` |
 | `<project hash>/<artifact UUID>/log.json` | Revision entries, per-workspace heads and snapshot references | `logFile` in `server/revisions.ts` |
 | `<project hash>/archived/<workspace hash>` | Archive marker with project, workspace hash, display name and optional per-copy snapshot, key and ownership record | `markerFile` in `server/revisions.ts` |
 | `personal.json` | `{version, records}` with stars, seen revisions and opening times per artifact | `personalFile` in `server/personal.ts` |
 
-Check the version before interpreting the payload. Migrate supported older data in memory, then validate it. An unwrapped personal record map becomes `records`. Preserve original file bytes for revision checks and atomic replacement. Stamp the current version when writing a file. Reading a workspace or changing only a sheet’s rows leaves its existing manifest untouched. HTML, Markdown, JSON Lines rows, generated exports and derived caches do not acquire version envelopes.
+Check the version before interpreting the payload. Migrate supported older data in memory, then validate it. An unwrapped personal record map becomes `records`. Preserve original file bytes for revision checks and atomic replacement. Stamp the current version when writing a file. Two formats have a version **2**, written only for a design that holds an App: its `design.json` and its `log.json`. The log needs it because an older Artifacts would read a `.tsx` name in a snapshot as damage. Reading a workspace or changing only a sheet’s rows leaves its existing manifest untouched. HTML, App source, Markdown, JSON Lines rows, generated exports and derived caches do not acquire version envelopes.
 
 A newer version raises **Made with a newer Artifacts**. Leave that file untouched. The Library keeps readable neighbors available and warns about skipped archived data. Unreadable preferences disable stars and visit tracking until recovery. A failed star write leaves the original preferences in place. Markdown has no embedded ID. If the project has a newer log, the reader can still find documents with a known history. It refuses to assign a fresh ID to an unmatched filename because that could split the document’s history.
 
@@ -96,11 +98,114 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 - Archived snapshots can miss external changes made after the last save. Deleting a worktree outside Paseo leaves no archive marker. Copies that diverge remain independent.
 - Each sheet is limited to 2 MB. The row count depends on the data.
 - Markdown stays plain. History is keyed by workspace and filename. Renaming a document can detach its history.
-- Changes made inside a running interactive preview are temporary.
+- Changes made inside a running interactive preview are temporary unless the page saves them as [board data](#board-data).
+
+## Board data
+
+A running interactive board can remember what someone enters. Before the page’s scripts run, Artifacts defines `boardData`:
+
+```js
+const done = (await boardData.get("done")) ?? [];
+await boardData.set("done", [...done, "water"]);
+await boardData.delete("done");
+const keys = await boardData.list();
+```
+
+Every call returns a promise. Values are JSON, and a missing key reads as `null`. A refused or failed call rejects with a message the page can show. Inspect removes page scripts, so `boardData` exists only while a board runs in the studio, **Preview** or **Present**.
+
+- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive.
+- **Storage:** all boards of a design share `state.json`, stored as `{"version": 1, "data": {…}}` with one line per key. Writes use the design’s lock and the last write to a key wins. A file that can’t be read is left alone and its error reaches the page. Git sees this file, so ignore it if the data shouldn’t be committed.
+- **Limits:** 128 characters per key, 1,000 keys and 256 KB for the file. A refused write changes nothing. The page’s own script refuses a key or value that is too large, because Paseo drops messages over 4 MB without an answer.
+- **Other windows:** a page reads when it asks. Nothing is pushed to a board that is already open.
+- **History:** saved data has no revisions and Undo never changes it. The plugin store keeps the latest copy per workspace under `state/<project hash>/`, updated on each request, so **Continue in…** can bring it back after archiving. Changes made to `state.json` outside a board, including removing it, reach that copy the next time a board asks for data.
+- **Read-only:** the server lets an archived copy read its data and refuses writes. The archived viewer and the phone show stills and run no page scripts.
+- **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run that missed a change from another window, or whose own write failed, saves no still. **Stop** and leaving a slide in Present wait up to two seconds for a change that was just made. Leaving before a board has changed any data doesn’t wait. A second **Stop** doesn’t wait. Stills leave out typed text.
+- **Delete** removes `state.json` and the stored copy with the design.
+
+A page can’t send requests, but it can still send saved data out in DNS lookups and connection attempts to host names it makes up. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
 Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can target a whole slide or an element. The manifest stores speaker notes alongside each slide. **Present** displays one slide at a time. **Export** writes a `.pptx` with one image per slide and its speaker notes. Edit the source deck in Artifacts.
+
+## Apps
+
+An App is one React component that runs in an interactive board’s frame. It opens running and fills the studio’s tab, with a read-only Code view beside the preview.
+
+### When an artifact is an App
+
+**App** is a type in New artifact, stored as a design. **Auto** looks at what the description asks for, which is the part before its first “for”, “with”, “about” or similar word. It picks App when that part names something that works: dashboard, calculator, converter, tracker, timer, quiz, game, kanban, simulator, estimator, interactive, charts, React or Recharts. After such a word they count only if nothing else is asked for: “something with charts” is an App, “a privacy policy for a habit tracker” isn’t. “App” and “tool” count only when they are the thing to make, as in “a to-do app” or “build a tool that renames photos”. They don’t count in “a README for our tool” or “app icon”. A word for another kind in the same part wins, such as mockup, wireframe, poster, prototype, slides, report or spreadsheet. “Tracker” beside spreadsheet words such as budget or CSV stays a spreadsheet unless the description asks for charts. Everything else follows the older rules, with Design as the default. `suggestFormat` in `shared/new-artifact.ts` holds the rule and its tests list the examples.
+
+The chosen type decides what the agent makes first. In later requests the agent may add an App to a design when the request needs one. The Library labels a design **App** when its first screen is one, since that screen is also the card’s picture.
+
+### Source and saving
+
+An App is a design board with `mode: "component"`. Its TypeScript source is `<id>.tsx` beside `design.json`. History, Undo, archives and **Continue in…** treat that file like a board’s HTML.
+
+Agents pass `source` instead of `html` to the render tool and change it with exact find and replace. `checkApp` in `server/app.ts` checks the source before anything is written, and a refused save leaves the last version in place. It refuses:
+
+- syntax errors, with line and column
+- imports other than `react` and `recharts`
+- names that `react` or `recharts` don’t export, with the list of names they do
+- a missing default export
+- names that are used but never defined, all in one message with their lines
+- source over 100,000 characters, about what one tool call can carry
+- code nested so deep that the parser runs out of stack, or that takes over 2 seconds to check
+
+The check for undefined names uses the scopes Sucrase already records and the browser names in `exports.json`, which come from TypeScript’s library files. It doesn’t check types, so those mistakes fail when the App runs. Only the source is stored.
+
+A board can’t switch between HTML and App, because Undo restores contents but never adds or removes a file. Apps have no slides, controls or element edits.
+
+### Runtime
+
+`server/app-runtime/runtime.js.gz` holds React, Recharts and Tailwind’s browser build, 1.2 MB unpacked. `scripts/app-runtime.mjs` builds it and `exports.json`, the names an App may import, from the pinned packages. After changing the script or those packages, run `node scripts/app-runtime.mjs` and `node scripts/notices.mjs`, then commit the results. A test fails if a built file is out of date.
+
+- The server bundle contains the file, because Paseo’s plugin compiler inlines it as bytes. It stays compressed until the first App opens. The client asks for it by hash through `artifacts.app.runtime` once per page load, so the client bundle doesn’t grow.
+- Sucrase compiles the component on the server, in a worker thread. Its time can double with each nested level, so `server/app.ts` stops the worker after 2 seconds and other workspaces stay responsive. Answers are cached by source hash. A timeout is tried again after a minute. The worker’s code is `server/app-check.ts`, which `scripts/app-runtime.mjs` builds into `check.js.gz`.
+- The sandbox has no `allow-forms`, so the browser drops a submission before the page hears of it. `scripts/app-forms.mjs` sends the `submit` event itself, after the usual validity check, so `onSubmit` and form actions work. Nothing is navigated.
+- A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
+- An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements that report `error` once they’re in the page, because React waits for a stylesheet before it draws. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
+
+### Pins
+
+Choose **Comment** above a running App to pin its parts. The App keeps running, but clicks and keys no longer reach it: pointing outlines a part and a click opens a new pin. Choose **Comment** again or press Escape to use the App. Scrolling works in both. While you comment, Tab also reaches parts that aren’t controls, such as charts, and Enter pins them.
+
+A part is an element with a `data-art-id`. `scripts/app-inspect.mjs` runs in the App’s frame before the App. It reports where the parts are and which one was clicked, and `client/app-pins.web.tsx` draws the markers over the frame. App code can forge those messages, so they only place markers and open an empty pin. It can’t keep its clicks while **Comment** is on: the frame obeys only what the shell passes on, which is only what the studio sent, and uses the browser’s own event methods. An App’s own messages reach the studio only through the shell. It can still switch **Comment** off for itself by sending `app-exit`, which affects only that App. The server checks that the source can have the ID before it saves one. When several parts share an ID, only the first can be pinned.
+
+Pins are stored, sent and restored like a design’s. Each new pin has a `draft` ID, so one that is sent again after a lost reply isn’t saved twice. **Ask** adds what the part showed, its lines in the source and the names it uses. `server/app-blocks.ts` finds those in Sucrase’s tokens, in the same worker as the checks above:
+
+- A pin is **Resolved** only if the part’s code changed, or code in the same file that it draws from: components, data, state and values passed to it. Imports, types, comments and spacing don’t count.
+- IDs made in code, such as `{"kpi-" + id}`, can’t be told apart in the source. Pins on them share one answer.
+- A change elsewhere in the same data counts too, such as another key of one object or another row of one list. The pin then says **Resolved** although its own part looks the same.
+- **Element removed** means the source can no longer have the ID. **Not showing** means the running App doesn’t have the part on screen, such as on another tab.
+
+### Errors
+
+The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.
+
+Previews share a browser process, so one frozen App would block all others, even from a hidden tab. The studio sends a running App `app-ping` every second and removes it once the first unanswered ping is 4 seconds old. An App can work for up to 4 seconds at a time, and a frozen one goes after 4 to 5. The next preview then waits in `client/recovery.web.tsx` until the process is free.
+
+The frame reports a problem as `{type: "app-error"}`. App code can forge that message, so `shared/app-error.ts` checks its shape and size and accepts one report of each kind per run.
+
+| What failed | What the studio shows |
+| --- | --- |
+| A click handler or promise | The App keeps running under a banner |
+| A stylesheet React waits for | The App draws without it, under a banner that points to Tailwind |
+| Rendering, after something was drawn | The last screen, dimmed, under a banner |
+| The first version | An empty state that points to **Fix with agent** and **Code** |
+| A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |
+| Nothing: it runs but its screen is empty | A quiet note, until something is drawn |
+| Opening another page | The last good still under a banner. No request leaves |
+| Freezing later, such as an endless loop in a click handler | The last good still under a banner. A hidden App stops quietly and restarts when its tab is back |
+| Compiling, after an edit on disk | The newest version in History that compiles, with a note saying so |
+
+`scripts/app-error.mjs` turns the error into a message, line and component. React’s production build reports numbered codes, so `scripts/react-errors.json` holds the text for the 85 it can throw. The table adds about 12 KB.
+
+**Fix with agent** attaches the error to the artifact’s chat through the same request as Ask, quoted as data. The person sends it. Text already in the chat box stays, also when attaching fails.
+
+The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed, never started or doesn’t compile. The tag shows without a still too.
+
+Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors`, `tabs`, `freezes` or `pins` to run one part. All five can run at once, in about a minute.
 
 ## Format boundary
 
@@ -124,6 +229,6 @@ The internal registry pairs server operations and client editors by format key. 
 
 Resolve and validate all artifact paths on the daemon, including symlinks and nested asset references. Reject escapes, including a redirected artifact root. Verify the target workspace before writing or sending feedback.
 
-The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. Network access is restricted, but a running page can still send a request by navigating itself. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
+The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. A live page never goes into `HtmlFrame` directly. Pass it through `interactiveDocument`, which adds the guard scripts, and then `contained`, which puts it one frame deeper, where Paseo’s `frame-src 'none'` stops it from navigating. Treat the shell’s `leftMessage` as the page having tried to leave. The page can still make the browser look up and connect to an address, without a request. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
 
 This release supports local workspaces. Keep absolute filesystem paths on the daemon.

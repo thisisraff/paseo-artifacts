@@ -11,14 +11,16 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
+import { appBlocks, checkApp, requireApp } from "./app";
 import { BoardValidationError, validateBoard } from "./board";
-import { loadPoster, storePoster } from "./posters";
+import { dataRevision, readState } from "./board-data";
+import { keepPoster, loadPoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
 import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
 import { read, folder, sourceRevision, serialize, ChangedDesign } from "./files";
-import { available, commit, discardCreated, version, type Files } from "./revisions";
+import { available, commit, discardCreated, previewHistory, version, type Files } from "./revisions";
 export { ChangedDesign, read, sourceRevision, designRoot } from "./files";
 
 const placeholder = "<!doctype html><html><body></body></html>";
@@ -214,7 +216,11 @@ export function publish(
       const before = files[previous.file];
       const expected = typeof input === "string" ? baseRevision : input.baseRevision;
       if (!before || expected !== sourceRevision(before)) throw new ChangedDesign();
-      validateBoard(before, undefined, undefined, previous.mode);
+      const app = previous.mode === "component";
+      // An App broken by a hand edit has to stay patchable. The result is checked below.
+      if (!app) validateBoard(before, undefined, undefined, previous.mode);
+      else if (typeof input !== "string" && input.ops.some((op) => "element" in op))
+        throw new BoardValidationError("An App has no HTML elements to replace. Patch it with find and replace.");
       html = typeof input === "string" ? input : applyOps(before, input.ops);
     } else {
       if (baseRevision && !previous)
@@ -223,12 +229,26 @@ export function publish(
       html = input;
     }
     const mode = typeof input === "string" ? screen?.mode : details.mode;
+    const app = mode === "component";
+    if (app && design.kind === "deck")
+      throw new BoardValidationError("Slides can't be Apps. Use a static slide.");
+    if (previous && !initial && app !== (previous.mode === "component"))
+      throw new BoardValidationError(
+        "A screen can't switch between HTML and an App. Render it with a new screen.id.",
+      );
     const ids = new Set<string>();
-    const links = validateBoard(html, ids, undefined, mode);
-    const candidate = details.id + ".html";
-    const file =
-      previous?.file ??
-      (candidate in files ? details.id + "_" + randomUUID() + ".html" : candidate);
+    if (app) await requireApp(html);
+    const links = app ? [] : validateBoard(html, ids, undefined, mode);
+    const extension = app ? ".tsx" : ".html";
+    const candidate = details.id + extension;
+    const file = previous?.file.endsWith(extension)
+      ? previous.file
+      : candidate in files
+        ? details.id + "_" + randomUUID() + extension
+        : candidate;
+    // An App can't take over the HTML placeholder's file.
+    const unused = previous && file !== previous.file ? previous.file : undefined;
+    if (unused) delete files[unused];
     const board = {
       ...previous,
       ...details,
@@ -254,10 +274,12 @@ export function publish(
       { [file]: html },
       batch,
     );
+    if (unused) await unlink(join(state.dir, unused));
+    const blocks = app ? await pinnedBlocks(html, board.id, design.pins) : undefined;
     return {
       title: design.title,
       sourceRevision: board.sourceRevision,
-      warnings: boardWarnings(html, board),
+      warnings: app ? [] : boardWarnings(html, board),
       missing: [
         ...new Set(
           design.pins
@@ -266,7 +288,7 @@ export function publish(
                 p.board === board.id &&
                 !p.descriptor &&
                 (!(p.resolution || p.noChange) || p.undone) &&
-                !ids.has(p.element),
+                (app ? blocks?.[p.element] === null : !ids.has(p.element)),
             )
             .map((p) => p.element),
         ),
@@ -283,7 +305,7 @@ export async function edit(
   project = root,
   agent?: { design: string; batch: string },
 ) {
-  const { title, updatedStill } = await serialize(root, key, async () => {
+  return serialize(root, key, async () => {
     const action = editSchema.parse(input);
     const state = await checked(root, key);
     const title = state.design.title;
@@ -319,29 +341,29 @@ export async function edit(
         boards.splice(change.to - 1, 0, slide);
       }
       await save(root, project, state, agent ? "revision" : "layout", {}, agent?.batch);
-      return { title };
+      return title;
     }
     const patch: Files = {};
-    let still;
     if (action.kind === "controls") state.design.controls = action.values;
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
       const html = board && state.files[board.file];
-      if (!board || !html) throw Error("Check the board file.");
+      if (!board || !html || board.mode === "component") throw Error("Check the board file.");
       const updated = patchPage(html, action, board.mode);
       validateBoard(updated, undefined, undefined, board.mode);
       if (board.mode === "interactive") {
         // Only carry a valid still over an exact, source-backed hand edit.
         // A generated target cannot pass patchPage on the original source.
+        // Read the data first. If it changes meanwhile, the carried still doesn't count as current.
+        const data = dataRevision(await readState(await folder(root, key)).catch(() => null));
         const before = await loadPoster(root, key, board.id);
         if (before) {
           const next = patchPage(before.html, action);
           validateBoard(next);
-          still = {
-            board: board.id,
-            revision: sourceRevision(updated),
-            data: { ...before, html: next },
-          };
+          const revision = sourceRevision(updated);
+          await keepPoster(root, key, board.id, revision, { ...before, html: next }, data, true).catch(
+            () => {},
+          );
         }
       }
       board.sourceRevision = sourceRevision(updated);
@@ -350,26 +372,31 @@ export async function edit(
       patch[board.file] = updated;
     }
     await save(root, project, state, action.kind, patch);
-    return { title, updatedStill: still };
+    return title;
   });
-  if (updatedStill)
-    await storePoster(
-      root,
-      key,
-      updatedStill.board,
-      updatedStill.revision,
-      updatedStill.data,
-      true,
-    ).catch(() => {});
-  return title;
 }
+
+const pinnedBlocks = (source: string, board: string, pins: Pin[] = []) =>
+  appBlocks(source, pins.filter((p) => p.board === board).map((p) => p.element));
 
 export async function preview(root: string, key: string, project = root) {
   const { design, revision, files } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  const boards = design.boards.map((board) => {
+  const apps = new Map<string, Awaited<ReturnType<typeof appBlocks>>>();
+  const boards = await Promise.all(design.boards.map(async (board) => {
     try {
       const html = files[board.file];
+      if (board.mode === "component") {
+        const source = html ?? "";
+        apps.set(board.id, await pinnedBlocks(source, board.id, design.pins));
+        return {
+          ...board,
+          source,
+          sourceRevision: sourceRevision(source),
+          html: null,
+          error: source ? ((await checkApp(source)).problem ?? null) : `${board.file} is missing or empty.`,
+        };
+      }
       if (!html) throw Error();
       if (html === placeholder) return { ...board, html: null, error: null };
       const ids = new Set<string>();
@@ -398,14 +425,16 @@ export async function preview(root: string, key: string, project = root) {
               : "Check " + board.file + " for missing or invalid HTML.",
       };
     }
-  });
+  }));
   return {
     kind: design.kind,
     title: design.title,
     owner: design.owner,
     pins: (design.pins ?? []).map((p) => ({
       ...p,
-      missing: p.descriptor ? !names.has(p.board) : !names.get(p.board)?.has(p.element),
+      missing: apps.has(p.board)
+        ? apps.get(p.board)?.[p.element] === null
+        : p.descriptor ? !names.has(p.board) : !names.get(p.board)?.has(p.element),
     })),
     revision,
     boards,
@@ -419,6 +448,31 @@ export async function preview(root: string, key: string, project = root) {
       ),
     ...(await available(project, root, design.artifactId, revision)),
   };
+}
+
+// What the studio runs for an App: the saved source or, when that doesn't compile, the last
+// version in History that does. `savedAt` marks the older one.
+export async function openApp(root: string, key: string, id: string, expected: string, project = root) {
+  const { design, files } = await checked(root, key);
+  const board = design.boards.find((b) => b.id === id);
+  if (board?.mode !== "component") throw new ChangedDesign();
+  const source = files[board.file] ?? "";
+  if (sourceRevision(source) !== expected) throw new ChangedDesign();
+  const { code } = await checkApp(source);
+  if (code !== undefined) return { code, revision: expected, savedAt: undefined };
+  const history = design.artifactId
+    ? await previewHistory(project, design.artifactId, sourceRevision(root))
+    : undefined;
+  const seen = new Set([source]);
+  for (const entry of history?.entries.toReversed() ?? []) {
+    const older = (await history!.files(entry.after))[board.file];
+    if (!older || seen.has(older)) continue;
+    seen.add(older);
+    const { code } = await checkApp(older);
+    if (code !== undefined)
+      return { code, revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
+  }
+  return { code: null, revision: undefined, savedAt: undefined };
 }
 
 type Receipt = {
@@ -435,10 +489,17 @@ type Resolution = {
 // Compare the parsed element, including nested markup, in the same serialized
 // read as the pin write. null means a valid page without the target. An
 // unreadable page (undefined) cannot prove that an element was removed.
-function targetHashes(state: Page, pins: Pin[]) {
+async function targetHashes(state: Page, pins: Pin[]) {
   const hashes = new Map<string, Map<string, string>>();
+  const apps = new Map<string, Awaited<ReturnType<typeof appBlocks>>>();
+  for (const { id, mode, file } of state.design.boards)
+    if (mode === "component") apps.set(id, await pinnedBlocks(state.files[file] ?? "", id, pins));
   const scripts = new Map<string, string>();
   return (pin: Pin) => {
+    if (apps.has(pin.board)) {
+      const blocks = apps.get(pin.board);
+      return blocks && (blocks[pin.element]?.hash ?? null);
+    }
     let elements = hashes.get(pin.board);
     if (!elements) {
       const board = state.design.boards.find((b) => b.id === pin.board);
@@ -474,20 +535,29 @@ export function updatePins(
   root: string,
   key: string,
   project: string,
-  action: FeedbackAction | Receipt | Resolution | { kind: "end"; id: string; published: boolean },
+  asked: FeedbackAction | Receipt | Resolution | { kind: "end"; id: string; published: boolean },
   expected?: string,
 ) {
   return serialize(root, key, async () => {
     const state = await checked(root, key);
-    if (expected && state.revision !== expected) throw new ChangedDesign();
     const pins = (state.design.pins ??= []);
-    const targetHash = targetHashes(state, pins);
+    // The reply to this pin was lost, so it came again.
+    const again = asked.kind === "pin" && asked.draft ? asked : undefined;
+    const twin = again && pins.find((p) => p.draft === again.draft);
+    if (twin && twin.text === again.text) return [];
+    const action = twin ? { kind: "amend" as const, pin: twin.pin, text: again.text } : asked;
+    if (expected && state.revision !== expected) throw new ChangedDesign();
+    const targetHash = await targetHashes(state, pins);
     const unchanged: Pin[] = [];
     if (action.kind === "pin") {
       const board = state.design.boards.find((b) => b.id === action.board);
       const ids = new Set<string>();
       if (!board || !state.files[board.file]) throw new ChangedDesign();
-      validateBoard(state.files[board.file]!, ids, undefined, board.mode);
+      if (board.mode === "component") {
+        if (action.descriptor || !(await appBlocks(state.files[board.file]!, [action.element]))?.[action.element])
+          throw new ChangedDesign();
+        ids.add(action.element);
+      } else validateBoard(state.files[board.file]!, ids, undefined, board.mode);
       if (action.descriptor) {
         if (
           board.mode !== "interactive" ||
