@@ -65,6 +65,7 @@ const elements = `<script>(() => {
     value, writable: false, configurable: false
   });
   const { apply } = Reflect;
+  const { Event, TypeError } = globalThis;
   const pattern = (regexp) => {
     for (const key of ["exec","flags"]) lock(regexp, key, regexp[key]);
     return regexp;
@@ -196,7 +197,10 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     document.currentScript.remove();
   })()</script>`
     : "";
+  // The page may declare its own performance or parent, so every global used later is captured now.
   const capture = `<script>(() => {
+    const {performance,parent,setTimeout,clearTimeout,addEventListener,removeEventListener,Math,Number,Array}=window;
+    const [width,height]=["innerWidth","innerHeight"].map(key=>Object.getOwnPropertyDescriptor(window,key).get.bind(window));
     const send=parent.postMessage.bind(parent);
     const frame=requestAnimationFrame.bind(window);
     let changed=0, until=0, seen=0, loaded=false, timer=0;
@@ -255,7 +259,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       for(const input of root.querySelectorAll("input")){input.removeAttribute("value");input.toggleAttribute("checked",input.checked)}
       for(const input of root.querySelectorAll("textarea"))input.textContent="";
       const html=root.outerHTML;
-      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:innerWidth,height:innerHeight,html:html.length<=${posterLimit}?html:""},"*");
+      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:width(),height:height(),html:html.length<=${posterLimit}?html:""},"*");
     }
   })();</script>`;
   return guard + elements + escape + capture + html;

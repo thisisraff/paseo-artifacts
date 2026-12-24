@@ -15,7 +15,7 @@ const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content
   addEventListener("load", () => send({ type: "ready", token: TOKEN }));
 })()</script>`;
 
-type Log = { heard: string[]; stills: string[]; requests: string[]; packets: number };
+type Log = { heard: string[]; stills: string[]; sizes: unknown[]; requests: string[]; packets: number };
 
 async function lab(t: TestContext) {
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
@@ -24,9 +24,10 @@ async function lab(t: TestContext) {
   });
   if (!browser) return void t.skip("needs Google Chrome");
   t.after(() => browser.close());
-  // Runs a page as the preview does, and for a while after `until` is heard.
+  // Runs a page as the preview does, and for a while after `until` is heard. "still 0" is the
+  // first still, "still 1" the one after data reply 1. Each of `replies` is sent once, after its key.
   // Listeners measure what leaves; the page isn't asked.
-  return async function run(script: string, until: string, reply = false): Promise<Log> {
+  return async function run(script: string, until: string, replies: Record<string, object> = {}): Promise<Log> {
     const requests: string[] = [];
     let packets = 0;
     const server = createServer((request, response) => {
@@ -43,7 +44,7 @@ async function lab(t: TestContext) {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     await new Promise<void>((done) => udp.bind(0, "127.0.0.1", done));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-    const setup = `const url=${JSON.stringify(url)}, say=(x)=>parent.postMessage("page: "+x,"*");
+    const setup = `const url=${JSON.stringify(url)}, say=(host=>x=>host.postMessage("page: "+x,"*"))(parent);
       const peer=\`const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udp.address().port}"}]});
         p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))\`;
       const calls="<script>"+peer+"</"+"script>";`;
@@ -51,10 +52,11 @@ async function lab(t: TestContext) {
     const page = await browser.newPage();
     try {
       await page.goto(url + "host");
-      const { heard, stills } = await page.evaluate<Pick<Log, "heard" | "stills">>(`new Promise((done) => {
-        const frame = document.createElement("iframe"), heard = [], stills = [];
+      const seen = await page.evaluate<Pick<Log, "heard" | "stills" | "sizes">>(`new Promise((done) => {
+        const frame = document.createElement("iframe"), heard = [], stills = [], sizes = [];
+        const replies = ${JSON.stringify(replies)};
         let ending;
-        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done({ heard, stills }), ms); };
+        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done({ heard, stills, sizes }), ms); };
         end(15000);
         frame.sandbox = "allow-scripts";
         addEventListener("message", ({ source, data }) => {
@@ -62,14 +64,16 @@ async function lab(t: TestContext) {
           const own = data?.__paseoHtmlFrame;
           if (own) heard.push([own.type, own.token ?? own.message].join(" "));
           else if (typeof data === "string") heard.push(data);
-          else if (data?.type === "artifact-poster") stills.push(data.html);
-          if ((data?.type ?? heard.at(-1)) === ${JSON.stringify(until)}) end(600);
-          if (own?.type === "ready" && ${reply}) source.postMessage({ hello: 1 }, "*");
+          else if (data?.type === "artifact-poster") { stills.push(data.html); sizes.push(data.width, data.height); }
+          const last = data?.type === "artifact-poster" ? "still " + data.seen : heard.at(-1);
+          if (last === ${JSON.stringify(until)}) end(600);
+          if (replies[last]) source.postMessage(replies[last], "*");
+          delete replies[last];
         });
         frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(html, "one")))};
         document.body.append(frame);
       })`);
-      return { heard, stills, requests, packets };
+      return { ...seen, requests, packets };
     } finally {
       await page.close();
       server.closeAllConnections();
@@ -230,7 +234,7 @@ for (const [name, code] of Object.entries({
     const run = await lab(t);
     if (!run) return;
     const { stills } = await run(`document.querySelector("h1").setAttribute("data-art-id","title");
-      for(const tag of ["link","iframe","frame","object","embed","fencedframe"]){${code}}`, "artifact-poster");
+      for(const tag of ["link","iframe","frame","object","embed","fencedframe"]){${code}}`, "still 0");
     assert.equal(stills.length, 1);
     assert.match(stills[0], /Board/);
     assert.doesNotThrow(() => validateBoard(stills[0]));
@@ -259,10 +263,35 @@ test("messages and script errors pass through the shell, and ordinary page code 
     const s=document.createElement("script");s.textContent="say('added')";document.body.append(s);
     const w=new Worker(URL.createObjectURL(new Blob(["postMessage(1)"])));w.onmessage=()=>say("worker");
     say("</"+"script>");
-    setTimeout(()=>{throw Error("broken")},300)`, "error Uncaught Error: broken", true);
+    setTimeout(()=>{throw Error("broken")},300)`, "error Uncaught Error: broken", { "ready secret": { hello: 1 } });
   for (const line of [
     "page: 2 3 true http://www.w3.org/2000/svg", "page: added", "page: worker", "page: </script>",
     'page: got {"hello":1}', "error Uncaught Error: broken", "ready secret",
   ]) assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
   assert.ok(!heard.includes(leftMessage));
 });
+
+// A page may declare any of these at top level, which hides the browser's own from later scripts.
+const names = ["performance", "parent", "setTimeout", "clearTimeout", "addEventListener", "removeEventListener",
+  "Math", "Number", "Array", "innerWidth", "innerHeight", "Event", "TypeError"];
+for (const [title, code] of Object.entries({
+  "const performance": "const performance=[1];",
+  "const parent": "const parent=[1];",
+  "const for every name": `const ${names.map((name) => `${name}=[1]`).join()};`,
+  "var for every name": `var ${names.map((name) => `${name}=[1]`).join()};`,
+}))
+  test(`a board keeps running and gets its stills when it declares ${title}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { heard, stills, sizes } = await run(`</script><script>${code}
+      requestAnimationFrame(()=>say("frame"));
+      const l=document.createElement("link");l.onerror=()=>say("link");document.body.append(l);
+      try{customElements.define("x-l",class extends HTMLElement{},{extends:"link"})}catch(e){say(e.message)}`,
+      "still 1", { "still 0": { type: "artifact-data", id: 1 } });
+    assert.deepEqual(heard.filter((x) => x.startsWith("error")), []);
+    for (const line of ["page: frame", "page: link", "page: Not available in a live board"])
+      assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
+    assert.equal(stills.length, 2);
+    for (const still of stills) assert.match(still, /Board/);
+    assert.deepEqual(sizes, [300, 150, 300, 150]);
+  });
