@@ -87,18 +87,25 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
-- A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` on a `<symbol>`. Put them on a `<g>` around it.
+- A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` or blend mode on a `<symbol>`. Put them on a `<g>` around it.
+- `opacity`, `filter`, `mask`, `clip-path`, a blend mode or vertical writing on a `<tspan>`, `<textPath>` or link inside `<text>`. They work on the whole `<text>`, and `fill-opacity` works on each part.
+- `textLength` on a `<text>` with a `<tspan>`, `<textPath>` or link in it or with `text-anchor` middle or end, and `baseline-shift` on a whole `<text>`.
+- `opacity`, `filter`, `mask` or `clip-path` on a `<marker>`, a `filter`, `mask` or `clip-path` on a `<use>` that moves a symbol, `display: none` on a gradient, pattern, mask, clip or filter, and a CSS `transform` on a gradient or pattern.
+- A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead.
+- In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color` other than basic ones such as `white`. Use hex there.
+- Percentages in a `<symbol>` without a `viewBox`.
 - A `transform` on the whole picture that moves it, is set in a style sheet, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
 - `<textPath>` with its own `path` or on the right side.
-- A `width` or `height` of 0. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
-- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes of shapes set in CSS.
+- A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
 - Selectors such as `:root`, `:nth-child()`, `:not()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
-- Right-to-left `direction`, small caps and `paint-order` on text.
-- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji.
+- Right-to-left `direction`, small caps and `paint-order` on text, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
+- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
 
 These look different without a notice:
 
-- All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour.
+- All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
+- With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. `baseline-shift: super` and `sub` move text a little less than in a browser.
 - Animations are left out. The picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - Pictures from other addresses are left out, because nothing is fetched.

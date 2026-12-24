@@ -241,6 +241,29 @@ test("a character no font has is named, not drawn as an empty box", async () => 
   });
 });
 
+test("an emoji of several characters is drawn as one next to text, or named", async () => {
+  const text = (words: string) => svg(`<svg viewBox="0 0 90 20"><text x="45" y="15" text-anchor="middle">${words}</text></svg>`);
+  const draw = async (words: string) => {
+    const drawn = await drawPicture("emoji", text(words));
+    assert.ok("png" in drawn, words + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const unseen = (words: string) => `<tspan fill="none">${words}</tspan>`;
+  const England = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+  // Keycap, skin tone, flag, joined people, England, and a joined one with a variation selector.
+  for (const emoji of ["1\ufe0f\u20e3", "\u{1f44d}\u{1f3fd}", "\u{1f1f5}\u{1f1f1}", "\u{1f469}\u200d\u{1f4bb}", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", England, "\u2764\ufe0f\u200d\u{1f525}"]) {
+    // The same as on its own, where the letters around it can't be seen.
+    const alone = await draw(emoji);
+    assert.equal(await draw(unseen("H") + emoji + unseen("H")), alone, emoji);
+    const refs = [...emoji].map((c) => `&#${c.codePointAt(0)};`).join("");
+    assert.equal(await draw(`A${emoji} b`), await draw(`A${refs}<![CDATA[ b]]>`), emoji);
+    assert.notEqual(await draw(`A${emoji} b`), await draw("A b"));
+    assert.ok("png" in (await drawPicture("emoji", { kind: "mermaid", source: `flowchart LR\n  A[${emoji} First]` })), emoji);
+  }
+  for (const emoji of ["\u{1f469}\u200d\u{1f355}", "\u{1f1fd}\u{1f1fd}", "\u{1f1f5}"])
+    assert.deepEqual(await drawPicture("emoji", text(`A ${emoji} b`)), { reason: "Picture not drawn. Artifacts has no font for: " + emoji });
+});
+
 test("what the renderer would silently skip is named, and the block stays code", async () => {
   const shape = (attributes: string, css = "", more = "") =>
     `<svg viewBox="0 0 90 40"><style>${css}</style><rect width="90" height="40" ${attributes}/>${more}</svg>`;
@@ -294,6 +317,43 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('style="mask:url(#m) no-repeat"', "", '<mask id="m"/>'), "mask: url(#m) no-repeat"],
     [shape("", "", '<text><textPath path="M0 9h9">A</textPath></text>'), "path on <textPath>"],
     [shape("", "", '<marker id="m" orient="auto-start-reverse"/><path d="M0 0h9" style="marker:url(#m)"/>'), "auto-start-reverse at the start of a line"],
+    // In text, and on some other elements, it leaves these out.
+    ...["tspan", 'a href="#x"'].flatMap((tag): [string, string][] => {
+      const name = tag.split(" ")[0];
+      const text = (attributes: string, css = "") => shape("", css, `<text y="20">Price <${tag} ${attributes}>(EUR)</${name}></text>`);
+      return [
+        [text('opacity=".5"'), `opacity on <${name}>`], [text('style="opacity:0"'), `opacity on <${name}>`], [text('class="muted"', ".muted{opacity:.4}"), `opacity on <${name}>`],
+        [text("", `text > ${name}{opacity:.4}`), `opacity on <${name}>`], [text('filter="url(#f)"').replace("<text", '<filter id="f"/><text'), `filter on <${name}>`],
+        [text('writing-mode="tb"'), `writing-mode on <${name}>`],
+        [text("").replace("<text", '<text textLength="60" lengthAdjust="spacingAndGlyphs"'), `textLength with <${name}>`],
+      ];
+    }),
+    [shape("", "", '<text textLength="60" text-anchor="middle">A</text>'), "textLength with text-anchor"],
+    [shape("", "filter{color-interpolation-filters:sRGB}", '<filter id="f"><feDiffuseLighting lighting-color="#fa0"/></filter>'), "lighting-color: #fa0"],
+    [shape("", "", '<text baseline-shift="super">A</text>'), "baseline-shift on <text>"],
+    [shape("", "", '<marker id="m" opacity=".5"/>'), "opacity on <marker>"],
+    [shape("", "", '<clipPath id="c" display="none"/>'), "display on <clipPath>"],
+    [shape("", "", '<linearGradient id="g" style="transform:rotate(9deg)"/>'), "CSS transform on <linearGradient>"],
+    [shape("", "", '<symbol id="s" viewBox="0 0 9 9"/><use href="#s" x="9" clip-path="url(#c)"/>'), "clip-path on <use>"],
+    [shape("", "", '<symbol id="s"><rect width="50%" height="9"/></symbol>'), "% in a <symbol> without a viewBox"],
+    [shape("", "", '<filter id="f"><feOffset dx="9" width="9"/></filter>'), "width on <feOffset>"],
+    [shape("", "", '<filter id="f"><feDiffuseLighting style="lighting-color:orange"/></filter>'), "lighting-color: orange"],
+    [shape('style="outline:3px solid red"'), "CSS outline"],
+    [shape('style="-webkit-mask-image:linear-gradient(red, blue)"'), "CSS mask-image"],
+    [shape("", "", '<text style="white-space:pre">a  b</text>'), "white-space: pre"],
+    // The background isn't part of what these change.
+    ...["opacity:0.5", "filter:blur(2px)", "mask:url(#m)", "clip-path:url(#c)", "visibility:hidden"].flatMap((style): [string, string][] => {
+      const [name, given] = style.split(":");
+      const reason = `${name} with a background`;
+      const more = '<mask id="m"/><clipPath id="c"/><rect width="9" height="9"/></svg>';
+      return [[`<svg viewBox="0 0 9 9" style="background:blue;${style}">${more}`, reason], [`<svg viewBox="0 0 9 9" ${name}="${given}" style="background:blue">${more}`, reason],
+        [`<svg viewBox="0 0 9 9"><style>svg{${style};background:blue}</style>${more}`, reason]];
+    }),
+    // Nothing shows.
+    ['<svg viewBox="0 0 0 9"/>', 'viewBox="0 0 0 9"'],
+    [shape("", "", '<svg viewBox="0 0 0 0"><rect width="9" height="9"/></svg>'), 'viewBox="0 0 0 0"'],
+    ['<svg viewBox="0 0 9 9" style="width:0%"/>', "CSS width: 0%"],
+    ["<svg viewBox='0 0 9 9'><style>svg{height:0%}</style></svg>", "CSS height: 0%"],
   ];
   for (const [source, feature] of refused)
     assert.deepEqual(await drawPicture("skipped", svg(source)), {
@@ -313,6 +373,9 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   const line = (attributes: string, orient = "auto") =>
     `<svg viewBox="0 0 90 40"><marker id="m" orient="${orient}" refX="2" refY="2"><path d="M0 0L4 2L0 4z"/></marker><path d="M10 9L40 30L70 9" fill="none" stroke="red" ${attributes}/></svg>`;
   const text = (attributes: string, words = "Plan") => `<svg viewBox="0 0 90 40"><text ${/\bx=/.test(attributes) ? "" : 'x="5"'} y="30" ${attributes}>${words}</text></svg>`;
+  // Red and blue pixels, two by one.
+  const image = (attributes: string) => `<svg viewBox="0 0 90 40"><image width="80" height="40" ${attributes} href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg=="/></svg>`;
+  const cells = '<svg viewBox="0 0 90 40"><rect width="40" height="40" fill="red"/><rect x="40" width="40" height="40" fill="blue"/></svg>';
   const pairs: [string, string][] = [
     [rect('fill="rgb(255 0 0 / .4)"'), rect('fill="#ff000066"')],
     [rect('fill="hsl(120deg 100% 50% / 40%)"'), rect('fill="#00ff0066"')],
@@ -352,6 +415,25 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
       ["<tspan> A</tspan>", "A"],
       ["A<tspan> </tspan>", "A"],
     ].flatMap(([given, plain]) => ["", 'text-anchor="end" x="80"'].map((at): [string, string] => [text(at, given), text(at, plain)])),
+    // Defaults that drawing programs write, and numbers as they write them.
+    [rect('vector-effect="none" style="enable-background:new 0 0 9 9;mask-type:luminance;solid-color:#000;text-orientation:mixed;text-decoration-color:#000"'), rect("")],
+    [text('style="white-space:pre"', "A b<tspan> c</tspan>"), text("", "A b&#160;c")],
+    [text('style="white-space:pre" xml:space="preserve"', "A  b"), text('xml:space="preserve"', "A  b")],
+    [rect('stroke="red" stroke-width="1E1" stroke-dashoffset="1e-5"'), rect('stroke="red" stroke-width="10"')],
+    [rect('mask="url(#m)"', "", '><mask id="m" style="mask-type:alpha"><rect width="30" height="30"/></mask><g/'), rect('mask="url(#m)"', "", '><mask id="m" mask-type="alpha"><rect width="30" height="30"/></mask><g/')],
+    // Opacity works on the whole <text>, and 1 changes nothing.
+    [text('style="opacity:.4"', 'A<tspan opacity="1">b</tspan>'), text('opacity=".4"', "A<tspan>b</tspan>")],
+    [text("", 'A<a href="#x" dx="9" rotate="20">b</a>'), text("", "Ab")],
+    [`<svg viewBox="0 0 90 40"><g font-size="30" alignment-baseline="hanging"><text y="30" font-size="x-large">A</text></g></svg>`, text('font-size="24"', "A").replace('x="5" ', "")],
+    [text('alignment-baseline="middle"', "<tspan>A</tspan>"), text("", "A")],
+    // The renderer has another word for sharp edges, and only for those.
+    ...["pixelated", "crisp-edges"].flatMap((word): [string, string][] => [
+      [image(`image-rendering="${word}"`), cells], [image(`style="image-rendering:${word}"`), cells], [image("").replace("<image", `<style>image{image-rendering:${word}}</style><image`), cells],
+    ]),
+    [image('image-rendering="optimizeSpeed"'), image("")],
+    [`<svg viewBox="0 0 90 40"><symbol id="s" viewBox="0 0 20 10"><rect width="50%" height="100%"/></symbol><use href="#s" width="20" height="10"/></svg>`, '<svg viewBox="0 0 90 40"><rect width="10" height="10"/></svg>'],
+    // The first of two gradients with one ID counts.
+    [rect('fill="url(#g)"', "", more.replace("<clipPath", '<linearGradient id="g"/><clipPath')), rect('fill="url(#g)"', "", more)],
     // Only text keeps its spaces.
     [text("", "A  B").replace("<svg", '<svg xml:space="preserve"'), text("", "A B")],
     ...["rotate(180)", "matrix(-1, 0, 0, 1, 0, 0)", "scale(.5) rotate(20)"].flatMap((turn): [string, string][] => {
@@ -378,6 +460,8 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   ];
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
+  // White can't show that the background isn't part of the opacity.
+  await draw(rect("", "", ' style="background:#fff;opacity:.5"'));
   // On the whole picture a size changes nothing, and neither does no margin on a shape.
   assert.equal(await draw(rect('style="margin:0;padding:0"', "svg{width:auto;height:auto}")), await draw(rect("")));
   // Text that only mentions a feature isn't one.
