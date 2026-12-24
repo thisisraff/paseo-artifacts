@@ -44,7 +44,9 @@ function characters(font) {
 const covered = new Set(fonts.flatMap((font) => [...characters(font)]));
 function unknown(svg) {
   const shown = svg
-    .replace(/<!--[^]*?-->|<(title|desc|style|metadata|script)\b[^>]*(?:\/>|>[^]*?<\/\1\s*>)|<[^>]*>/g, " ")
+    .replace(/<!--[^]*?-->|<(title|desc|style|metadata|script)\b[^>]*(?:\/>|>[^]*?<\/\1\s*>)|<!\[CDATA\[([^]*?)\]\]>|<[^>]*>/g,
+      // CDATA is shown as written, so nothing in it is a reference.
+      (_, tag, cdata = "") => " " + cdata.replace(/&/g, " ") + " ")
     .replace(/&#(?:x([\da-f]+)|(\d+));/gi, (_, hex, dec) => String.fromCodePoint(hex ? parseInt(hex, 16) : +dec));
   // Spaces, joiners and combining marks draw nothing of their own.
   return [...new Set(shown.match(/[^\p{C}\p{Z}\p{M}]/gu))].filter((c) => !covered.has(c.codePointAt(0)));
@@ -67,6 +69,8 @@ const lengths = words("x y x1 y1 x2 y2 width height r rx ry cx cy fx fy fr dx dy
 const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline|color-scheme|print-color|forced-color|transform-box|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align)/;
 // Of these, a shape takes only a width and height, and the whole picture only a border and padding.
 const outer = /^(?:background|border|padding|width$|height$)/;
+// Here 0, auto and none replace what the attribute says.
+const geometry = words("width height x y rx ry cx cy r d");
 const known = words(
   "url rgb rgba hsl hsla matrix translate scale rotate skewx skewy " +
   "blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia",
@@ -199,7 +203,7 @@ function supported(svg, handwritten) {
       const name = text.slice(0, colon).trim().toLowerCase();
       const given = text.slice(colon + 1).trim();
       if (colon < 1 || !given || name.startsWith("--")) continue;
-      if (!presentation.has(name) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
+      if (!presentation.has(name) && (root || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
       if (name === "font") kept.push(font(given));
       else if (presentation.has(name)) kept.push(name + ":" + value(name, given));
       else if (!handwritten || idle.test(name)) continue;

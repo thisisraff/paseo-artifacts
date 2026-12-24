@@ -105,6 +105,11 @@ const positive = (value?: string) => {
   const size = /^\s*[\d.]+(?:px)?\s*$/.test(value ?? "") ? parseFloat(value!) : 0;
   return size > 0 && size < 100_000 ? size : undefined;
 };
+const perInch: Record<string, number> = { in: 1, cm: 2.54, mm: 25.4, q: 101.6, pt: 72, pc: 6 };
+const length = (value?: string) => {
+  const [, size, unit] = /^\s*([\d.]+)(in|cm|mm|q|pt|pc)\s*$/i.exec(value ?? "") ?? [];
+  return positive(unit ? String((parseFloat(size) / perInch[unit.toLowerCase()]) * 96) : value);
+};
 
 // A renderer needs sized XML, so supply what markup written for HTML leaves out.
 export function svgImage(source: string) {
@@ -116,7 +121,7 @@ export function svgImage(source: string) {
   const box = attribute(root, "viewBox")?.trim().split(/[\s,]+/) ?? [];
   const [w, h] = [positive(box[2]), positive(box[3])];
   const ratio = w && h ? w / h : 2;
-  const [givenWidth, givenHeight] = [positive(attribute(root, "width")), positive(attribute(root, "height"))];
+  const [givenWidth, givenHeight] = [length(attribute(root, "width")), length(attribute(root, "height"))];
   const width = givenWidth ?? (givenHeight ? givenHeight * ratio : w && h ? w : 300);
   const height = givenHeight ?? width / ratio;
   const names =

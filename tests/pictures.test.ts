@@ -120,7 +120,9 @@ test("a picture that asks for gigabytes is ended before it gets them", async () 
 test("a character no font has is named, not drawn as an empty box", async () => {
   const text = (words: string) => svg(`<svg viewBox="0 0 90 20"><title>\u6771</title><!-- \u4eac --><text y="15">${words}</text></svg>`);
   assert.ok("png" in (await drawPicture("text", text("Za\u017c\u00f3\u0142\u0107 \u041f\u0440\u0438 \u20ac5 \u2192 \u2705 \ud83d\ude80 \u26a0\ufe0f \u2713 \u2717 \u2605 \u2606 \u25c6"))));
-  for (const words of ["\u6771\u4eac", "&#x6771;&#20140;"])
+  // In CDATA a reference is only the letters it is written with.
+  assert.ok("png" in (await drawPicture("text", text("<![CDATA[a < b &#x6771;]]>"))));
+  for (const words of ["\u6771\u4eac", "&#x6771;&#20140;", "<![CDATA[\u6771 > \u4eac]]>"])
     assert.deepEqual(await drawPicture("text", text(words)), { reason: "Picture not drawn. Artifacts has no font for: \u6771 \u4eac" });
   // Paseo draws this one itself in Preview, so the note is about Word.
   assert.deepEqual(await drawPicture("text", { kind: "mermaid", source: "graph TD; A[\u6771]" }), {
@@ -142,6 +144,10 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape("", "rect:nth-child(2){fill:red}"), "the selector rect:nth-child(2)"],
     [shape("", "@supports (x:y){rect{fill:red}}"), "@supports"],
     [shape('style="transform-origin:center;transform:rotate(9deg)"'), "CSS transform-origin"],
+    [shape('style="width:0"'), "CSS width"],
+    [shape("", "rect{height:auto}"), "CSS height"],
+    [shape('rx="9" style="rx:0"'), "CSS rx"],
+    [shape("", "", '<path d="M0 0h9v9z" style="d:none"/>'), "CSS d"],
     [shape('style="transform:translate(10%, 0)"'), "% in transform"],
   ];
   for (const [source, feature] of refused)
@@ -171,6 +177,8 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   ];
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
+  // On the whole picture a size changes nothing, and neither does no margin on a shape.
+  assert.equal(await draw(rect('style="margin:0;padding:0"', "svg{width:auto;height:auto}")), await draw(rect("")));
   // Text that only mentions a feature isn't one.
   await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
 });
@@ -201,6 +209,10 @@ test("an SVG becomes a sized standalone image, whatever its root leaves out", ()
     ['<svg width="50px" height="20"/>', 50, 20],
     ['<svg width="100%" viewBox="0,0,40,10"/>', 40, 10],
     ['<svg width="80" viewBox="0 0 40 10"/>', 80, 20],
+    ['<svg width="4in" height="72pt"/>', 384, 96],
+    ['<svg width="25.4mm" height="2.54CM"/>', 96, 96],
+    ['<svg width="6pc" viewBox="0 0 40 10"/>', 96, 24],
+    ['<svg viewBox="0 0 4in 4in"/>', 300, 150],
     ["<svg/>", 300, 150],
     ['<svg width="0" height="-4" viewBox="0 0 0 0"/>', 300, 150],
   ];
