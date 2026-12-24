@@ -147,6 +147,16 @@ test("an item that starts with a picture stays an item, and the text above it st
     for (const markdown of [`Steps:\n${item}\n${marker} B\n\n${marker} C\n`, `Steps:\n${marker} A\n\n${item}\n${marker} C\n`, `Steps:\n${marker} A\n\n${item}`])
       check(markdown, (html) => html.replace(/<\/?p>/g, ""));
   }
+  // What follows a list that is indented itself stays outside it.
+  for (const pad of ["", " ", "  ", "   "])
+    for (const [marker, end] of [["-", "-"], ["1.", "2."]])
+      for (const after of ["Note", "Note\nmore", "* C\n* D", "3) C\n4) D", "> C\n> D", "```js\nx\n  y\n```", "    x", "| a | b |\n| - | - |\n| c | d |", "## C", "C\n---"]) {
+        const inside = pad + " ".repeat(marker.length + 1);
+        // An indented code block would be part of the item under a list that is indented less.
+        if (after === "    x" && inside.length < 5) continue;
+        const rest = after === "    x" ? after : after.replace(/^/gm, pad);
+        check(`${pad}${marker} A\n\n${inside}${pic(inside)}\n${pad}${end} B\n\n${rest}\n`, (html) => html.replace(/<\/?p>/g, ""));
+      }
 });
 
 test("Preview and Word stop at the same hundred pictures", async () => {
@@ -736,6 +746,33 @@ test("a rule that reads an attribute sees it as it was written", async () => {
     assert.deepEqual(await drawPicture("selectors", svg(`<svg viewBox="0 0 90 40"><style>${selector}{fill:blue}</style>${plain}</svg>`)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: the selector " + selector });
 });
 
+test("a rule for the picture as a whole counts, however it is selected", async () => {
+  const draw = async (selector: string, css: string, root = 'viewBox="0 0 90 40"') =>
+    drawPicture("whole", svg(`<svg ${root} class="a" id="i" data-theme="dark" data-a="b c"><style>${selector}{${css}}</style><path fill="red" d="M9 9h20v9z"/></svg>`));
+  const named = (what: string) => ({ reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what });
+  const own = ["background:#111", "background:#111;opacity:.5", "background:#111;visibility:hidden", "transform:rotate(180deg)", "width:45px", "height:20px", "opacity:.5", "filter:blur(2px)", "mask:url(#m)", "border:1px solid", "padding:4px", "display:none", "visibility:hidden", "color:red", "overflow:visible"];
+  const max = "max-width:50px";
+  for (const css of [...own, max]) {
+    const root = css === max ? 'width="90" height="40"' : undefined;
+    const plain = await draw("svg", css, root);
+    for (const selector of ["svg[data-theme=dark]", "svg[class][id]", "svg:first-child", ".a[data-a]:first-child",
+      ...(/^(?:width|height)/.test(css) ? [":root", "svg:root"] : ['[data-theme="dark"]', '[data-a~="c"]']), ...(/^(?:background|border|padding|max)[^;]*$/.test(css) ? ["*", ":root", "svg:root", "*.a"] : [])])
+      assert.deepEqual(await draw(selector, css, root), plain, selector + css);
+    // Whether these are for the picture isn't known here.
+    for (const selector of ["svg:is([data-a])", ":is(svg, g)", "svg:not(.b)", ":nth-child(1)", '[data-theme^="d"]', "svg:only-child", ':is(:not(rect, g))'])
+      assert.match(JSON.stringify(await draw(selector, css, root)), /what it uses: .*(?:the selector|CSS (?:width|height))/, selector + css);
+  }
+  // None of these is for the whole picture.
+  const without = await draw(".none", "fill:red");
+  for (const selector of ["path[fill]", "rect:first-child", "svg[data-b]", '[data-b^="d"]', '[data-theme="light"]', "svg svg", "g > *", "svg + svg", ".b:first-child", ".b:not(.c)", "path:nth-child(2)", ":is(rect, g)", ":not(svg)", "svg[xmlns]", "html", ".a\\:b"])
+    for (const css of ["background:#111", "border:1px solid", "padding:4px"]) assert.deepEqual(await draw(selector, css), without, selector + css);
+  assert.deepEqual(await drawPicture("whole", svg('<svg viewBox="0 0 9 9" style="background:red"><style>g svg,svg[data-b]{fill-opacity:.5;visibility:hidden}</style></svg>')), await drawPicture("whole", svg('<svg viewBox="0 0 9 9" style="background:red"></svg>')));
+  assert.ok("png" in (await draw("svg:not(.b)", "max-width:100%;border-radius:9px;padding:0", 'width="90" height="40"')));
+  // Shapes that the same rule is for still have a size of their own.
+  assert.deepEqual(await draw("*", "width:auto"), named("CSS width"));
+  assert.deepEqual(await draw("*", "outline:1px solid"), named("CSS outline"));
+});
+
 test("a marker or image that would be drawn in the wrong place is named", async () => {
   const line = (d: string, css = "", attributes = 'marker-mid="url(#m)"', open = "<g>") =>
     `<svg viewBox="0 0 200 120"><style>${css}</style><linearGradient id="g"/><marker id="m" markerWidth="4" markerHeight="4"><path d="M0 0h4v4z"/></marker>${open}<path class="a" d="${d}" fill="none" stroke="red" ${attributes}/></g></svg>`;
@@ -749,6 +786,16 @@ test("a marker or image that would be drawn in the wrong place is named", async 
     [image('width="80" height="auto"'), "<image> without a height"], [image('width="AUTO" height="40"'), "<image> without a width"], [image('width="80" height=""'), "<image> without a height"], [image('width="80" height="-4"'), "<image> without a height"],
     ['<svg viewBox="0 0 9 9"><ellipse rx="foo" ry="3"/></svg>', "rx on <ellipse>"],
   ]) assert.deepEqual(await drawPicture("places", svg(source)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + reason }, source);
+  // A shape of one point has a marker at its end, and a polygon also at its start.
+  const dot = (shape: string, at: string, css = "", open = "<g>") => line("M0 0", css, "", open).replace(/<path class="a" d="M0 0"/, `<${shape} class="a"`).replace("/></g>", ` ${at}/></g>`);
+  const [one, end] = [{ path: 'path d="M100 50"', polyline: 'polyline points="100,50"', polygon: 'polygon points="100,50"' }, 'marker-end="url(#m)"'];
+  for (const [name, shape] of Object.entries(one)) {
+    const reason = { reason: `Picture not drawn. Artifacts can\u2019t draw what it uses: a marker on a <${name}> with one point` };
+    for (const source of [dot(shape, end), dot(shape, 'style="marker:url(#m)"'), dot(shape, "", ".a{marker:url(#m)}"), dot(shape, "", "", `<g ${end}>`), dot(shape.replace("50", "50 60"), end),
+      ...(name === "polygon" ? [dot(shape, 'marker-start="url(#m)"')] : [])]) assert.deepEqual(await drawPicture("places", svg(source)), reason, source);
+    for (const source of [dot(shape, 'marker-mid="url(#m)"'), dot(shape, ""), dot(shape, 'style="marker-end:none"', "", `<g ${end}>`), dot(name === "path" ? 'path d="M100,50Z"' : `${name} points="100,50 100,50"`, end),
+      dot(shape.replace(/"[^"]*"/, '""'), end), dot(name, end), ...(name === "polygon" ? [] : [dot(shape, 'marker-start="url(#m)"')])]) assert.ok("png" in (await drawPicture("places", svg(source))), source);
+  }
   // None of these gets a marker in the wrong place.
   for (const source of [line("M40 100A60 60 0 0 1 100 40L160 50"), line("M9 9h9v9z"), line(wave), line(half, "", 'marker-end="url(#m)"'), line(half, ".b{marker-mid:url(#m)}", ""), line(half, "", 'marker-mid="none"'), image(""), image('width="80" height="40"'), image('width="50%" height="1E1px"')])
     assert.ok("png" in (await drawPicture("places", svg(source))), source);

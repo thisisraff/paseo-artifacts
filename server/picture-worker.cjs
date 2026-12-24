@@ -452,7 +452,7 @@ function embedded(Resvg, given) {
 // The renderer sizes a curve by its control points, and a browser by what it draws. So this cuts the curves that
 // have those outside the path's own box into pieces that don't. d: undefined if there are none.
 // mid: whether it marks other places in the middle than a browser: inside an arc, or not where one of several
-// parts closes. lone: whether a part is only a place to start, where a browser puts a marker too.
+// parts closes. lone: whether a part is only a place to start, where a browser puts a marker too. single: whether that is all.
 function tighter(given) {
   const number = /[\s,]*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/iy;
   const [flag, letter] = [/[\s,]*([01])/y, /[\s,]*([a-z])/iy];
@@ -543,7 +543,8 @@ function tighter(given) {
   const names = parts.map(({ name }) => name).join("");
   // Closed, with another part or more of this one after it.
   if (names.includes("Z") && (names.lastIndexOf("M") > 0 || names.indexOf("Z") < names.length - 1)) mid = true;
-  const lone = names.includes("MM") || (names.length > 1 && names.endsWith("M"));
+  const single = names === "M";
+  const lone = !single && (names.includes("MM") || names.endsWith("M"));
   // Where a curve turns along one axis, between its ends.
   const turns = ([a, b, c, d]) => [0, 1].flatMap((i) => {
     const [p, q, r] = [d[i] - 3 * c[i] + 3 * b[i] - a[i], 2 * (c[i] - 2 * b[i] + a[i]), b[i] - a[i]];
@@ -565,7 +566,7 @@ function tighter(given) {
     if (name !== "M" && name !== "Z") [last, points.at(-1)].forEach(add);
     if (points.length) last = points.at(-1);
   }
-  if (!Number.isFinite(high[0] - low[0] + high[1] - low[1])) return { mid, lone };
+  if (!Number.isFinite(high[0] - low[0] + high[1] - low[1])) return { mid, lone, single };
   const past = (point) => [0, 1].some((i) => Math.max(low[i] - point[i], point[i] - high[i]) > 1e-4 * (high[i] - low[i]));
   const outside = parts.filter(({ points, curve }) => curve && points.some(past));
   for (const { curve } of outside) for (const t of turns(curve)) add(cut(curve, t)[0][3]);
@@ -578,9 +579,9 @@ function tighter(given) {
     return pieces(first, deep + 1) + pieces(second, deep + 1);
   };
   const cuts = new Set(outside.filter(({ points }) => points.some(past)));
-  if (!cuts.size) return { mid, lone };
+  if (!cuts.size) return { mid, lone, single };
   const d = parts.map((part) => (cuts.has(part) ? pieces(part.curve, 0) : part.name + write(part.points))).join("");
-  return { d, mid, lone };
+  return { d, mid, lone, single };
 }
 
 // The attribute selectors it reads: [a], [a=b], [a~=b] and [a|=b].
@@ -876,11 +877,15 @@ function supported(Resvg, svg, handwritten, size, root) {
       layer = name;
   }
 
-  // root: how much these declarations weigh, if they are for the picture as a whole.
+  // What a rule may do to the picture as a whole that isn't passed on, so that nothing else names its selector.
+  const wholly = size === undefined ? /^(?:background|border(?!-radius)|padding)/ : /^(?:background|border(?!-radius)|padding|m(?:ax|in)-(?:width|height)$|aspect-ratio$)/;
+  // root: how much these declarations weigh, if they are for the picture as a whole. Undefined if that isn't known.
   // kinds: what they are for.
   // selector: undefined in a style attribute.
   function declarations(items, root, kinds, selector) {
     const kept = [];
+    // Whether they are also for something in it.
+    const shapes = kinds.some((kind) => !/^(?:root|svg|in symbol|with text)$/.test(kind));
     for (const { text } of items) {
       if (text === undefined) {
         refuse("nested CSS rules");
@@ -908,7 +913,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       if (root && name === "transform") {
         if (root === inline) turn = value(name, given);
         else if (!/^none$/i.test(given)) refuse("transform on <svg>");
-        continue;
+        if (!shapes) continue;
       }
       if (spacing.test(name) && nonzero.test(given)) spreads(name, kinds, selector);
       if (!kinds.includes("in symbol") || kinds.includes("symbol use")) percent(kinds, name, given);
@@ -918,7 +923,8 @@ function supported(Resvg, svg, handwritten, size, root) {
         if (/^(?:fill|content|stroke|border)-box/i.test(given)) kinds.forEach((kind) => ownBox.add(kind));
         continue;
       }
-      if (!presentation.has(name) && (root || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
+      if (!presentation.has(name) && ((root && !shapes) || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
+      if (root === undefined && handwritten && wholly.test(name) && !/^(?:transparent|100%)$/i.test(given)) refuse("the selector " + selector.slice(0, 40));
       if (name === "font") kept.push(font(given));
       else if (presentation.has(name)) {
         const read = value(name, given);
@@ -930,7 +936,7 @@ function supported(Resvg, svg, handwritten, size, root) {
         const fill = value(name, given).replace(/\s*!important$/, "");
         if (/\s|\(|currentColor/.test(fill) || (background && background !== fill)) refuse("CSS " + name);
         else if (!/^(?:none|transparent)$/i.test(fill)) background = fill;
-      } else if (!outer.test(name) || (root ? /^[bp]/ : /^[who]/).test(name)) refuse("CSS " + name);
+      } else if (!outer.test(name) || (root && /^[bp]/.test(name)) || ((shapes || !root) && /^[who]/.test(name))) refuse("CSS " + name);
     }
     return kept.filter(Boolean).join(";");
   }
@@ -938,19 +944,21 @@ function supported(Resvg, svg, handwritten, size, root) {
   // This code changes, adds and leaves out attributes. So a rule that reads one gets a mark instead, which what
   // had that in the source has.
   const marks = new Map();
+  const unquoted = (given) => given.replace(/^(["'])(.*)\1$/, "$2");
   const asWritten = (selector) => selector.replace(reading, (whole, key, how, given = "") => {
     // The first is read as the element's name here, the second is no attribute, and an ID keeps its value.
     if (/^(?:name|xmlns)$/.test(key) || (key === "id" && how)) return whole;
-    const id = [key, how, given.replace(/^(["'])(.*)\1$/, "$2")].join(" ");
+    const id = [key, how, unquoted(given)].join(" ");
     if (!marks.has(id)) marks.set(id, { mark: "had-" + marks.size, key, how, wanted: id.slice(key.length + (how ?? "").length + 2) });
     return `[${marks.get(id).mark}]`;
   });
-  const had = (element) => [...marks.values()].filter(({ key, how, wanted }) => {
+  function holds(element, key, how, wanted) {
     if (!Object.hasOwn(element, key)) return false;
     const given = element[key].replace(/[\t\r\n]/g, " ");
     if (how === "~=") return wanted !== "" && given.split(" ").includes(wanted);
     return !how || given === wanted || (how === "|=" && given.startsWith(wanted + "-"));
-  }).map(({ mark }) => ` ${mark}=""`).join("");
+  }
+  const had = (element) => [...marks.values()].filter(({ key, how, wanted }) => holds(element, key, how, wanted)).map(({ mark }) => ` ${mark}=""`).join("");
 
   const inline = 1e9;
   const texts = /^(?:text|tspan|textPath|text a|in symbol|placed tspan)$/;
@@ -966,14 +974,35 @@ function supported(Resvg, svg, handwritten, size, root) {
     if (selector ? !kinds.every(own) : !own(kinds[0])) everywhere.add(name);
     else if (selector) spread.push([name, selector.split(/[\s>+]+/).at(-1)]);
   };
-  // How specific a selector of one element is, plus one, or 0 if it isn't for this element.
+  // Commas inside :is() and [] don't end a selector.
+  const listed = (selectors) => selectors.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? [];
+  // How specific a selector is, plus one, or 0 if it isn't for this element. For the picture as a whole it may hold
+  // more than a name, classes and an ID, and this is undefined if only a browser can tell.
   function weigh(selector, element) {
-    const [, name, rest] = /^([\w-]*)((?:[.#][\w-]+)*)$/.exec(selector) ?? [];
-    if (rest === undefined || (name && name !== element.name)) return 0;
-    const parts = rest.match(/[.#][\w-]+/g) ?? [];
-    const fits = parts.every((part) => (part[0] === "#" ? [element.id] : (element.class ?? "").split(/\s+/)).includes(part.slice(1)));
-    return fits ? parts.reduce((sum, part) => sum + (part[0] === "#" ? 1e6 : 1e3), name ? 2 : 1) : 0;
+    let [weight, sure] = [1, true];
+    for (const part of selector.match(/\[[^\]]*\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[.#]?(?:[\w-]|[^\0-\x7f]|\\[^])+|[^]/g) ?? []) {
+      const rest = part.slice(1).replace(/\\([^\da-f])/gi, "$1");
+      let fits;
+      // Nothing is around the picture or next to it.
+      if (/^[\s>+~]/.test(part)) fits = false;
+      else if (part === "*" || /^:(?:root|first-child)$/i.test(part)) fits = true;
+      else if (/^[.#]/.test(part)) fits = (part[0] === "#" ? [element.id] : (element.class ?? "").split(/\s+/)).includes(rest) || (rest.includes("\\") ? undefined : false);
+      else if (part[0] === "[") {
+        const [[, key, how, given = ""] = []] = part.matchAll(reading);
+        const [, name] = /^\[\s*([\w-]+)\s*[\]=~|^$*]/.exec(part) ?? [];
+        if (name !== "name") fits = name && (name === "xmlns" || !Object.hasOwn(element, name)) ? false : key && holds(element, key, how, unquoted(given));
+      } else if (part[0] === ":") {
+        const [, not, inside] = /^:(?:is|where|(not))\(([^]*)\)$/i.exec(part) ?? [];
+        const inner = inside && listed(inside).map((one) => weigh(one.trim(), element));
+        if (inner && (not ? inner.some(Boolean) : inner.every((one) => one === 0))) fits = false;
+      } else if (/^[\w-]/.test(part)) fits = part === element.name;
+      if (fits === false) return 0;
+      sure &&= fits;
+      weight += part[0] === "#" ? 1e6 : /^[.[:]/.test(part) ? 1e3 : part === "*" ? 0 : 1;
+    }
+    return sure ? weight : undefined;
   }
+  const outermost = read("svg", root);
 
   function rules(items) {
     let css = "";
@@ -987,14 +1016,15 @@ function supported(Resvg, svg, handwritten, size, root) {
           refuse("@" + name);
         continue;
       }
-      // Commas inside :is() and [] don't end a selector.
-      for (const selector of start.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? []) {
+      for (const selector of listed(start)) {
         const one = selector.trim();
         // Nothing is ever hovered, focused or selected in a picture, and shapes have no ::before.
         // Inside :not() or :is() such a state doesn't rule the selector out.
         const bare = one.replace(/\[[^\]]*\]/g, "").replace(/^([^(]*)\([^]*\)/, "$1");
         if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(bare)) continue;
-        const kept = declarations(inner, one === ":root" ? 1e3 : weigh(one, top), chosen(one), one);
+        const weight = weigh(one, outermost);
+        const kinds = weight !== 0 && /:root\b/i.test(one) ? ["root"] : chosen(one).filter((kind) => kind !== "root" || weight !== 0);
+        const kept = declarations(inner, weight, kinds, one);
         if (!kept) continue;
         if (handwritten) {
           const odd = one.replace(reading, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
@@ -1183,13 +1213,15 @@ function supported(Resvg, svg, handwritten, size, root) {
   result = result.replace(tags, (tag, type, css, name) => {
     if (!name) return tag;
     const [element, , attributes] = elements[at++];
-    const signs = marks.size ? had(element === top ? read(name, root) : read(name, attributes)) : "";
-    const ends = marked && name === "path" ? ["start", "mid", "end"].filter((at) => hasMarker(element, at)) : [];
+    const signs = marks.size ? had(element === top ? outermost : read(name, attributes)) : "";
+    const ends = marked && /^(?:path|polyline|polygon)$/.test(name) ? ["start", "mid", "end"].filter((at) => hasMarker(element, at)) : [];
     const middle = ends.includes("mid");
     const curved = name === "path" && /[csqta]/i.test(element.d) && measured(element);
     if (curved || ends.length) {
-      const { d, mid, lone } = tighter(element.d ?? "");
-      if (lone && ends.length) refuse("a marker on a path with an empty part");
+      const { d, mid, lone, single } = tighter((name === "path" ? element.d : "M" + element.points) ?? "");
+      // There a browser has one at the end, and at the start of what is closed.
+      if (single && (ends.includes("end") || (name === "polygon" && ends.includes("start")))) refuse(`a marker on a <${name}> with one point`);
+      else if (lone && ends.length) refuse("a marker on a path with an empty part");
       else if (middle && mid) refuse("marker-mid on an arc over a quarter turn or a path with a closed part");
       else if (middle && curved && d) refuse("marker-mid on a curve whose size counts for a paint, clip, mask or filter");
       if (d && curved && !middle) tag = tag.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals) => (key === "d" ? key + equals + '"' + d + '"' : whole));

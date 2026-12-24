@@ -84,7 +84,7 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
 - Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours.
 - Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
-- `marker-mid` on a path with an arc of more than a quarter turn, or with a closed part and another one. Also on a curve that bulges past its ends, if it or something around it has a gradient, pattern, clip, mask or filter that counts from the shape’s size. Any marker on a path with a part that only starts, such as `M0 0M9 9h9`.
+- `marker-mid` on a path with an arc of more than a quarter turn, or with a closed part and another one. Also on a curve that bulges past its ends, if it or something around it has a gradient, pattern, clip, mask or filter that counts from the shape’s size. Any marker on a path with a part that only starts, such as `M0 0M9 9h9`. A marker at the end of a path, polyline or polygon with a single point, or at the start of such a polygon. Close the path with `Z` or write the point twice.
 - References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
@@ -105,7 +105,7 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - `<textPath>` with its own `path` or on the right side.
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
 - CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
-- Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, except `:root` with only a background or size. Also nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text or around it, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
 

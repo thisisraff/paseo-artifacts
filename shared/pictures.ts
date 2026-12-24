@@ -78,7 +78,8 @@ function split(tokens: Token[]): Part[] {
       token.items.forEach((item, at) => {
         // A renderer numbers only from the first item of a piece, so write the number each item has.
         const [, sign = "-"] = /^\s*\d*([-*+.)])/.exec(item.raw) ?? [];
-        const marker = (token.ordered ? Number(token.start) + at : "") + sign + " ";
+        // As far in as the list, or what follows it as far in would become part of its last item.
+        const marker = /^ */.exec(token.raw)![0] + (token.ordered ? Number(token.start) + at : "") + sign + " ";
         const write = (text: string) =>
           add({ text: (marker + text.replace(/\n(?=[^\n])/g, "\n" + " ".repeat(marker.length))).trimEnd() + "\n" }, true);
         if (!blocks([item]).length) return write(item.tokens.map((t) => t.raw).join(""));
