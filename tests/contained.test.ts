@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { chromium } from "playwright-core";
+import { dataBridge } from "../client/board-data";
 import { contained, interactiveDocument, leftMessage } from "../client/frame";
 import { validateBoard } from "../server/board";
 
@@ -70,7 +71,7 @@ async function lab(t: TestContext) {
           if (replies[last]) source.postMessage(replies[last], "*");
           delete replies[last];
         });
-        frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(html, "one")))};
+        frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(dataBridge + html, "one")))};
         document.body.append(frame);
       })`);
       return { ...seen, requests, packets };
@@ -273,23 +274,31 @@ test("messages and script errors pass through the shell, and ordinary page code 
 
 // A page may declare any of these at top level, which hides the browser's own from later scripts.
 const names = ["performance", "parent", "setTimeout", "clearTimeout", "addEventListener", "removeEventListener",
-  "Math", "Number", "Array", "innerWidth", "innerHeight", "Event", "TypeError"];
+  "Math", "Number", "Array", "innerWidth", "innerHeight", "Event", "TypeError", "JSON", "Promise", "Error"];
 for (const [title, code] of Object.entries({
   "const performance": "const performance=[1];",
   "const parent": "const parent=[1];",
+  "const JSON": "const JSON=[1];",
+  "const Promise": "const Promise=[1];",
+  "const Error": "const Error=()=>{};",
   "const for every name": `const ${names.map((name) => `${name}=[1]`).join()};`,
   "var for every name": `var ${names.map((name) => `${name}=[1]`).join()};`,
 }))
-  test(`a board keeps running and gets its stills when it declares ${title}`, async (t) => {
+  test(`a board keeps running and gets its data and stills when it declares ${title}`, async (t) => {
     const run = await lab(t);
     if (!run) return;
     const { heard, stills, sizes } = await run(`</script><script>${code}
       requestAnimationFrame(()=>say("frame"));
       const l=document.createElement("link");l.onerror=()=>say("link");document.body.append(l);
-      try{customElements.define("x-l",class extends HTMLElement{},{extends:"link"})}catch(e){say(e.message)}`,
-      "still 1", { "still 0": { type: "artifact-data", id: 1 } });
+      try{customElements.define("x-l",class extends HTMLElement{},{extends:"link"})}catch(e){say(e.message)}
+      boardData.get("a").then(value=>say("value "+value),e=>say("lost "+e.message));
+      boardData.set("a",[1]).then(()=>say("saved"),e=>say("refused "+e.message));`,
+      "still 2", {
+        "still 0": { type: "artifact-data", id: 1, value: "7" },
+        "page: value 7": { type: "artifact-data", id: 2, error: "no" },
+      });
     assert.deepEqual(heard.filter((x) => x.startsWith("error")), []);
-    for (const line of ["page: frame", "page: link", "page: Not available in a live board"])
+    for (const line of ["page: frame", "page: link", "page: Not available in a live board", "page: value 7", "page: refused no"])
       assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
     assert.equal(stills.length, 2);
     for (const still of stills) assert.match(still, /Board/);

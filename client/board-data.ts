@@ -8,6 +8,8 @@ const refused = "Use a key of 1 to 128 characters and a JSON value under 256 KB.
 // Defines `boardData` before the page's own scripts run. HtmlFrame already limits messages to this
 // frame. The page names a key, never a design, a board or a path.
 export const dataBridge = `<script>(() => {
+  // The page may declare its own, so every global used later is captured now.
+  const {JSON,Promise,Error}=globalThis;
   const host=parent, send=host.postMessage.bind(host), waiting=new Map();
   let last=0;
   addEventListener("message",e=>{
