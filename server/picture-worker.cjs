@@ -59,7 +59,7 @@ const presentation = words(
   "alignment-baseline baseline-shift clip-path clip-rule color color-interpolation color-interpolation-filters " +
   "color-rendering direction display dominant-baseline fill fill-opacity fill-rule filter flood-color flood-opacity " +
   "font-family font-kerning font-size font-stretch font-style font-variant font-weight image-rendering isolation " +
-  "letter-spacing lighting-color marker marker-end marker-mid marker-start mask mix-blend-mode opacity overflow " +
+  "letter-spacing lighting-color marker-end marker-mid marker-start mask mix-blend-mode opacity overflow " +
   "paint-order shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap " +
   "stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor text-decoration text-rendering " +
   "transform unicode-bidi vector-effect visibility white-space word-spacing writing-mode",
@@ -76,16 +76,40 @@ const known = words(
   "blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia",
 );
 const units = words("em ex px in cm mm pt pc deg grad rad turn");
-const system = words(
-  "canvas canvastext linktext visitedtext activetext buttonface buttontext buttonborder field fieldtext highlight " +
-  "highlighttext selecteditem selecteditemtext mark marktext graytext accentcolor accentcolortext",
+// Any other word for a paint turns black.
+const colours = words(
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown " +
+  "burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan " +
+  "darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred " +
+  "darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink " +
+  "deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold " +
+  "goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush " +
+  "lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey " +
+  "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow " +
+  "lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen " +
+  "mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
+  "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise " +
+  "palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue " +
+  "saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow " +
+  "springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow " +
+  "yellowgreen",
 );
 
 // Values it reads past.
 const ignored = {
   "vector-effect": /^non/i, "white-space": /^(?:pre|break)/i, "font-variant": /^(?!normal)/i, "font-weight": /^lighter/i,
   "paint-order": /^(?!normal|fill)/i, "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
-  direction: /^rtl/i, fr: /[1-9]/, pathLength: /./,
+  direction: /^rtl/i, fr: /[1-9]/, pathLength: /./, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
+  "letter-spacing": /%/, "word-spacing": /%/, "stroke-width": /^-/, "font-size": /^-/, "stroke-dasharray": /,\s*,|;|[\s,][a-z]/i,
+  // CSS takes no bare numbers or missing commas here, so a browser drops all of it.
+  transform: /(?:translate|rotate|skew)[xy]?\((?:[^()]*[\s,])?[-+]?(?=[\d.]*[1-9])[\d.]+\s*[,)]|\(\s*[^\s,()]+\s+[^\s,()]/i,
+};
+// A browser skips any other word for these, so what is around or below it counts.
+const keywords = {
+  "text-anchor": words("start middle end inherit"), "stroke-linecap": words("butt round square inherit"),
+  "stroke-linejoin": words("miter miter-clip round bevel arcs inherit"), visibility: words("visible hidden collapse inherit"),
+  "fill-rule": words("nonzero evenodd inherit"), "clip-rule": words("nonzero evenodd inherit"),
+  overflow: words("visible hidden scroll auto clip inherit"),
 };
 
 const hex = (n) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, "0");
@@ -144,32 +168,63 @@ const encode = (text) => text.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) +
 // Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
 function supported(svg, handwritten) {
   const missing = new Set();
-  let background;
+  const ids = new Set([...svg.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(([, a, b]) => decode(a ?? b)));
+  const [starts, reversed] = [new Set(), new Set()];
+  let background, sized;
   const refuse = (what) => void missing.add(what);
 
+  // Undefined for what a browser would skip.
   function value(name, given) {
-    const [, text, important] = /^([^]*?)\s*(!\s*important)?$/i.exec(given);
+    const [, text, important] = /^([^]*?)\s*(!\s*important)?$/i.exec(given.trim());
     if (name === "font-family") return given;
     if (/^(?:initial|unset|revert|revert-layer)$/i.test(text)) return refuse(text.toLowerCase()), given;
     const paint = /^(?:fill|stroke|color|(?:stop|flood|lighting)-color|background|background-color)$/.test(name);
-    // Strings and url() stay as they are.
-    const result = text.replace(
-      /"[^"]*"|'[^']*'|\burl\([^)]*\)|\b((?:rgb|hsl)a?)\(([^()]*)\)|([a-z][\w-]*)\(|#[\da-f]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?([a-z]+)|[a-z][\w-]*/gi,
+    let odd = false;
+    const skip = (what) => {
+      odd = true;
+      refuse(what);
+    };
+    const reference = (part) => {
+      const id = /^url\(\s*(["']?)#([^\s"'()\\%]+)\1\s*\)$/i.exec(part)?.[2];
+      if (!id) {
+        if (/^url\(\s*["']?\s*#/i.test(part)) skip(part.slice(0, 40));
+        return part;
+      }
+      // Without its filter a shape would be left out.
+      if (name === "filter" && !ids.has(id)) refuse("filter: " + part.slice(0, 40));
+      if (name === "marker-start") starts.add(id);
+      return "url(#" + id + ")";
+    };
+    // Strings stay as they are.
+    let result = text.replace(
+      /"[^"]*"|'[^']*'|\burl\((?:\s*(?:"[^"]*"|'[^']*')\s*|[^)]*)\)|\b((?:rgb|hsl)a?)\(([^()]*)\)|([a-z][\w-]*)\(|#[\da-f]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?([a-z]+)|[a-z][\w-]*/gi,
       (part, model, inside, call, unit) => {
-        if (model) return colour(model, inside) ?? (refuse(model.toLowerCase() + "(" + inside.trim().slice(0, 40) + ")"), part);
-        if (call && !known.has(call.toLowerCase())) refuse(call.toLowerCase() + "()");
+        if (/^url\(/i.test(part)) return reference(part);
+        if (model) return colour(model, inside) ?? (skip(model.toLowerCase() + "(" + inside.trim().slice(0, 40) + ")"), part);
+        if (call && !known.has(call.toLowerCase())) skip(call.toLowerCase() + "()");
         if (unit) {
-          if (!units.has(unit.toLowerCase())) refuse("the unit " + unit);
+          if (!units.has(unit.toLowerCase())) skip("the unit " + unit);
           // The only lengths and angles a transform takes in SVG.
           if (name === "transform") return /^(?:px|deg)$/i.test(unit) ? part.slice(0, -unit.length) : (refuse(unit + " in transform"), part);
           return part.toLowerCase();
         }
-        if (!paint) return part;
+        // The renderer reads words in one case only, and these have capitals in them.
+        if (/rendering|interpolation/.test(name)) return part;
         const word = part.toLowerCase();
-        if (system.has(word)) refuse("the colour " + part);
-        return word === "currentcolor" ? "currentColor" : word === "rebeccapurple" ? "#663399" : part;
+        if (!paint) return word === "skewx(" ? "skewX(" : word === "skewy(" ? "skewY(" : word;
+        return word === "currentcolor" ? (name === "color" ? "inherit" : "currentColor") : word === "rebeccapurple" ? "#663399" : word;
       },
     );
+    if (keywords[name] && !keywords[name].has(result)) return;
+    if (name === "overflow" && result === "clip") result = "hidden";
+    if (paint && !odd && !name.startsWith("background")) {
+      const shape = name === "fill" || name === "stroke";
+      const [, url, word] = /^(url\(#[^()]*\))?\s*([^\s()]*)$/.exec(result) ?? [];
+      const plain = colours.has(word) || /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(word) ||
+        (word === "none" && shape) || (word === "currentColor" && !/^(?:flood|lighting)/.test(name));
+      if (url ? !shape || (word && !plain) : !plain && word !== "inherit")
+        refuse(name + ": " + text.slice(0, 40));
+    }
     // The same of the two weights it has, for one it can't read.
     if (name === "font-weight" && /^\d+$/.test(text) && text % 100) return String(text > 500 ? 700 : 400) + (important ? " !important" : "");
     if (name === "transform" && text.includes("%")) refuse("% in transform");
@@ -203,9 +258,17 @@ function supported(svg, handwritten) {
       const name = text.slice(0, colon).trim().toLowerCase();
       const given = text.slice(colon + 1).trim();
       if (colon < 1 || !given || name.startsWith("--")) continue;
+      if (name === "marker") {
+        for (const at of ["-start:", "-mid:", "-end:"]) kept.push(name + at + value(name + at.slice(0, -1), given));
+        continue;
+      }
+      if (root && /^(?:width|height)$/.test(name)) sized ??= "CSS " + name;
       if (!presentation.has(name) && (root || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
       if (name === "font") kept.push(font(given));
-      else if (presentation.has(name)) kept.push(name + ":" + value(name, given));
+      else if (presentation.has(name)) {
+        const read = value(name, given);
+        if (read !== undefined) kept.push(name + ":" + read);
+      }
       else if (!handwritten || idle.test(name)) continue;
       else if (root && /^background(?:-color)?$/.test(name)) {
         const fill = value(name, given).replace(/\s*!important$/, "");
@@ -277,16 +340,38 @@ function supported(svg, handwritten) {
         else if (/^(?:xlink:)?href$/.test(key)) {
           if (/^\s*data:image\/(?:webp|avif|bmp|x-icon)/i.test(given)) refuse(given.trim().slice(5, 20).split(/[;,]/)[0] + " images");
         } else if (key === "transform-origin") refuse(key);
+        else if (key === "orient" && given === "auto-start-reverse") {
+          // The same as auto, but at the start of a line.
+          reversed.add(decode(read.find(([, other]) => other === "id")?.[2].slice(1, -1) ?? ""));
+          next = "auto";
+        } else if (key === "preserveAspectRatio" && (/^\s*defer/.test(given) || (name === "marker" && /^\s*xM.*slice/.test(given)))) refuse(key + ": " + given.slice(0, 40));
+        else if (!given.trim() && presentation.has(key)) return "";
         else if (key !== "transform" && (presentation.has(key) || lengths.has(key))) next = value(key, given);
+        if (next === undefined) return "";
         return next === given ? whole : key + equals + '"' + encode(next) + '"';
       }) + ">";
     },
   );
-  return { svg: result, background, missing: [...missing].slice(0, 5).join(", ") };
+  if ([...reversed].some((id) => starts.has(id))) refuse("auto-start-reverse at the start of a line");
+  return { svg: result, background, sized, missing: [...missing].slice(0, 5).join(", ") };
+}
+
+// Whether anything shows past the right or bottom edge. The outer half of a thin frame may.
+function cropped(Resvg, drawing) {
+  const over = (box, by) => box && (box.x + box.width > drawing.width + by || box.y + box.height > drawing.height + by);
+  const box = drawing.getBBox();
+  if (!over(box, 2)) return false;
+  const [width, height] = [Math.max(drawing.width, box.x + box.width), Math.max(drawing.height, box.y + box.height)].map(Math.ceil);
+  // That box counts what is clipped or transparent too, so look at the pixels, unless there are too many.
+  if (width * height > 4e6) return true;
+  const whole = new Resvg(drawing.toString().replace(/^<svg [^>]*?viewBox="[^"]*"/, `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"`));
+  const shown = over(whole.innerBBox(), 2);
+  whole.free();
+  return shown;
 }
 
 const largest = 3_000_000;
-function picture({ Resvg }, { svg: source, width, handwritten }) {
+function picture({ Resvg }, { svg: source, width, handwritten, size }) {
   const font = {
     fontBuffers: fonts, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
     monospaceFamily: "Arimo", cursiveFamily: "Arimo", fantasyFamily: "Arimo",
@@ -295,10 +380,13 @@ function picture({ Resvg }, { svg: source, width, handwritten }) {
   new Resvg(source, { font }).free();
   const missing = unknown(source);
   if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
-  const { svg, background, missing: unsupported } = supported(source, handwritten);
+  const { svg, background, sized, missing: unsupported } = supported(source, handwritten);
   if (unsupported) return { unsupported };
+  // A length with a unit, as opposed to a percentage, sets a size of its own.
+  if (/="[\d.]+(?:e[-+]?\d+)?[a-z]+"$/i.test(size)) return { unsupported: size + " without a viewBox" };
   for (;;) {
     const drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: width } });
+    if (size !== undefined && (size || sized) && cropped(Resvg, drawing)) return { unsupported: (size || sized) + " without a viewBox" };
     const image = drawing.render();
     const png = image.asPng();
     image.free();

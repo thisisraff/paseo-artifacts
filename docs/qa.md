@@ -82,8 +82,12 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 
 - HTML inside `<foreignObject>`.
 - CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours.
+- Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
+- References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
-- Units such as `rem` and `vw`, and percentages in a CSS `transform`.
+- Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
+- Without a `viewBox`, a `width` or `height` in units such as `em` or `vw`. One in percent, or set in CSS, is named only if something would be cut off.
 - CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes set in CSS.
 - Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text.

@@ -130,6 +130,9 @@ export function svgImage(source: string) {
   const [givenWidth, givenHeight] = [length(attribute(root, "width")), length(attribute(root, "height"))];
   const width = givenWidth ?? (givenHeight ? givenHeight * ratio : w && h ? w : 300);
   const height = givenHeight ?? width / ratio;
+  // Only a viewBox shows everything whatever the size, so without one, name a size that can't be read.
+  const unread = ["width", "height"].map((name) => [name, attribute(root, name)?.trim()]).find(([, v]) => v !== undefined && !length(v));
+  const size = w && h ? undefined : unread ? `${unread[0]}="${unread[1]!.slice(0, 20)}"` : "";
   const names =
     (/\sxmlns\s*=/.test(root) ? "" : ' xmlns="http://www.w3.org/2000/svg"') +
     (/\sxmlns:xlink\s*=/.test(root) ? "" : ' xmlns:xlink="http://www.w3.org/1999/xlink"');
@@ -137,5 +140,5 @@ export function svgImage(source: string) {
   const svg = `<svg${names} width="${width}" height="${height}"${rest}` + source.slice(start + root.length);
   // Still escaped, as in the source.
   const [, title = ""] = /^[^>]*>([^<]*)</.exec(source.split(/<title(?=[\s>])/, 2)[1] ?? "") ?? [];
-  return { svg, width, height, title: title.trim() };
+  return { svg, width, height, size, title: title.trim() };
 }

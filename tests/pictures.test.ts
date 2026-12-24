@@ -222,6 +222,20 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('rx="9" style="rx:0"'), "CSS rx"],
     [shape("", "", '<path d="M0 0h9v9z" style="d:none"/>'), "CSS d"],
     [shape('style="transform:translate(10%, 0)"'), "% in transform"],
+    [shape('style="transform:translate(5)"'), "transform: translate(5)"],
+    // Any paint but the ones it reads turns black.
+    [shape('fill="context-stroke"'), "fill: context-stroke"],
+    [shape('style="stroke:context-fill"'), "stroke: context-fill"],
+    [shape('fill="CanvasText"'), "fill: CanvasText"],
+    [shape('fill="blue" style="fill:foo"'), "fill: foo"],
+    [shape('fill="#12345"'), "fill: #12345"],
+    [shape('fill="red blue"'), "fill: red blue"],
+    [shape('fill="url(x.svg#g) red"'), "fill: url(x.svg#g) red"],
+    [shape(`style="fill:url('#a b')"`), "url('#a b')"],
+    [shape('filter="url(#none)"'), "filter: url(#none)"],
+    [shape('style="mix-blend-mode:plus-lighter"'), "mix-blend-mode: plus-lighter"],
+    [shape('stroke-dasharray="5 foo"'), "stroke-dasharray: 5 foo"],
+    [shape("", "", '<marker id="m" orient="auto-start-reverse"/><path d="M0 0h9" style="marker:url(#m)"/>'), "auto-start-reverse at the start of a line"],
   ];
   for (const [source, feature] of refused)
     assert.deepEqual(await drawPicture("skipped", svg(source)), {
@@ -237,6 +251,9 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   };
   const rect = (attributes: string, css = "", root = "") =>
     `<svg viewBox="0 0 90 40"${root}><style>${css}</style><rect x="5" y="5" width="50" height="30" ${attributes}/></svg>`;
+  const more = '><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><clipPath id="c"><circle cx="20" cy="20" r="9"/></clipPath><filter id="f"><feOffset dx="9"/></filter><g/';
+  const line = (attributes: string, orient = "auto") =>
+    `<svg viewBox="0 0 90 40"><marker id="m" orient="${orient}" refX="2" refY="2"><path d="M0 0L4 2L0 4z"/></marker><path d="M10 9L40 30L70 9" fill="none" stroke="red" ${attributes}/></svg>`;
   const text = (attributes: string) => `<svg viewBox="0 0 90 40"><text x="5" y="30" ${attributes}>Plan</text></svg>`;
   const pairs: [string, string][] = [
     [rect('fill="rgb(255 0 0 / .4)"'), rect('fill="#ff000066"')],
@@ -247,6 +264,23 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
     [rect('fill="red"', "@media (prefers-color-scheme: dark) { rect { fill: blue } }"), rect('fill="red"')],
     [text('style="font:italic 600 20px/1.5 system-ui"'), text('font-size="20" font-weight="700" font-style="italic"')],
     [text(""), text('font-size="16"')],
+    ...["fill", "stroke"].flatMap((name): [string, string][] => [
+      [rect(`${name}="url('#g')"`, "", more), rect(`${name}="url(#g)"`, "", more)],
+      [rect(`class="a"`, `.a{${name}:URL( "#g" ) RED}`, more), rect(`${name}="url(#g) red"`, "", more)],
+      [rect(`${name}="None"`), rect(`${name}="none"`)],
+      [rect(`${name}="RED"`), rect(`${name}="#f00"`)],
+    ]),
+    [rect(`style="clip-path:url('#c')"`, "", more), rect('clip-path="url(#c)"', "", more)],
+    [rect(`filter="url('#f')"`, "", more), rect('filter="url(#f)"', "", more)],
+    [line(`style="marker:url('#m')"`), line('marker-start="url(#m)" marker-mid="url(#m)" marker-end="url(#m)"')],
+    [line('marker-end="url(#m)" style="marker:none"'), line("")],
+    [line('marker-end="url(#m)"', "auto-start-reverse"), line('marker-end="url(#m)"')],
+    [text('text-anchor="MIDDLE"'), text('text-anchor="middle"')],
+    [text('text-anchor=" middle "'), text('text-anchor="middle"')],
+    // A browser skips a word it doesn't know, so the one around it counts.
+    [`<svg viewBox="0 0 90 40"><g stroke-linecap="round"><path d="M20 20h40" stroke="red" stroke-width="20" stroke-linecap="foo"/></g></svg>`,
+      `<svg viewBox="0 0 90 40"><path d="M20 20h40" stroke="red" stroke-width="20" stroke-linecap="round"/></svg>`],
+    [`<svg viewBox="0 0 90 40"><g fill="red"><rect width="9" height="9" fill=""/></g></svg>`, `<svg viewBox="0 0 90 40"><rect width="9" height="9" fill="red"/></svg>`],
   ];
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
@@ -256,9 +290,27 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
 });
 
+test("a picture whose size can't be read is never cropped without a word", async () => {
+  const at = (x: number, root: string) => svg(`<svg ${root}><circle cx="${x}" cy="50" r="30" fill="red"/></svg>`);
+  const reason = (what: string) => ({ reason: `Picture not drawn. Artifacts can\u2019t draw what it uses: ${what} without a viewBox` });
+  for (const unit of ["em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "dvh", "lh"]) {
+    assert.deepEqual(await drawPicture("sized", at(350, `width="25${unit}" height="400"`)), reason(`width="25${unit}"`));
+    assert.ok("png" in (await drawPicture("sized", at(350, `width="25${unit}" height="25${unit}" viewBox="0 0 400 400"`))), unit);
+  }
+  for (const [root, what] of [['width="100%"', 'width="100%"'], ['width="4e2" height="4e2"', 'width="4e2"'], ['style="width:400px"', "CSS width"]]) {
+    assert.deepEqual(await drawPicture("sized", at(350, root)), reason(what));
+    assert.ok("png" in (await drawPicture("sized", at(50, root))), root);
+  }
+  // A thin frame is cut in half by a browser too, and nothing of the others shows past the edge.
+  for (const shape of [
+    '<rect width="100%" height="100%" stroke="red" stroke-width="4"/>', '<path d="M0 75H299" stroke="red" stroke-width="20"/>',
+    '<clipPath id="c"><rect width="9" height="9"/></clipPath><rect width="900" height="900" clip-path="url(#c)"/>',
+  ]) assert.ok("png" in (await drawPicture("sized", svg(`<svg width="100%">${shape}</svg>`))), shape);
+});
+
 test("checking hostile CSS takes time in proportion to its size", async () => {
   const long = 200_000;
-  for (const css of ["/*".repeat(long), "{".repeat(long), "(".repeat(long), "a,".repeat(long), "'".repeat(long + 1), "a{b:" + "1e".repeat(long), "a{fill:" + "rgb(".repeat(long)]) {
+  for (const css of ["/*".repeat(long), "{".repeat(long), "(".repeat(long), "a,".repeat(long), "'".repeat(long + 1), "a{b:" + "1e".repeat(long), "a{fill:" + "rgb(".repeat(long), "a{fill:url(" + " ".repeat(long)]) {
     const start = performance.now();
     await drawPicture("css", svg(`<svg viewBox="0 0 9 9"><style>${css}</style></svg>`));
     assert.ok(performance.now() - start < 2500, css.slice(0, 9));

@@ -79,7 +79,7 @@ const slow = "It takes too long to draw. Simplify it.";
 
 async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const start = performance.now();
-  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean }) {
+  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean; size?: string }) {
     const answer = reply(worker!, ms - (performance.now() - start));
     worker!.postMessage(job);
     const result = await answer;
@@ -101,7 +101,7 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const { width, height } = image;
   // Twice the size it has in Preview, which is at most 760 px across, and 4 million pixels.
   const scale = Math.min(2, 1520 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
-  const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg" });
+  const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg", size: image.size });
   if (!result) return refused(kind, slow);
   if (result.missing) return refused(kind, "Artifacts has no font for: " + result.missing);
   if (result.unsupported) return refused(kind, "Artifacts can’t draw what it uses: " + result.unsupported);
