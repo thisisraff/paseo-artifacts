@@ -222,6 +222,34 @@ test("a press that advances and saves data keeps its still, and repeated presses
   assert.equal(show.label(), "Slide 2 of 4");
 });
 
+test("a press that advances waits for a slow read and the write that follows it", async () => {
+  const saved: string[] = [];
+  const ops: string[] = [];
+  const show = await present({
+    ...working(saved),
+    call: async ({ request }) => {
+      ops.push(request.op);
+      if (request.op === "set") return { value: "null", before: "a", after: "b" };
+      await sleep(80);
+      // The page saves as soon as it has the answer, if it's still open.
+      setTimeout(() => show.label() === "Slide 1 of 2" && frame.send({ ...write, id: 2 }), 5);
+      return { value: "1", before: "a", after: "a" };
+    },
+  }, [data, plain]);
+  show.press("Present");
+  const frame = show.frame();
+  frame.status("ready");
+  frame.navigate("click");
+  frame.send({ type: "artifact-data", id: 1, op: "get", key: "k" });
+  await sleep(150);
+  assert.deepEqual(ops, ["get", "set"]);
+  assert.equal(show.label(), "Slide 1 of 2");
+  frame.capture("<p>Done</p>", 2);
+  await sleep(100);
+  assert.deepEqual(saved, ["<p>Done</p>"]);
+  assert.equal(show.label(), "Slide 2 of 2");
+});
+
 test("Escape during a wait still exits, whatever is pressed before or after it", async () => {
   const show = await present(working(), [plain, data, plain]);
   show.press("Present");

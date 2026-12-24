@@ -22,10 +22,17 @@ export const dataBridge = `<script>(() => {
     else call.resolve(JSON.parse(reply.value));
   });
   const ask=(op,more)=>new Promise((resolve,reject)=>{
-    const message={type:"artifact-data",id:++last,op,...more()};
-    // Paseo drops a message over 4 MB without a word, so refuse a large one here.
-    const {key="",value=""}=message;
-    if(typeof key!=="string"||key.length>256||value.length>${dataLimit})throw new Error(${JSON.stringify(refused)});
+    let message;
+    try{
+      message={type:"artifact-data",id:++last,op,...more()};
+      // Paseo drops a message over 4 MB without a word, so refuse a large one here.
+      const {key="",value=""}=message;
+      if(typeof key!=="string"||key.length>256||value.length>${dataLimit})throw new Error(${JSON.stringify(refused)});
+    }catch(error){
+      // The page may already show this change, so the host must not keep a still of it.
+      if(op==="set"||op==="delete")send({type:"artifact-unsaved"},"*");
+      throw error;
+    }
     send(message,"*");
     waiting.set(message.id,{resolve,reject});
   });
@@ -39,6 +46,7 @@ export const dataBridge = `<script>(() => {
 })()</script>`;
 
 const envelope = z.looseObject({ type: z.literal("artifact-data"), id: z.number() });
+const unsavedChange = z.strictObject({ type: z.literal("artifact-unsaved") });
 const unavailable = "Saved data isn’t available right now. Check the connection, then try again.";
 
 // One design's requests go one at a time, so the last write wins and a restarted board reads what
@@ -108,11 +116,15 @@ export function liveBoard(
     instance,
     remembers,
     busy,
-    // Wait for that before closing the page. The first look comes after any message it just sent.
+    // Wait for that before closing the page, and for any answer: a page can save what it just read.
+    // Each look comes 30 ms later, after any message the page sent on a press or an answer.
     async settled(limit = 2000) {
       const end = Date.now() + limit;
-      do await new Promise((resolve) => setTimeout(resolve, 30));
-      while (busy() && Date.now() < end);
+      let last: number;
+      do {
+        last = seen;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      } while ((pending > 0 || seen !== last || busy()) && Date.now() < end);
     },
     receive(message: unknown, active: boolean, answer: (reply: unknown) => void) {
       const parsed = envelope.safeParse(message);
@@ -128,6 +140,10 @@ export function liveBoard(
           seen = id;
           answer({ type, id, ...reply });
         });
+        return;
+      }
+      if (unsavedChange.safeParse(message).success) {
+        shown = null;
         return;
       }
       // A board still waiting for its data would leave an empty still. Its reply takes another.

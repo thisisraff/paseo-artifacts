@@ -226,9 +226,8 @@ const host = (call: Host["call"], more: Partial<Host> = {}) =>
     changed() {},
     ...more,
   });
-function run(call: Host["call"], sent: unknown[] = []) {
+function run(call: Host["call"], sent: unknown[] = [], live = host(call)) {
   const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
-  const live = host(call);
   const parent = {
     postMessage(message: unknown) {
       sent.push(message);
@@ -276,7 +275,8 @@ test("the page's boardData reads and writes its own board, with errors it can sh
   const huge = "x".repeat(5_000_000);
   for (const call of [data.set("done", huge), data.set(huge, 1), data.get(huge), data.delete(huge), data.get({ huge })])
     await assert.rejects(call, /1 to 128 characters and a JSON value under 256 KB/);
-  assert.equal(sent.length, before);
+  // The host only hears that three changes failed, without what was in them.
+  assert.deepEqual(structuredClone(sent.slice(before)), Array(3).fill({ type: "artifact-unsaved" }));
   assert.equal(await readFile(file, "utf8"), saved);
   await data.delete("done");
   assert.equal(await data.get("done"), null);
@@ -395,6 +395,60 @@ test("a still names the data its run showed, and a run that missed a change save
   unknown.receive(shot(unknown.instance, 0), true, () => {});
   await settle();
   assert.deepEqual(saved, [a, b, c], "a still with unknown data isn't saved");
+});
+
+test("a run whose page refused a write itself saves no later still", async () => {
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  type Page = ReturnType<typeof run>;
+  const stillsAfter = async (refuse: (page: Page) => Promise<unknown>) => {
+    const saved: unknown[] = [];
+    const call = async () => ({ value: "null", before: a, after: a });
+    const live = host(call, { save: async ({ state }) => void saved.push(state) });
+    const page = run(call, [], live);
+    await page.get("list");
+    await assert.rejects(refuse(page));
+    await page.get("list");
+    // Ids count every call, also the refused one.
+    for (const seen of [2, 3]) live.receive(shot(live.instance, seen), true, () => {});
+    await settle();
+    return saved;
+  };
+  for (const refuse of [
+    (page: Page) => page.set("list", "x".repeat(dataLimit)),
+    (page: Page) => page.set("list", circular),
+    (page: Page) => page.set(4, 1),
+    (page: Page) => page.delete(4),
+  ])
+    assert.deepEqual(await stillsAfter(refuse), [], String(refuse));
+  assert.deepEqual(await stillsAfter((page) => page.get(4)), [a], "a refused read fails the same way every run");
+});
+
+test("leaving waits for a slow read and the write that follows it, up to the limit", async () => {
+  const ops: string[] = [];
+  const call: Host["call"] = async ({ request }) => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    ops.push(request.op);
+    return { value: "null", before: a, after: a };
+  };
+  const live = host(call);
+  const page = run(call, [], live);
+  void page.get("n").then(() => page.set("n", 1));
+  assert.equal(live.busy(), false, "a read alone isn't a change");
+  await live.settled(300);
+  assert.deepEqual(ops, ["get", "set"]);
+
+  const polling = host(call);
+  const poller = run(call, [], polling);
+  let on = true;
+  const poll = (): Promise<unknown> | undefined => (on ? poller.get("n").then(poll) : undefined);
+  const polled = poll();
+  const start = Date.now();
+  await polling.settled(200);
+  on = false;
+  const took = Date.now() - start;
+  assert.ok(took >= 190 && took < 1000, `${took} ms`);
+  await polled;
 });
 
 const live = page.replace("start()", "boardData.get('water')");
