@@ -6,13 +6,20 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import { deckBytes, exportDeck, tooLarge } from "../shared/slide-export";
 import { designRoot, folder, safe, serialize } from "./files";
 import { exportName } from "./exports";
-import { readState } from "./board-data";
+import { dataRevision, readState } from "./board-data";
 import { cachedPoster } from "./posters";
 import { preview, sourceRevision } from "./store";
 import { powerpoint } from "./powerpoint";
 
 class ExportError extends Error {}
-type Target = { workspaceId: string; root: string; key: string; revision: string };
+type Target = {
+  workspaceId: string;
+  root: string;
+  key: string;
+  revision: string;
+  // The saved data the stills show. Unset when no slide uses it.
+  data?: string;
+};
 type Upload = Target & {
   count: number;
   width: number;
@@ -48,6 +55,11 @@ async function current(target: Target) {
     throw error;
   });
   if (deck.kind !== "deck" || deck.revision !== target.revision) throw new ExportError(changed);
+  if (
+    target.data !== undefined &&
+    dataRevision(await readState(await folder(target.root, target.key))) !== target.data
+  )
+    throw new ExportError(changed);
   if (deck.generating) throw new ExportError("Wait for the deck to finish generating, then retry.");
   if (invalidXML.test(deck.title))
     throw new ExportError("Remove unsupported characters from the deck title and retry.");
@@ -136,7 +148,7 @@ export function registerSlideExport(server: PluginServerContext) {
       if (input.action === "start") {
         const { workspaceId, key, revision } = input;
         const root = await workspace(paseo, workspaceId);
-        const target = { workspaceId, key, revision, root };
+        const target: Target = { workspaceId, key, revision, root };
         const { boards } = await current(target);
         for (const [index, board] of boards.entries()) {
           if (invalidXML.test(board.notes ?? ""))
@@ -151,9 +163,11 @@ export function registerSlideExport(server: PluginServerContext) {
             );
           if (
             board.mode === "interactive" &&
-            !(await cachedPoster(sourceRevision(root), key, board.id, board.html, async () =>
-              readState(await folder(root, key)),
-            ))
+            !(await cachedPoster(sourceRevision(root), key, board.id, board.html, async () => {
+              const raw = await readState(await folder(root, key));
+              target.data ??= dataRevision(raw);
+              return raw;
+            }))
           )
             return {
               status: "failed" as const,
