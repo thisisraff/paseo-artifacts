@@ -170,7 +170,7 @@ async function archive({ browser, url }) {
 }
 
 export function searchVersion(header, stamp, deck = false) {
-  const versions = ["text-v1", "text-v2", "text-v3", ...(deck ? ["deck-v4"] : [])];
+  const versions = ["text-v1", "text-v2", "text-v3", deck ? "deck-v4" : "text-v4"];
   return versions.find(v => digest(v + ":" + stamp) === header);
 }
 
