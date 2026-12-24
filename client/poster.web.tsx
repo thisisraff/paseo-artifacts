@@ -3,7 +3,7 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { posterChanged, readPoster, type Snapshot } from "../shared/poster";
 import type { PosterRef, PickerProps } from "./canvas-types";
-import { useImages } from "./images";
+import { useImages, type ImageSource } from "./images";
 import { still } from "./still.web";
 import { stillFit } from "./still-fit";
 
@@ -46,13 +46,16 @@ export function Poster({
 export function StillImage({
   height,
   capture,
+  images,
   children,
 }: {
   height: number | string;
   capture: Snapshot;
+  // Where the page's pictures are, when not on this computer.
+  images?: ImageSource;
   children: React.ReactNode;
 }) {
-  const html = useImages(capture.html);
+  const html = useImages(capture.html, images);
   const src = useMemo(() => {
     try {
       return html === undefined ? null : still({ ...capture, html });
