@@ -102,12 +102,28 @@ export function usePlayback(
       showInfo(false);
     }
 
+    leaving.current = undefined;
     set("starting");
     restart((n) => (stopped || next ? 0 : n + 1));
   };
   const playing = phase === "starting" || phase === "running" || phase === "stopping";
   // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
   const stop = useCallback(() => set((old) => (old === "running" ? "stopping" : "stopped")), []);
+  // The same wait on the way out of Preview. A second press leaves at once.
+  const leaving = useRef<() => void>(undefined);
+  const leave = (go: () => void, press = true) => {
+    const wait = preview && (phase === "running" || (phase === "stopping" && !press));
+    leaving.current = wait ? go : undefined;
+    if (wait) set("stopping");
+    else go();
+  };
+  // Also leave when the page fails or is updated during the wait.
+  useLayoutEffect(() => {
+    if (phase === "stopping") return;
+    const go = leaving.current;
+    leaving.current = undefined;
+    go?.();
+  }, [phase]);
   const button: CSSProperties = {
     background: c.surface2,
     color: c.foreground,
@@ -122,7 +138,7 @@ export function usePlayback(
     cursor: "pointer",
   };
   if (!page || !page.html || !revision || page.error)
-    return { start, stop, stopped, playing: false };
+    return { start, stop, leave, stopped, playing: false };
   const small = compact && playing;
   const actionStyle = small
     ? { ...button, display: "grid", placeItems: "center", minWidth: 26, minHeight: 26, padding: 4 }
@@ -237,7 +253,7 @@ export function usePlayback(
       </LiveSlot>
     </div>
   );
-  return { start, stop, checked, playing, content, toolbar, inline };
+  return { start, stop, leave, checked, playing, content, toolbar, inline };
 }
 
 function Running({
