@@ -371,6 +371,19 @@ test("a still names the data its run showed, and a run that missed a change save
   await settle();
   assert.deepEqual([saved, failed.busy()], [[a, b], false]);
 
+  // A failed read leaves the page showing an error, even if the connection is back for its still.
+  for (const retries of [false, true]) {
+    const answers: DataReply[] = [{ error: "No" }];
+    const missed = host(async () => answers.shift() ?? { value: "null", before: a, after: a }, { save });
+    missed.receive({ type: "artifact-data", id: 1, ...get("x") }, true, () => {});
+    await settle();
+    if (retries) missed.receive({ type: "artifact-data", id: 2, ...get("y") }, true, () => {});
+    await settle();
+    missed.receive(shot(missed.instance, retries ? 2 : 1), true, () => {});
+    await settle();
+    assert.deepEqual(saved, [a, b], "a failed read's still isn't current");
+  }
+
   // A page that hasn't asked yet still gets a still, marked with the current data.
   const quiet = host(async () => ({ value: "[]", before: c, after: c }), { save });
   quiet.receive(shot(quiet.instance, 0), true, () => {});
@@ -451,6 +464,15 @@ test("a still taken with other saved data is never shown as current", async () =
   await storePoster(root, key, "month", sourceRevision(page), capture("Plain"));
   await ask(set("water", 5));
   assert.equal(await shown("month"), "Plain");
+});
+
+test("a late still with earlier saved data doesn't replace the current one", async () => {
+  const { root, key, ask, store, shown } = await remembering();
+  const { after } = await boards.boardState(root, project, key, "week", get("water"));
+  await ask(set("water", 3));
+  await store("week", "Total 3");
+  await storePoster(root, key, "week", liveRevision, capture("Total 0"), after);
+  assert.equal(await shown("week"), "Total 3");
 });
 
 test("an archived copy shows a still only with the data it kept", async () => {

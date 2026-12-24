@@ -144,6 +144,8 @@ export async function storePoster(
   return serialize(root, key, async () => {
     const { path, file } = await boardSource(root, key, id);
     if (sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
+    // Another window saved data since this capture. Keep the still that shows it.
+    if (state && state !== dataRevision(await readState(path))) return false;
     await keepPoster(root, key, id, revision, data, state);
     return true;
   });

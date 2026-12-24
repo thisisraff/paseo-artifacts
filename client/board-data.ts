@@ -64,14 +64,14 @@ export function liveBoard(
   const instance = crypto.randomUUID();
   const snapshot = takeSnapshot(instance);
   const remembers = usesData(page.html);
-  // Null once the page can differ from the saved data: something else changed it, or a write failed.
+  // Null once the page can differ from the saved data: something else changed it, or a request failed.
   let shown: string | null | undefined;
   let seen = 0;
   let pending = 0;
   let saving = 0;
   let unsaved = false;
 
-  async function ask(request: DataRequest | undefined, writes = false) {
+  async function ask(request: DataRequest | undefined, affectsPage = false) {
     const turn = (queues.get(design) ?? Promise.resolve()).then(async (): Promise<DataReply> => {
       if (!request) return { error: refused };
       // A connection error can name the computer or a path. Keep it out of the page.
@@ -81,7 +81,7 @@ export function liveBoard(
     const reply = await turn;
     if (queues.get(design) === turn) queues.delete(design);
     if ("error" in reply) {
-      if (writes) shown = null;
+      if (affectsPage) shown = null;
       return { error: reply.error };
     }
     shown = shown === undefined || shown === reply.before ? reply.after : null;
@@ -117,7 +117,9 @@ export function liveBoard(
         const writes = body.op === "set" || body.op === "delete";
         unsaved ||= writes;
         pending++;
-        void ask(dataRequest.safeParse(body).data, writes).then((reply) => {
+        const request = dataRequest.safeParse(body).data;
+        // A read refused for its key fails the same way every run, so its still stays valid.
+        void ask(request, writes || !!request).then((reply) => {
           pending--;
           seen = id;
           answer({ type, id, ...reply });
