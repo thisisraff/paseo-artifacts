@@ -795,13 +795,8 @@ const sheetKey = (title: string, suffix: string) =>
   "-" +
   suffix;
 export type NewSheet = { name: string; rows: (string | null)[][]; formats?: Record<string, string> };
-// A complete workbook in one save. A formula that doesn't parse refuses all of it.
-export async function createSpreadsheet(
-  root: string,
-  project: string,
-  suffix: string,
-  { title, owner, sheets }: { title: string; owner: string; sheets: NewSheet[] },
-) {
+// The files of a complete workbook. A formula that doesn't parse refuses all of it.
+export function newWorkbook(title: string, sheets: NewSheet[]) {
   const artifactId = randomUUID();
   const files: Files = Object.fromEntries(sheets.map((_, i) => [`sheet${i + 1}.jsonl`, ""]));
   files[manifestName] = serializeManifest({
@@ -821,6 +816,15 @@ export async function createSpreadsheet(
     files[file] = serializeSheet(made.sheets[s]);
     if (Buffer.byteLength(files[file]) > sheetLimit) throw tooLarge(file);
   });
+  return { artifactId, files };
+}
+export async function createSpreadsheet(
+  root: string,
+  project: string,
+  suffix: string,
+  { title, owner, sheets }: { title: string; owner: string; sheets: NewSheet[] },
+) {
+  const { artifactId, files } = newWorkbook(title, sheets);
   const key = sheetKey(title, suffix);
   const dir = join(await spreadsheetRoot(root, true), key);
   await mkdir(dir);

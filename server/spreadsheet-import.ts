@@ -317,11 +317,16 @@ export async function importSpreadsheet(
   signal?: AbortSignal,
   owner?: string,
 ) {
+  return saveImport(root, project, await readImport(root, path, signal), signal, owner);
+}
+
+// Reads and checks a workspace file. Nothing is saved yet.
+export async function readImport(root: string, path: string, signal?: AbortSignal) {
   const name = basename(path);
   const bytes = importKind(name)
     ? await inputBytes(root, path, sheetLimit, signal)
     : await inputBytes(root, path, packageLimit, signal, packageTooLarge);
-  return importBytes(root, project, name, bytes, signal, owner);
+  return parseImport(name, bytes);
 }
 
 // The agent tool reads a workspace file; New artifact uploads the bytes. Both import here.
@@ -333,6 +338,10 @@ export async function importBytes(
   signal?: AbortSignal,
   owner?: string,
 ) {
+  return saveImport(root, project, parseImport(name, bytes), signal, owner);
+}
+
+function parseImport(name: string, bytes: Buffer) {
   name = basename(name);
   const isCsv = importKind(name);
   if (bytes.length > (isCsv ? sheetLimit : packageLimit))
@@ -345,6 +354,16 @@ export async function importBytes(
   files["spreadsheet.json"] = serializeManifest(manifest);
   for (const [file, value] of Object.entries(files))
     if (Buffer.byteLength(value!) > sheetLimit) throw tooLarge(file);
+  return { name, bytes, title, sheets, files, warnings, artifactId };
+}
+
+export async function saveImport(
+  root: string,
+  project: string,
+  { name, bytes, title, sheets, files, warnings, artifactId }: ReturnType<typeof parseImport>,
+  signal?: AbortSignal,
+  owner?: string,
+) {
   const stem = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

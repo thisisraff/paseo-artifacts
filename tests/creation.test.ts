@@ -4240,6 +4240,24 @@ test("a waiting brief is finished before a separate artifact, which leaves the b
   assert.equal((await f.listed()).length, 2);
 });
 
+for (const name of ["paseo_artifacts_edit_spreadsheet", "paseo_artifacts_revise"])
+  test(`a spreadsheet brief filled with ${name} no longer holds up a separate artifact`, async (t) => {
+    const f = await setup(t);
+    const { key } = await f.sheet("agent");
+    const tools = (await f.open({ cwd: f.directory }))!;
+    const run = async (name: string, input: object) => {
+      const tool = tools.find((item) => item.name === name)!;
+      return JSON.parse((await tool.execute(tool.input.parse(input) as never, f.context)).text!);
+    };
+    const extra = { request: "extra", format: "document", markdown: "# Announcement\n" };
+    assert.equal((await run("paseo_artifacts_create", extra)).problems[0].code, "brief-waiting");
+    const { revision } = await run("paseo_artifacts_read_spreadsheet", { key });
+    const ops = [{ op: "set", sheet: "Sheet1", cell: "A1", values: [["Tram", "3"]] }];
+    const filled = await run(name, name.endsWith("revise") ? { artifact: "spreadsheet/" + key, revision, changes: ops } : { key, base: revision, ops });
+    assert.notEqual(filled.revision, revision);
+    assert.equal((await run("paseo_artifacts_create", extra)).status, "saved");
+  });
+
 test("a design made in the chat never receives screens meant for another one", async (t) => {
   const f = await setup(t);
   const { initialize, publish } = await import("../server/store");

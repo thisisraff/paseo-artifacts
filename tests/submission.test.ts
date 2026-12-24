@@ -192,6 +192,36 @@ test("with automatic creation off, a valid design waits for the person's yes", a
   assert.equal((await c.call(create, input)).status, "saved");
 });
 
+test("a formula that can't be read doesn't use up the person's yes", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const input = (total: string) => ({ request: "b", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [[total]] }] });
+  assert.equal((await c.call(create, input("=1+1"))).status, "needs-approval");
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo: { agents: { ref: () => c.agent } } });
+  c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
+  assert.equal((await c.call(create, input("=(1+"))).problems[0].code, "invalid-formula");
+  assert.equal((await c.call(create, input("=1+1"))).status, "saved");
+});
+
+test("with automatic creation off, importing a spreadsheet waits for the person's yes too", async (t) => {
+  const c = await chat(t, { automatic: false });
+  const tool = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === "paseo_artifacts_import_spreadsheet")!;
+  const workspace = { directory: c.directory, projectId: c.directory, refresh: async () => ({}) };
+  const paseo = { workspaces: { ref: () => workspace }, agents: { ref: () => c.agent } };
+  const run = async (path: string) => (await tool.execute({ path } as never, { agent: c.agent, paseo } as never)).text!;
+  await writeFile(join(c.directory, "trip_expenses.csv"), "Item,Cost\nTram,3\n");
+  await writeFile(join(c.directory, "broken.csv"), 'Item,"Cost\n');
+  const asked = JSON.parse(await run("trip_expenses.csv"));
+  assert.equal(asked.status, "needs-approval");
+  assert.match(asked.next, /"trip expenses".*call paseo_artifacts_import_spreadsheet again/);
+  assert.deepEqual((await c.call(inspect, {})).artifacts, []);
+  await c.hooks["agent.turn.after"]({ agent: c.agent, turnId: "one", outcome: { kind: "completed" } }, { paseo });
+  c.agent.lastUserMessageAt = new Date(Date.now() + 1000).toISOString();
+  // A file that can't be read doesn't use up the yes.
+  assert.match(await run("broken.csv"), /Invalid CSV/);
+  assert.equal(JSON.parse(await run("trip_expenses.csv")).title, "trip expenses");
+  assert.equal((await c.call(inspect, {})).artifacts.length, 1);
+});
+
 test("only interactive workspace chats get the tools, with one line on when to use them", async (t) => {
   const c = await chat(t);
   const names = (result: { tools?: AgentToolDefinition[] } | undefined) => (result?.tools ?? []).map((tool) => tool.name);
@@ -425,6 +455,14 @@ test("a save beside a refused artifact says which one is still missing, until it
   assert.equal((await c.call(create, budget("seven"))).missing, undefined);
 });
 
+test("a save beside a workbook with a formula that can't be read names that workbook", async (t) => {
+  const c = await chat(t);
+  const budget = { request: "b", format: "spreadsheet", title: "Budget", sheets: [{ name: "Costs", rows: [["=(1+"]] }] };
+  assert.equal((await c.call(create, budget)).status, "rejected");
+  const saved = await c.call(create, { request: "logo", format, title: "Logo", screens: [screen("mark")] });
+  assert.match(saved.missing ?? "", /"Budget" \(spreadsheet, request "b"\)/);
+});
+
 test("a save doesn't wait long for another create from the chat that hangs", async (t) => {
   const c = await chat(t);
   const tool = (c.session().tools as AgentToolDefinition[]).find((item) => item.name === create)!;
@@ -629,6 +667,14 @@ test("a check gives full paths to open, and forgets a screen that fails later on
   const later = await c.call(check, input);
   assert.deepEqual([later.status, later.notChecked, later.screens[0].status], ["validated", ["one"], "failed"]);
   assert.doesNotMatch(later.next, /image viewing tool/);
+});
+
+test("checks of different screens at the same time count together", async (t) => {
+  const c = await chat(t);
+  const saved = await c.call(create, { request: "a", format, title: "A", screens: [screen("one"), screen("two")] });
+  const results = await Promise.all(["one", "two"].map((id) => c.call(check, { artifact: saved.artifact, revision: saved.revision, screens: [id] })));
+  for (const { screens } of results) assert.equal(screens?.[0].status, "preview-checked", JSON.stringify(results));
+  assert.ok(results.some(({ status }) => status === "preview-checked"), JSON.stringify(results));
 });
 
 test("an overflow warning names tools that the chat has", async (t) => {
