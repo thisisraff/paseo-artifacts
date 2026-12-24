@@ -246,7 +246,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       observer.disconnect();
       for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
       const root=document.documentElement.cloneNode(true);
-      for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
+      for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,param,template,noscript")) node.remove();
       for(const node of root.querySelectorAll("*")){
         for(const a of Array.from(node.attributes)){
           if(/^(on|autofocus|srcdoc|contenteditable)/i.test(a.name)) node.removeAttribute(a.name);

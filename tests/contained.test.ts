@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { chromium } from "playwright-core";
 import { contained, interactiveDocument, leftMessage } from "../client/frame";
+import { validateBoard } from "../server/board";
 
 // Paseo 0.21.6 and 0.22.3: HtmlFrame's policy, then a start-up script that holds the ready token.
 const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'"><script>(() => {
@@ -14,7 +15,7 @@ const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content
   addEventListener("load", () => send({ type: "ready", token: TOKEN }));
 })()</script>`;
 
-type Log = { heard: string[]; requests: string[]; packets: number };
+type Log = { heard: string[]; stills: string[]; requests: string[]; packets: number };
 
 async function lab(t: TestContext) {
   const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
@@ -50,10 +51,10 @@ async function lab(t: TestContext) {
     const page = await browser.newPage();
     try {
       await page.goto(url + "host");
-      const heard = await page.evaluate<string[]>(`new Promise((done) => {
-        const frame = document.createElement("iframe"), heard = [];
+      const { heard, stills } = await page.evaluate<Pick<Log, "heard" | "stills">>(`new Promise((done) => {
+        const frame = document.createElement("iframe"), heard = [], stills = [];
         let ending;
-        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done(heard), ms); };
+        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done({ heard, stills }), ms); };
         end(15000);
         frame.sandbox = "allow-scripts";
         addEventListener("message", ({ source, data }) => {
@@ -61,13 +62,14 @@ async function lab(t: TestContext) {
           const own = data?.__paseoHtmlFrame;
           if (own) heard.push([own.type, own.token ?? own.message].join(" "));
           else if (typeof data === "string") heard.push(data);
-          if (heard.at(-1) === ${JSON.stringify(until)}) end(600);
+          else if (data?.type === "artifact-poster") stills.push(data.html);
+          if ((data?.type ?? heard.at(-1)) === ${JSON.stringify(until)}) end(600);
           if (own?.type === "ready" && ${reply}) source.postMessage({ hello: 1 }, "*");
         });
         frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(html, "one")))};
         document.body.append(frame);
       })`);
-      return { heard, requests, packets };
+      return { heard, stills, requests, packets };
     } finally {
       await page.close();
       server.closeAllConnections();
@@ -219,6 +221,20 @@ test("a blocked link says it failed once it is in the page, as in a browser", as
   assert.deepEqual(heard.filter((x) => x.startsWith("page:")), ["page: late", "page: done"]);
   assert.deepEqual(requests, []);
 });
+
+for (const [name, code] of Object.entries({
+  markup: `document.body.insertAdjacentHTML("beforeend","<"+tag+' href="'+url+'x" src="'+url+'x">')`,
+  created: `const e=document.createElement(tag);for(const name of ["href","src"])e.setAttribute(name,url+"x");document.body.append(e)`,
+}))
+  test(`a board that tried to make blocked elements still gets a valid still: ${name}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { stills } = await run(`document.querySelector("h1").setAttribute("data-art-id","title");
+      for(const tag of ["link","iframe","frame","object","embed","fencedframe"]){${code}}`, "artifact-poster");
+    assert.equal(stills.length, 1);
+    assert.match(stills[0], /Board/);
+    assert.doesNotThrow(() => validateBoard(stills[0]));
+  });
 
 test("a live board can't claim to be ready before it has loaded", async (t) => {
   const run = await lab(t);
