@@ -89,12 +89,12 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
 - A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` or blend mode on a `<symbol>`. Put them on a `<g>` around it.
-- `opacity`, `filter`, `mask`, `clip-path`, a blend mode or another writing direction on a `<tspan>`, `<textPath>` or link inside `<text>`. They work on the whole `<text>`, and `fill-opacity` works on each part.
+- `opacity`, `filter`, `mask`, `clip-path`, a blend mode or another writing direction on a `<tspan>`, `<textPath>` or link inside `<text>`. They work on the whole `<text>`, and `fill-opacity` works on each part. Also an underline or other `text-decoration` on such a part if text of another colour is nested in it, or if the part has two of these lines. Set it on the nested part too, or on the whole `<text>`.
 - `textLength` on a `<text>` with a `<tspan>`, `<textPath>` or link in it or with `text-anchor` middle or end, `lengthAdjust="spacingAndGlyphs"` together with `letter-spacing` or `word-spacing`, and `baseline-shift` on a whole `<text>`.
 - `opacity`, `filter`, `mask` or `clip-path` on a `<marker>`, a `filter`, `mask` or `clip-path` on a `<use>` that moves a symbol, `display: none` on a gradient, pattern, mask, clip or filter, and a CSS `transform` on a gradient or pattern.
 - Shapes that reach very far outside the picture, inside a group with `opacity`, a clip, a mask or a filter. The limit depends on the picture’s size: around one of 760 × 500 they can reach four times its size on every side, and further around a smaller one or in one direction only. A picture near the limit may be drawn at half the sharpness.
 - A `url()` filter that moves, tiles, lights or floods, on a turned or mirrored shape, any on a turned shape that reaches past the filter’s region, and one that blurs a shape much larger than its own region. Set a larger `x`, `y`, `width` and `height` on the filter. The CSS functions, such as `blur()` and `drop-shadow()`, work on both.
-- `drop-shadow()` without a colour where the SVG sets `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
+- `drop-shadow()` without a colour on something that has a `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
 - A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead. With a shadow, a white background too.
 - In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color`, or `flood-color` of a `<feDropShadow>` in sRGB, other than basic ones such as `white`. Use hex there.
 - Percentages in a `<symbol>` without a `viewBox`, and an `<svg>` with a `viewBox` but no size in one that gets its size from `<use>` or its own attributes. Give the symbol a `viewBox`.
@@ -113,7 +113,7 @@ These look different without a notice:
 
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
 - With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. With `textLength`, `letter-spacing` can move letters as much. `baseline-shift: super` and `sub` move text a little less than in a browser.
-- Vertical text can be a pixel or two to the side. Hidden parts of a text can leave a second space, and an underline under parts of different sizes has another thickness.
+- Vertical text can be a pixel or two to the side. Hidden parts of a text can leave a second space, and an underline under parts of different sizes has another thickness. An underline set around a `<text>`, such as on a link, has the colour of the text, where a browser takes that of the link.
 - Animations are left out. The picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
@@ -124,7 +124,7 @@ These look different without a notice:
 - On a whole picture with a `transform`, a shadow that reaches past the picture’s edge is drawn whole, where a browser cuts it off before turning it.
 - On a closed path, `orient="auto"` turns a marker at the start or end along one side, where a browser turns it halfway between the first and last sides. On a curve that starts with a control point at its start, a marker there follows the curve, where a browser may point it elsewhere.
 - A style rule that reaches a shape through what is around it, such as `.icons path`, also styles the copies `<use>` makes of it. A browser leaves those without that style.
-- A straight line with markers and a `url()` filter without a size in user units is drawn, where a browser leaves it out.
+- A straight line with markers is drawn if it has a `url()` filter without a size in user units, or a clip or mask that counts from its own size, where a browser leaves it out.
 - Pictures from other addresses are left out, because nothing is fetched.
 
 For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.

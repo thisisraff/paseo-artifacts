@@ -604,9 +604,14 @@ function supported(Resvg, svg, handwritten, size, root) {
   const latest = new Map();
   const open = [];
   let within = false;
+  // What has text right in it.
+  const worded = new Set();
+  let end = 0;
   let sheets = "";
   const linked = (text) => [...text.matchAll(/url\(\s*(?:["']|&\w+;|&#\w+;)?#([^\s"'()\\&]+)/gi)].map(([, id]) => id);
-  for (const [tag, , css, name, attributes] of svg.matchAll(tags)) {
+  for (const { 0: tag, 2: css, 3: name, 4: attributes, index } of svg.matchAll(tags)) {
+    if (/\S/.test(svg.slice(end, index)) || /^<!\[CDATA\[\s*[^\s\]]/.test(tag)) worded.add(open.at(-1));
+    end = index + tag.length;
     if (css !== undefined) {
       sheets += css;
       latest.set(open.at(-1), { name: "style" });
@@ -640,7 +645,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       uses.get(used).push(element);
     }
   const lettered = new Set();
-  const holding = svg.includes("paint-order") ? elements.filter(([, within]) => within).map(([element]) => element) : [];
+  const holding = /paint-order/i.test(svg) ? elements.filter(([, within]) => within).map(([element]) => element) : [];
   while (holding.length) {
     const element = holding.pop();
     if (!element || lettered.has(element)) continue;
@@ -718,7 +723,7 @@ function supported(Resvg, svg, handwritten, size, root) {
     if ((name === "svg" ? given.length === 1 || (element.viewBox && !given.length) : symbol?.name === "symbol" && given.length < 2) ||
       (placed && left.some((key) => element[key] === undefined) && (element.href ?? element["xlink:href"]) === undefined) ||
       Object.entries(element).some(([key, given]) => given.includes("%") &&
-        (key === "style" ? /stroke-(?:width|dash\w+)\s*:[^;]*%/.test(given) : outlined.test(key) || (placed && (geometry.has(key) || /^(?:[df][xy]|[xy][12])$/.test(key))))))
+        (key === "style" ? /stroke-(?:width|dash\w+)\s*:[^;]*%/i.test(given) : outlined.test(key) || (placed && (geometry.has(key) || /^(?:[df][xy]|[xy][12])$/.test(key))))))
       missing.add("% in what a <symbol> or <svg> takes from elsewhere");
   }
   // What an element is in the table above.
@@ -765,8 +770,8 @@ function supported(Resvg, svg, handwritten, size, root) {
   const [turned, ownBox] = [new Set(), new Set()];
   const turns = /(?:rotate|scale|skew|matrix)/i;
   const marked = /marker(?:-start|-mid|-end)?\s*[:=]/i.test(svg);
-  const coloured = /(?:^|[^\w-])color\s*[:=]/.test(svg);
-  const lined = /underline|overline|line-through/.test(svg);
+  const coloured = /(?:^|[^\w-])color\s*[:=]/i.test(svg);
+  const lined = /underline|overline|line-through/i.test(svg);
   const [starts, reversed] = [new Set(), new Set()];
   // The sizes CSS gives the whole picture, and its background and transform.
   const [own, look] = [{}, {}];
@@ -800,7 +805,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       if (name === "filter" && !target) refuse("filter: " + part.slice(0, 40));
       const wanted = paint ? /^(?:(?:linear|radial)Gradient|pattern)$/ : { "clip-path": /^clipPath$/, mask: /^mask$/, filter: /^filter$/ }[name];
       // A browser ignores a reference to something else, but the renderer leaves out the shape.
-      if (target && wanted && !wanted.test(target)) return paint ? "" : "none";
+      if (wanted && (target ? !wanted.test(target) : paint)) return paint ? "" : "none";
       if (name === "marker-start") starts.add(id);
       return "url(#" + id + ")";
     };
@@ -818,13 +823,15 @@ function supported(Resvg, svg, handwritten, size, root) {
           return part.toLowerCase();
         }
         // The renderer reads words in one case only, and these have capitals in them.
-        if (/rendering|interpolation/.test(name)) return part;
+        if (/rendering|interpolation/.test(name)) return { srgb: "sRGB", linearrgb: "linearRGB" }[part.toLowerCase()] ?? part;
         const word = part.toLowerCase();
         if (!paint) return word === "skewx(" ? "skewX(" : word === "skewy(" ? "skewY(" : word;
         return word === "currentcolor" ? (name === "color" ? "inherit" : "currentColor") : word === "rebeccapurple" ? "#663399" : word;
       },
     );
     if (paint) result = result.trim() || "none";
+    // It leaves out a shape without any paint, with its markers, its filter and its size in what is around.
+    if (name === "fill" && result === "none") result = "transparent";
     if (name === "transform")
       result = result.replace(/(translate|scale)([xy])\(([^()]*)\)/g, (_, call, axis, by) =>
         `${call}(${axis === "x" ? by : call === "scale" ? 1 : 0} ${axis === "y" ? by : call === "scale" ? 1 : 0})`);
@@ -833,9 +840,8 @@ function supported(Resvg, svg, handwritten, size, root) {
         if (list.startsWith("url(")) return list;
         const made = effects(list);
         if (!made) return refuse("filter: " + text.slice(0, 40)), list;
-        if (made.plain && coloured) refuse("drop-shadow() without a colour");
-        const id = [...functions].find(([, one]) => one.markup === made.markup)?.[0] ?? "~" + functions.size;
-        functions.set(id, made);
+        const [id, before] = [...functions].find(([, one]) => one.markup === made.markup) ?? ["~" + functions.size];
+        functions.set(id, { ...made, plain: made.plain || before?.plain });
         return `url(#${id}) `;
       }).trim();
     if (/^(?:mask|clip-path)$/.test(name) && /^url\(#[^()]*\)\s*\S/.test(result)) refuse(name + ": " + text.slice(0, 40));
@@ -1104,13 +1110,11 @@ function supported(Resvg, svg, handwritten, size, root) {
     return css;
   }
 
-  const levelled = svg.includes("alignment-baseline");
+  const levelled = /alignment-baseline/i.test(svg);
   const anchored = /text-anchor\s*[:=]\s*["']?\s*(?:middle|end)/i.test(svg);
-  const spaces = svg.includes("color-interpolation-filters");
   let at = 0;
-  // The <text> with a textLength this is in, and the colours its filter counts in.
+  // The <text> with a textLength this is in.
   let stretched = false;
-  let space;
   // The width and height of each <symbol> this is in, and of each <svg> in those.
   const boxes = [];
   // Whether something in a symbol has an outline in percent for what is in it.
@@ -1173,24 +1177,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       if (name === "text") stretched = element.textLength !== undefined;
       else if (/^(?:tspan|textPath|a)$/.test(name) && within && (stretched || (name === "tspan" && element.textLength !== undefined && (anchored || svg.includes("lengthAdjust")))))
         refuse("textLength with <" + name + ">");
-      // It takes this colour for one of linearRGB already.
-      let linear = false;
       const own = (key) => element[key] ?? new RegExp("(?:^|[;\\s])" + key + "\\s*:\\s*([^;]+)", "i").exec(element.style ?? "")?.[1].trim();
-      if (name === "text" && stretched && !/^start$/i.test(own("text-anchor") ?? (anchored ? "" : "start"))) refuse("textLength with text-anchor");
-      if (name === "filter") space = own("color-interpolation-filters");
-      if (/^fe(?:Diffuse|Specular)Lighting$/.test(name) && !/^sRGB$/i.test(own("color-interpolation-filters") ?? space ?? "")) {
-        // A style sheet or an element around the filter may have set another.
-        linear = !spaces || (own("color-interpolation-filters") ?? space) !== undefined;
-        const light = own("lighting-color") ?? "white";
-        if (!/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/i.test(light) && !(linear && /^(?:#|rgb|hsl)/i.test(element["lighting-color"]))) refuse("lighting-color: " + light.slice(0, 40));
-      }
-      // And that of a shadow for one of linearRGB, but only in sRGB.
-      const inside = own("color-interpolation-filters") ?? space;
-      if (name === "feDropShadow" && (inside === undefined ? spaces : /^sRGB$/i.test(inside))) {
-        linear = true;
-        const shade = own("flood-color") ?? "black";
-        if (!/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/i.test(shade) && !(inside && /^(?:#|rgb|hsl)/i.test(element["flood-color"]) && !/flood-color\s*:/.test(svg))) refuse("flood-color: " + shade.slice(0, 40));
-      }
       let more = "";
       // Without a size on <use>, a symbol's own counts. Without any, it is all of the symbol around.
       const sized = symbol?.name === "symbol" ? symbol : name === "svg" && !root ? {} : undefined;
@@ -1250,12 +1237,6 @@ function supported(Resvg, svg, handwritten, size, root) {
         else if (!given.trim() && presentation.has(key)) return "";
         else if (name === "rect" && /^r[xy]$/.test(key) && !positive.test(given)) next = "0";
         else if (key !== "transform" && (presentation.has(key) || lengths.has(key))) next = value(key, given);
-        if (linear && /^(?:lighting|flood)-color$/.test(key) && next.startsWith("#"))
-          next = "#" + (next.length < 7 ? next.slice(1).replace(/./g, "$&$&") : next.slice(1)).replace(/../g, (part, at) => {
-            if (at > 5) return key === "flood-color" ? part : "";
-            const c = parseInt(part, 16) / 255;
-            return hex(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-          });
         // Of the symbol, where the renderer takes the whole picture.
         if (frame && outlined.test(key)) next = outline(next);
         else if (box && (geometry.has(key) || /^(?:d[xy]|[xy][12])$/.test(key)) && /^(?:rect|circle|ellipse|line|image|use|text|tspan|svg)$/.test(name)) next = shares(key, next, box);
@@ -1274,6 +1255,7 @@ function supported(Resvg, svg, handwritten, size, root) {
   // The renderer takes currentColor of where a paint is set, and a baseline only of the element right around.
   const inks = coloured && /currentcolor/i.test(svg) ? ["fill", "stroke"] : [];
   const lines = /dominant-baseline/i.test(svg);
+  const bare = coloured && [...functions.values()].some(({ plain }) => plain);
   const parted = (what) => refuse(what + " in what several <use> elements draw");
   function repeated(element, within) {
     const more = [];
@@ -1292,6 +1274,34 @@ function supported(Resvg, svg, handwritten, size, root) {
       const given = values("dominant-baseline", part);
       if (given.length > 1) parted("dominant-baseline");
       else if (given[0]) more.push("dominant-baseline:" + given[0]);
+    }
+    // It draws a line only at the text right in the part that sets it, and only one, unless the whole text does.
+    if (lined && within && /^(?:tspan|textPath|a)$/.test(element.name)) {
+      const set = (part) => (said("text-decoration", part) ?? "").match(/underline|overline|line-through/g) ?? [];
+      const ink = (part) => ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "color"].map((name) => values(name, part).join()).join(";");
+      const all = new Set(set(element));
+      for (let part = parents.get(element); part.name !== "text"; part = parents.get(part))
+        for (const one of set(part)) {
+          if (!all.has(one) && worded.has(element) && ink(part) !== ink(element)) refuse("a line around text of another colour");
+          all.add(one);
+        }
+      if (all.size > 1 && worded.has(element)) refuse("two lines on a part of a text");
+      if (all.size) more.push("text-decoration:" + [...all].join(" "));
+    }
+    // It takes a light for one of linearRGB already, and the colour of a shadow for one of that, but only in sRGB.
+    if (/^fe(?:DropShadow|(?:Diffuse|Specular)Lighting)$/.test(element.name)) {
+      const shadow = element.name === "feDropShadow";
+      const key = shadow ? "flood-color" : "lighting-color";
+      const given = said(key, element) ?? (shadow ? "black" : "white");
+      const spaces = values("color-interpolation-filters", element).map((space) => space === "sRGB");
+      if (spaces.includes(shadow) && !/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/.test(given)) {
+        if (given[0] !== "#" || spaces.includes(!shadow)) refuse(key + ": " + given.slice(0, 40));
+        else more.push(key + ":#" + (given.length < 7 ? given.slice(1).replace(/./g, "$&$&") : given.slice(1)).replace(/../g, (part, at) => {
+          if (at > 5) return shadow ? part : "";
+          const c = parseInt(part, 16) / 255;
+          return hex(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        }));
+      }
     }
     return more.join(";");
   }
@@ -1314,8 +1324,10 @@ function supported(Resvg, svg, handwritten, size, root) {
     }
     if (name === "text" && element.textLength !== undefined && /^\s*spacingAndGlyphs/.test(element.lengthAdjust))
       for (const key of ["letter-spacing", "word-spacing"]) if (values(key, element).some((given) => nonzero.test(given))) refuse("textLength with " + key);
+    if (name === "text" && element.textLength !== undefined && values("text-anchor", element).some((given) => given && given !== "start")) refuse("textLength with text-anchor");
+    if (bare && values("color", element).some(Boolean) && [...functions].some(([id, { plain }]) => plain && said("filter", element)?.includes(`(#${id})`))) refuse("drop-shadow() without a colour");
     if (within && name !== "text" && said("writing-mode", element) && values("writing-mode", parents.get(element)).some((given) => /^(?:vertical|tb)/.test(given))) refuse(`writing-mode on <${name}>`);
-    const more = inks.length || lines ? repeated(element, within) : "";
+    const more = repeated(element, within);
     const rest = tag.slice(name.length + 1);
     return `<${name}${signs}${more ? styled(rest, encode(more)) : rest}`;
   });
