@@ -96,7 +96,8 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - `drop-shadow()` without a colour where the SVG sets `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
 - A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead. With a shadow, a white background too.
 - In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color`, or `flood-color` of a `<feDropShadow>` in sRGB, other than basic ones such as `white`. Use hex there.
-- Percentages in a `<symbol>` without a `viewBox`, and a `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it.
+- Percentages in a `<symbol>` without a `viewBox`, and a `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it, or an `<svg>` inside a symbol from around it.
+- `pathLength` with dashes on anything but a `<circle>` or `<line>`, with dashes set in a style sheet or around the shape, or with a `startOffset` that isn’t in percent. With no dashes or nonpercentage startOffset, pathLength alone does not prevent rendering.
 - A `transform` on the whole picture that moves it, is set in a style sheet, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
 - `<textPath>` with its own `path` or on the right side.
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
@@ -112,6 +113,8 @@ These look different without a notice:
 - Animations are left out. The picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
+- `<feDisplacementMap>` moves edges by a different amount, so a rough or wavy edge has another outline.
+- On a whole picture with a `transform`, a shadow that reaches past the picture’s edge is drawn whole, where a browser cuts it off before turning it.
 - A straight line with markers and a `url()` filter without a size in user units is drawn, where a browser leaves it out.
 - Pictures from other addresses are left out, because nothing is fetched.
 

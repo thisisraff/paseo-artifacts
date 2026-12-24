@@ -166,7 +166,7 @@ const colours = words(
 const ignored = {
   "vector-effect": /^non-/i, "font-variant": /^(?!normal|[a-z]+-nums$)/i, "font-weight": /^lighter/i,
   "paint-order": /^(?!normal|fill)/i, "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
-  direction: /^rtl/i, fr: /[1-9]/, pathLength: /./, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
+  direction: /^rtl/i, fr: /[1-9]/, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
   "letter-spacing": /%/, "word-spacing": /%/, "stroke-width": /^-/, "font-size": /^-/, "stroke-dasharray": /,\s*,|;|[\s,][a-z]/i,
   // CSS takes no bare numbers or missing commas here, so a browser drops all of it.
   transform: /(?:translate|rotate|skew)[xy]?\((?:[^()]*[\s,])?[-+]?(?=[\d.]*[1-9])[\d.]+\s*[,)]|\(\s*[^\s,()]+\s+[^\s,()]/i,
@@ -305,8 +305,8 @@ function parse(css) {
 const decode = (text) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, x, d, name) =>
     name ? { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name] : String.fromCodePoint(x ? parseInt(x, 16) : +d));
-// Comments, style sheets with their type and CSS, CDATA, the end of text and symbols, and opening tags with their name and attributes.
-const tags = /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<\/(?:text|symbol)\s*>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+// Comments, style sheets with their type and CSS, CDATA, the end of text, symbols and <svg>, and opening tags with their name and attributes.
+const tags = /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<\/(?:text|symbol|svg)\s*>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
 const read = (name, attributes) => ({
   ...Object.fromEntries([...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, key, given]) => [key, decode(given.slice(1, -1))])),
   name,
@@ -374,7 +374,7 @@ function supported(svg, handwritten, size) {
   let deep = false;
   for (const [tag, , , name, attributes] of svg.matchAll(tags)) {
     if (tag.startsWith("</t")) within = false;
-    if (tag.startsWith("</s")) deep = false;
+    if (tag.startsWith("</sy")) deep = false;
     if (!name) continue;
     const element = read(name, attributes);
     if (element.id !== undefined && !byId.has(element.id)) byId.set(element.id, element);
@@ -407,10 +407,12 @@ function supported(svg, handwritten, size) {
     const sets = (last.match(/[.#]?[^.#]+/g) ?? ["*"]).map((key) => index.get(key) ?? new Set());
     return [...sets[0]].filter((kind) => sets.every((set) => set.has(kind)));
   }
-  // The rules that spread letters, whether something around a text does, and the texts it would make too long.
+  // The rules that spread letters or dash lines, whether something around does, the texts that would make
+  // too long, and the shapes that count their dashes in a length of their own.
   const spread = [];
   const everywhere = new Set();
   const fitted = [];
+  const counted = [];
   // What its transform turns or stretches, and what counts from its own box, in a style sheet.
   const [turned, boxed] = [new Set(), new Set()];
   const turns = /(?:rotate|scale|skew|matrix)/i;
@@ -565,7 +567,7 @@ function supported(svg, handwritten, size) {
         continue;
       }
       if (spacing.test(name) && nonzero.test(given)) spreads(name, kinds, selector);
-      if (!kinds.includes("in symbol")) percent(kinds, name, given);
+      if (!kinds.includes("in symbol") || kinds.includes("symbol use")) percent(kinds, name, given);
       if (selector && /%/.test(given) && name.startsWith("stroke-") && kinds.includes("in symbol")) refuse(`CSS ${name} in % in a <symbol>`);
       if (name === "transform" && turns.test(given)) kinds.forEach((kind) => turned.add(kind));
       if (name === "transform-box") {
@@ -593,13 +595,15 @@ function supported(svg, handwritten, size) {
   const texts = /^(?:text|tspan|textPath|text a|in symbol|placed tspan)$/;
   const outlined = /^stroke-(?:width|dash)/;
   const nonzero = /[1-9]/;
-  const spacing = /^(?:letter|word)-spacing$/;
+  const spacing = /^(?:(?:letter|word)-spacing|stroke-dash(?:array|offset))$/;
+  const drawn = /^(?:path|line|polyline|polygon|rect|circle|ellipse)$/;
   // A symbol inside would take it of its own size.
   const percent = (kinds, name, given) => {
     if (outlined.test(name) && given.includes("%") && symbolic.size && kinds.some((kind) => /^(?:root|svg|g|a|use|switch)$/.test(kind))) refuse(`${name} in % around a <symbol>`);
   };
   const spreads = (name, kinds, selector) => {
-    if (selector ? kinds.some((kind) => !texts.test(kind)) : !texts.test(kinds[0])) everywhere.add(name);
+    const own = (kind) => texts.test(kind) || (name.startsWith("stroke") && drawn.test(kind));
+    if (selector ? !kinds.every(own) : !own(kinds[0])) everywhere.add(name);
     else if (selector) spread.push([name, selector.split(/[\s>+]+/).at(-1)]);
   };
   // How specific a selector of one element is, plus one, or 0 if it isn't for this element.
@@ -650,10 +654,15 @@ function supported(svg, handwritten, size) {
   // The <text> with a textLength this is in, and the colours its filter counts in.
   let stretched = false;
   let space;
-  // The width and height of the symbol this is in.
-  let box;
-  const shares = (key, given) => given?.replace(/[-+]?[\d.]+%/g, (part) => {
-    const [w, h] = box;
+  // The width and height of each <symbol> this is in, and of each <svg> in those.
+  const boxes = [];
+  // Whether something in a symbol has an outline in percent for what is in it.
+  let loose = false;
+  const sides = (element, around) => element.viewBox?.trim().split(/[\s,]+/).slice(2).map(Number) ?? ["width", "height"].map((side, i) => {
+    const [, n, unit] = /^\s*([\d.]+)(%|[a-z]*)\s*$/i.exec(element[side] ?? "100%") ?? [];
+    return unit === "%" ? (n / 100) * around[i] : n * (unit ? pixels[unit.toLowerCase()] : 1);
+  });
+  const shares = (key, given, [w, h]) => given?.replace(/[-+]?[\d.]+%/g, (part) => {
     if (!(w && h)) refuse("% in a <symbol> without a viewBox");
     return String((parseFloat(part) / 100) * (/^(?:d?x|x\d|cx|rx|width)$/.test(key) ? w : /^(?:d?y|y\d|cy|ry|height)$/.test(key) ? h : Math.hypot(w, h) / Math.SQRT2));
   });
@@ -668,7 +677,8 @@ function supported(svg, handwritten, size) {
         return "<style>" + encode(rules(parse(plain))) + "</style>";
       }
       if (!name) {
-        if (tag.startsWith("</s")) box = undefined;
+        if (tag.startsWith("</s")) boxes.pop();
+        if (!boxes.at(-1)) loose = false;
         return tag;
       }
       const root = !at;
@@ -679,7 +689,28 @@ function supported(svg, handwritten, size) {
       // A browser leaves out what needs an extension it lacks, as Illustrator writes for itself.
       if (/^(?:\w+:)?foreignObject$/.test(name) && !/^(?!.*(?:xhtml|MathML)).*\S/s.test(element.requiredExtensions ?? "")) refuse("foreignObject");
       const symbol = name === "use" && target(element);
-      if (name === "symbol") box = (element.viewBox ?? "").trim().split(/[\s,]+/).slice(2).map(Number);
+      const box = boxes.at(-1);
+      // What it holds and its outline take the size it gives them, and its place that of what is around.
+      const frame = name === "symbol" ? sides(element, []) : name === "svg" && box ? sides(element, box) : box;
+      if (/^(?:symbol|svg)$/.test(name) && !tag.endsWith("/>")) boxes.push(frame);
+      if (name === "svg" && box && loose) refuse("stroke-width in % around an <svg>");
+      const outline = (given) => {
+        if (given?.includes("%") && !drawn.test(name)) loose = true;
+        return shares("", given, frame);
+      };
+      // How much longer a shape is than it says. The renderer doesn't read that.
+      let longer = 1;
+      if (handwritten && element.pathLength !== undefined && drawn.test(name)) {
+        const dashed = nonzero.test(element["stroke-dasharray"] ?? "") || /stroke-dasharray\s*:[^;]*[1-9]/i.test(element.style ?? "");
+        const [r, x1, y1, x2, y2] = ["r", "x1", "y1", "x2", "y2"].map((key) => Number((element[key] ?? "0").replace(/px\s*$/i, "")));
+        if (dashed) longer = (name === "circle" ? 2 * Math.PI * r : name === "line" ? Math.hypot(x2 - x1, y2 - y1) : NaN) / Number(element.pathLength);
+        counted.push([element, dashed, longer]);
+      }
+      const dashes = (given) => {
+        if (longer === 1 || !given) return given;
+        if (!/^(?:[-+\d.,\se]|px|none)*$/.test(given)) longer = refuse("pathLength with stroke-dasharray");
+        return given.replace(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g, (n) => String(n * longer));
+      };
       if (name === "text") stretched = element.textLength !== undefined;
       else if (/^(?:tspan|textPath|a)$/.test(name) && within && (stretched || (name === "tspan" && element.textLength !== undefined && (anchored || svg.includes("lengthAdjust")))))
         refuse("textLength with <" + name + ">");
@@ -703,10 +734,13 @@ function supported(svg, handwritten, size) {
         if (!/^(?:white|black|red|lime|blue|yellow|aqua|cyan|magenta|fuchsia)$/i.test(shade) && !(inside && /^(?:#|rgb|hsl)/i.test(element["flood-color"]) && !/flood-color\s*:/.test(svg))) refuse("flood-color: " + shade.slice(0, 40));
       }
       let more = "";
-      // Without a size on <use>, a symbol's own counts.
-      if (symbol?.name === "symbol")
-        for (const side of ["width", "height"])
-          if (element[side] === undefined && symbol[side]) more += ` ${side}="${encode(symbol[side])}"`;
+      // Without a size on <use>, a symbol's own counts. Without any, it is all of the symbol around.
+      const sized = symbol?.name === "symbol" ? symbol : name === "svg" && box ? {} : undefined;
+      if (sized)
+        for (const side of ["width", "height"]) {
+          const given = sized[side] || (box?.[0] && box[1] ? "100%" : "");
+          if (element[side] === undefined && given) more += ` ${side}="${encode(box ? shares(side, given, box) : given)}"`;
+        }
       // Only lines and paths have markers, though a shape can inherit one.
       const unmarked = marked && /^(?:rect|circle|ellipse)$/.test(name) ? "marker-start:none;marker-mid:none;marker-end:none" : "";
       // It lets text inside take this over, unlike a browser.
@@ -722,7 +756,7 @@ function supported(svg, handwritten, size) {
         let next = given;
         check(is, key, given);
         if (spacing.test(key) && nonzero.test(given)) spreads(key, is);
-        if (!box) percent(is, key, given);
+        if (!frame || symbol?.name === "symbol") percent(is, key, given);
         if (key === "transform" && turns.test(given)) is.forEach((kind) => turned.add(kind));
         // Nothing is shown at this size, but the renderer reads it as no size.
         if ((/^(?:width|height)$/.test(key) && (/^(?:svg|fe\w+)$/.test(root ? "" : name) || symbol?.name === "symbol") && parseFloat(given) === 0) || (symbol?.name === "symbol" && given === "auto") ||
@@ -758,15 +792,24 @@ function supported(svg, handwritten, size) {
             return hex(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
           });
         // Of the symbol, where the renderer takes the whole picture.
-        if (box && (outlined.test(key) || name !== "symbol" && (geometry.has(key) || /^(?:d[xy]|[xy][12])$/.test(key)) && /^(?:rect|circle|ellipse|line|image|use|text|tspan|svg)$/.test(name))) next = shares(key, next);
-        if (box && key === "style") next = next.split(";").map((one) => (outlined.test(one.split(":")[0]) ? shares("", one) : one)).join(";");
+        if (frame && outlined.test(key)) next = outline(next);
+        else if (box && (geometry.has(key) || /^(?:d[xy]|[xy][12])$/.test(key)) && /^(?:rect|circle|ellipse|line|image|use|text|tspan|svg)$/.test(name)) next = shares(key, next, box);
+        if (frame && key === "style") next = next.split(";").map((one) => (outlined.test(one.split(":")[0]) ? outline(one) : one)).join(";");
+        if (key.startsWith("stroke-dash")) next = dashes(next);
+        if (key === "style") next = next.replace(/(stroke-dash\w+:)([^;]*)/g, (_, name, given) => name + dashes(given));
         if (next === undefined) return "";
         return next === given ? whole : key + equals + '"' + encode(next) + '"';
       }) + ">";
     },
   );
+  const reached = (name, element) => everywhere.has(name) || spread.some(([other, one]) => other === name && (/[^\w.#-]/.test(one) || weigh(one, element)));
   for (const name of ["letter-spacing", "word-spacing"])
-    if (fitted.some(([element, own]) => (own(name) ? nonzero.test(own(name)) : everywhere.has(name) || spread.some(([other, one]) => other === name && (/[^\w.#-]/.test(one) || weigh(one, element)))))) refuse("textLength with " + name);
+    if (fitted.some(([element, own]) => (own(name) ? nonzero.test(own(name)) : reached(name, element)))) refuse("textLength with " + name);
+  const offsets = new Set(elements.flatMap(([element]) => (/^[^%]*[1-9][^%]*$/.test(element.startOffset) ? [target(element)] : [])));
+  for (const [element, dashed, longer] of counted) {
+    if (reached("stroke-dasharray", element) || (dashed && (!(longer > 0 && longer < Infinity) || reached("stroke-dashoffset", element)))) refuse("pathLength with stroke-dasharray");
+    if (offsets.has(element)) refuse("pathLength with startOffset");
+  }
   if ([...boxed].some((kind) => turned.has(kind))) refuse("CSS transform-box");
   if ([...reversed].some((id) => starts.has(id))) refuse("auto-start-reverse at the start of a line");
   const { svg: written, wide } = spaced(result);
@@ -831,13 +874,17 @@ function layers(Resvg, drawing, functions) {
     const markup = one.slice(tag.length).split("</filter>")[0];
     // What the renderer lays out along the page, whichever way the shape is turned.
     const upright = /\sd[xy]="-?[\d.]*[1-9]|<fe(?:Turbulence|Tile|Image|DisplacementMap|ConvolveMatrix|DiffuseLighting|SpecularLighting)\b|<feFlood[^>]*flood-opacity="(?!0")/.test(markup);
-    return [attribute(tag, "id"), { tag, upright, blurs: markup.includes("stdDeviation") }];
+    // How far from a pixel it reads. These read anywhere in its region.
+    const reach = /<fe(?:Tile|Image|ConvolveMatrix)\b/.test(markup) ? Infinity :
+      [...markup.matchAll(/\s(stdDeviation|dx|dy|radius|scale)="([^"]*)"/g)].reduce((sum, [, name, given]) =>
+        sum + Math.max(...given.split(" ").map(Math.abs)) * ({ stdDeviation: 3, scale: 0.5 }[name] ?? 1), 0);
+    return [attribute(tag, "id"), { tag, upright, blurs: markup.includes("stdDeviation"), reach }];
   }));
   // Filters count the shapes in them without what other filters add: bare without outlines, and ink with them.
   const measured = [...filters.keys()].some((id) => !id.startsWith("~"));
   const inside = new Map();
   const found = { filtered: [], placed: [], tiles: [], unsupported: undefined };
-  const open = [{ shapes: "", bare: "", ink: "", matrix: [1, 0, 0, 1, 0, 0] }];
+  const open = [{ shapes: "", bare: "", ink: "", matrix: [1, 0, 0, 1, 0, 0], reads: [0, 0] }];
   for (const [tag, end, name] of text.matchAll(/<(\/?)(g|mask|pattern|path|image|clipPath)\b(?:"[^"]*"|[^">])*>/g)) {
     const around = open.at(-1);
     if (!end) {
@@ -859,12 +906,16 @@ function layers(Resvg, drawing, functions) {
         const [a, b, c, d, e, f] = around.matrix;
         const own = (attribute(tag, "transform") ?? "").match(/-?[\d.]+(?:e[-+]?\d+)?/g)?.map(Number) ?? [1, 0, 0, 1, 0, 0];
         const [p, q, r, s, t, u] = own;
-        open.push({ tag, own, shapes: "", bare: "", ink: "", matrix: [a * p + c * q, b * p + d * q, a * r + c * s, b * r + d * s, a * t + c * u + e, b * t + d * u + f] });
+        const matrix = [a * p + c * q, b * p + d * q, a * r + c * s, b * r + d * s, a * t + c * u + e, b * t + d * u + f];
+        // How far past the picture its filter and those around it read, together.
+        const reads = around.reads.map((sum, i) =>
+          links(tag, "filter").reduce((sum, id) => sum + (filters.get(id)?.reach ?? 0) * Math.hypot(matrix[i], matrix[i + 2]), sum));
+        open.push({ tag, own, shapes: "", bare: "", ink: "", matrix, reads });
       }
       continue;
     }
     if (name === "path" || name === "image") continue;
-    const { tag: start, own, matrix, first, ...held } = open.pop();
+    const { tag: start, own, matrix, reads, first, ...held } = open.pop();
     if (name === "clipPath") continue;
     if (name !== "g") {
       const turn = (attribute(start, "patternTransform") ?? "").match(/-?[\d.]+(?:e[-+]?\d+)?/g)?.map(Number) ?? [1, 0, 0, 1];
@@ -913,7 +964,7 @@ function layers(Resvg, drawing, functions) {
         const [a, b, c, d, e, f] = matrix;
         const corners = [0, 2].flatMap((i) => [1, 3].map((k) => [a * box[i] + c * box[k] + e, b * box[i] + d * box[k] + f]));
         const sides = [0, 1].map((i) => corners.map((corner) => corner[i]));
-        found.placed.push({ holds, from: sides.map((side) => Math.min(...side)), to: sides.map((side) => Math.max(...side)) });
+        found.placed.push({ holds, reads, from: sides.map((side) => Math.min(...side)), to: sides.map((side) => Math.max(...side)) });
       }
     }
     const parent = open.at(-1);
@@ -941,10 +992,13 @@ function reaching(Resvg, svg, font, functions, whole, { start, seen, unit }) {
   let named = svg;
   if (!whole)
     named = svg.replace(tags, (tag, type, css, name, attributes) => {
+      // Only what had an ID before may match a rule for those.
+      if (css !== undefined) return tag.replace(/\[id\]/g, "[had-id]");
       if (!name) return tag;
-      const id = read(name, attributes).id ?? "~e" + ids.size;
+      const given = read(name, attributes).id;
+      const id = given ?? "~e" + ids.size;
       ids.set(id, (ids.get(id) ?? 0) + 1);
-      return /\sid\s*=/.test(attributes) ? tag : `<${name} id="${id}"${attributes}>`;
+      return `<${name} ${given === undefined ? `id="${id}"` : 'had-id=""'}${attributes}>`;
     });
   const all = [-1e5, -1e5, 1e5, 1e5];
   const drawing = new Resvg(finish(named, [...functions.keys()].map((id) => define(id, id, all, [1, 0, 0, 1])).join("")), { font });
@@ -1007,11 +1061,13 @@ function room({ placed, tiles }, { start, seen, uneven }, width, height) {
   const [before, after] = [[0, 0], [0, 0]];
   const full = [width, height].map((side, i) => {
     let [past, last] = [0, side];
-    for (const { holds, from, to } of placed) {
+    for (const { holds, reads, from, to } of placed) {
       const [first, end] = [from[i], to[i]].map((at) => (at - start[i]) * pixel);
       if (holds) before[i] = Math.max(before[i], -first);
-      past = Math.max(past, -end);
-      last = Math.max(last, first);
+      // What a filter reads outside the picture must be there too.
+      const reach = reads[i] * pixel;
+      past = Math.max(past, -end, Math.min(-first, reach));
+      last = Math.max(last, first, Math.min(end, side + reach));
       after[i] = Math.max(after[i], end);
     }
     for (const tile of tiles) before[i] = Math.max(before[i], tile[i] * pixel);
@@ -1055,20 +1111,20 @@ function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css
   if (!used && Object.keys(css).length) return { css };
   if (unsupported || unread) return { unsupported: unsupported || unread };
   const shown = view(top, size !== undefined);
-  let svg = flat;
+  // Before the filters, because a shadow turns with it.
+  let svg = turn ? flat.replace("<svg", () => "<svg" + turn) : flat;
   if (functions.size) {
-    const { svg: larger, turned } = reaching(Resvg, flat, font, functions, whole, shown);
+    const { svg: larger, turned } = reaching(Resvg, svg, font, functions, whole, shown);
     if (turned) return { unsupported: "drop-shadow() on a <use> that is turned" };
     svg = larger;
   }
   if (turn) {
     // A browser cuts it off at its edges before turning it.
-    const drawing = new Resvg(svg, { font });
+    const drawing = new Resvg(svg.replace(turn, ""), { font });
     const box = drawing.getBBox();
     const outside = box && (box.x < -2 || box.y < -2 || box.x + box.width > drawing.width + 2 || box.y + box.height > drawing.height + 2);
     drawing.free();
     if (outside) return { unsupported: "transform on <svg>" };
-    svg = svg.replace("<svg", () => "<svg" + turn);
   }
   const least = width / 2;
   let extent;

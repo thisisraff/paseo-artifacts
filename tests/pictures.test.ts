@@ -358,6 +358,12 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('transform="scale(-1 1)" filter="url(#f)"', "", '<filter id="f"><feOffset dx="4"/></filter>'), "url(#f) on a turned or mirrored shape"],
     [shape("", "", '<filter id="f"><feGaussianBlur stdDeviation="2"/></filter><path d="M9 20L80 22" stroke="red" stroke-width="20" filter="url(#f)"/>'), "url(#f) on a shape larger than the filter"],
     [shape("", ".a{filter:drop-shadow(9px 0 0 red)}", '<symbol id="s"><rect class="a" width="9" height="9"/></symbol><use href="#s"/><use href="#s" transform="rotate(90)"/>'), "drop-shadow() on a <use> that is turned"],
+    // How long other shapes are isn't known.
+    ...[["", '<path d="M0 0h9v9" pathLength="1" stroke-dasharray="1"/>'], [".a{stroke-dasharray:1}", '<circle class="a" r="9" pathLength="1"/>'], ["", '<g style="stroke-dasharray:1"><path d="M0 0h9v9" pathLength="1"/></g>'],
+      ["", '<circle r="9%" pathLength="1" stroke-dasharray="1"/>'], ["", '<circle r="9" pathLength="0" stroke-dasharray="1"/>']].map(([css, more]): [string, string] => [shape("", css, more), "pathLength with stroke-dasharray"]),
+    [shape("", "", '<path id="p" d="M0 9h80" pathLength="10"/><text><textPath href="#p" startOffset="5">A</textPath></text>'), "pathLength with startOffset"],
+    [shape("", "", '<symbol id="s" viewBox="0 0 9 9"><svg width="5em" height="9"><rect width="50%" height="9"/></svg></symbol>'), "% in a <symbol> without a viewBox"],
+    [shape("", "", '<symbol id="s" viewBox="0 0 90 90"><g stroke-width="5%"><svg viewBox="0 0 9 9"><path d="M0 0h9"/></svg></g></symbol>'), "stroke-width in % around an <svg>"],
     // The background isn't part of what these change.
     ...["opacity:0.5", "filter:blur(2px)", "mask:url(#m)", "clip-path:url(#c)", "visibility:hidden"].flatMap((style): [string, string][] => {
       const [name, given] = style.split(":");
@@ -491,6 +497,43 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
     // Turning around its own box changes nothing if nothing turns.
     [rect('style="transform-box:fill-box;transform:translate(4px, 2px)"'), rect('transform="translate(4 2)"')],
   );
+  // A percentage is of the <svg> or symbol right around it.
+  const nested = (frame: string, inner: string) =>
+    `<svg viewBox="0 0 200 100"><symbol id="s" viewBox="0 0 100 100">${frame}${inner}</svg><rect x="50%" width="10%" height="10%"/></symbol><use href="#s" width="100" height="100"/></svg>`;
+  const dot = '<circle cx="50%" cy="50%" r="4"/><path d="M0 0h9" stroke="red" stroke-width="10%"/>';
+  const after = '<path d="M50 0h10v10h-10z"/>';
+  const placed = (at: string, inner: string) => `<svg viewBox="0 0 200 100"><g transform="${at}">${inner}</g>${after}</svg>`;
+  pairs.push(
+    [nested('<svg viewBox="0 0 20 20">', dot), placed("scale(5)", '<circle cx="10" cy="10" r="4"/><path d="M0 0h9" stroke="red" stroke-width="2"/>')],
+    [nested('<svg x="10%" y="10%" width="40%" height="30">', '<rect width="50%" height="50%"/>'), placed("translate(10 10)", '<path d="M0 0h20v15h-20z"/>')],
+    [nested("<svg>", '<rect width="50%" height="25%"/>'), placed("scale(1)", '<path d="M0 0h50v25h-50z"/>')],
+    [nested('<svg viewBox="0 0 20 20">', '<svg viewBox="0 0 10 10" width="50%" height="50%"><rect width="50%" height="50%"/></svg><rect x="50%" width="10%" height="10%"/>'), placed("scale(5)", '<path d="M0 0h5v5h-5zM10 0h2v2h-2z"/>')],
+  );
+  // An ID the drawing needs doesn't make a rule for elements with an ID fit.
+  for (const filter of ["blur(2px)", "drop-shadow(0 2px 1px red)"])
+    for (const rule of ["path[id]", "[id]", "g > path[id]"]) {
+      const picture = (css: string) => `<svg viewBox="0 0 90 40"><style>${css}</style><circle cx="70" cy="20" r="9" style="filter:${filter}"/><g><path d="M0 0h20v20h-20z" fill="blue"/><path id="own" d="M20 20h20v20h-20z" fill="blue"/></g></svg>`;
+      pairs.push([picture(rule + "{fill:red;stroke:red;stroke-width:6}"), picture("#own{fill:red;stroke:red;stroke-width:6}")]);
+    }
+  // pathLength changes only dashes, and of a circle or line by a known length.
+  const round = 2 * Math.PI * 15;
+  const ring = (attributes: string, css = "") => `<svg viewBox="0 0 90 40"><style>${css}</style><circle cx="45" cy="20" r="15" fill="none" stroke="red" stroke-width="5" ${attributes}/></svg>`;
+  const dashed = `stroke-dasharray="${0.7 * round} ${0.3 * round}" stroke-dashoffset="${0.25 * round}"`;
+  pairs.push(
+    [ring('pathLength="100"'), ring("")],
+    [ring('pathLength="100" stroke-dasharray="none"'), ring("")],
+    [ring('pathLength="100"', ".other{stroke-dasharray:4}"), ring("")],
+    [ring('pathLength="100" stroke-dasharray="70 30" stroke-dashoffset="25"'), ring(dashed)],
+    [ring('style="stroke-dasharray:70px, 30px;stroke-dashoffset:25" pathLength="100"'), ring(dashed)],
+    [line('pathLength="1"'), line("")],
+    ['<svg viewBox="0 0 90 40"><line x1="10" y1="5" x2="40" y2="35" stroke="red" pathLength="3" stroke-dasharray="1"/></svg>', `<svg viewBox="0 0 90 40"><line x1="10" y1="5" x2="40" y2="35" stroke="red" stroke-dasharray="${Math.hypot(30, 30) / 3}"/></svg>`],
+  );
+  // A shadow turns with the whole picture too.
+  for (const [turn, x, y] of [["rotate(90)", -4, 9], ["rotate(180)", -9, -4], ["scale(-1 1)", -9, 4]] as const)
+    pairs.push([
+      `<svg viewBox="0 0 90 90" transform="${turn}"><rect x="35" y="35" width="20" height="20" style="filter:drop-shadow(9px 4px 0 red)"/></svg>`,
+      `<svg viewBox="0 0 90 90"><rect x="35" y="35" width="20" height="20" style="filter:drop-shadow(${x}px ${y}px 0 red)"/></svg>`,
+    ]);
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
   // White can't show that the background isn't part of the opacity.
@@ -574,6 +617,25 @@ test("a layer inside another is drawn whole, however far outside the picture the
   assert.deepEqual(await drawPicture("layers", picture('<g clip-path="url(#c)">', "</g>", '<rect x="-90000" y="-90000" width="9" height="9"/>')), {
     reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: shapes too far outside the picture",
   });
+});
+
+test("a filter inside another layer reads as far past every edge of the picture", async () => {
+  const filters = '<clipPath id="c"><rect width="200" height="200"/></clipPath><filter id="blur" x="-2" y="-2" width="5" height="5"><feGaussianBlur stdDeviation="30"/></filter>' +
+    ["100 0", "-100 0", "0 100", "0 -100"].map((by, i) => `<filter id="move${i}" x="-4" y="-4" width="9" height="9"><feOffset dx="${by.split(" ")[0]}" dy="${by.split(" ")[1]}"/></filter>`).join("");
+  const draw = async (shapes: string) => {
+    const drawn = await drawPicture("edges", svg(`<svg viewBox="0 0 200 200">${filters}${shapes}</svg>`));
+    assert.ok("png" in drawn, shapes + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  // Left, right, top and bottom.
+  for (const [i, [x, y, by]] of ([[-50, 80, "100px 0"], [210, 80, "-100px 0"], [80, -50, "0 100px"], [80, 210, "0 -100px"]] as const).entries())
+    for (const filter of ["url(#blur)", "blur(30px)", `url(#move${i})`, `drop-shadow(${by} 0 red)`, `drop-shadow(${by} 9px red) blur(2px)`]) {
+      const shape = `<g style="filter:${filter}"><rect x="${x}" y="${y}" width="40" height="40" fill="#07c"/></g>`;
+      const plain = await draw(shape);
+      assert.notEqual(plain, await draw(""), filter);
+      for (const far of ["", '<rect x="-390" y="-300" width="9" height="9"/>', '<rect x="600" y="500" width="9" height="9"/>'])
+        assert.equal(await draw(`<g clip-path="url(#c)">${far}${shape}</g>`), plain, filter + i + far);
+    }
 });
 
 test("a picture whose size can't be read is never cropped without a word", async () => {
