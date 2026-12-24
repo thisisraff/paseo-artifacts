@@ -611,7 +611,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
   useEffect(() => {
     if (shown === false && playback.playing) {
       if (livePreview) playback.leave(() => setHistory([]), false);
-      else playback.stop();
+      else playback.stop(false);
     }
   }, [shown, playback.playing, livePreview]);
   // oxlint-enable react-hooks/exhaustive-deps

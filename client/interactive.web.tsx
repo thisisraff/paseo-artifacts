@@ -108,7 +108,11 @@ export function usePlayback(
   };
   const playing = phase === "starting" || phase === "running" || phase === "stopping";
   // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
-  const stop = useCallback(() => set((old) => (old === "running" ? "stopping" : "stopped")), []);
+  const stop = useCallback(
+    (press = true) =>
+      set((old) => (old === "running" || (old === "stopping" && !press) ? "stopping" : "stopped")),
+    [],
+  );
   // The same wait on the way out of Preview. A second press leaves at once.
   const leaving = useRef<() => void>(undefined);
   const leave = (go: () => void, press = true) => {
@@ -173,7 +177,7 @@ export function usePlayback(
         </button>
       )}
       {playing ? (
-        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? stop}>
+        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? (() => stop())}>
           {small ? <Icon name="Square" size={14} color={c.foreground} /> : "Stop"}
         </button>
       ) : (

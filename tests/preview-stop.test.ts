@@ -232,6 +232,31 @@ test("going to another screen, or hiding the tab, waits too", async (t) => {
   assert.equal(hidden.showing(), undefined, "a hidden tab starts no other screen");
 });
 
+test("hiding the tab during an inline Stop keeps waiting, and a second Stop doesn't", async (t) => {
+  const inline = () => {
+    const view = preview(t, []);
+    assert.equal(view.showing(), "week");
+    return view;
+  };
+  const stopped = inline();
+  stopped.ways.Stop();
+  stopped.hide();
+  assert.equal(stopped.showing(), "week", "hiding isn't a second press");
+  await stopped.settle();
+  assert.equal(stopped.showing(), undefined);
+
+  const running = inline();
+  running.hide();
+  assert.equal(running.showing(), "week");
+  await running.settle();
+  assert.equal(running.showing(), undefined, "hiding a running board stops it");
+
+  const twice = inline();
+  twice.ways.Stop();
+  twice.ways.Stop();
+  assert.equal(twice.showing(), undefined);
+});
+
 test("leaving still happens when the page fails or is updated during the wait, and Restart cancels it", async (t) => {
   for (const event of ["error", "update"] as const) {
     const view = preview(t);
