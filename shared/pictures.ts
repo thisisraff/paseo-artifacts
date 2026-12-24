@@ -52,18 +52,21 @@ export type Part = { text: string; picture?: Picture; over?: boolean };
 // list item or quote it is in, and what follows continues below it with its own numbers.
 function split(tokens: Token[]): Part[] {
   const parts: Part[] = [];
-  // The last piece ends in a nested list, which the next item of the outer list would join.
+  // The last piece ends in a nested list, which a later item or list outside it would join.
   let nested = false;
-  const add = (part: Part, item = false) => {
+  const add = (part: Part, list = false) => {
     const last = parts.at(-1);
-    if (last && !last.picture && !part.picture && !(item && nested)) last.text += part.text;
+    if (last && !last.picture && !part.picture && !(list && nested)) last.text += part.text;
     else if (part.picture || part.text.trim()) parts.push(part);
-    nested = false;
+    if (part.picture || part.text.trim()) nested = false;
   };
   for (const token of tokens as MarkedToken[]) {
     const kind = pictureKind(token);
     if (kind) add({ text: token.raw, picture: { kind, source: (token as Tokens.Code).text } });
-    else if (token.type === "def") continue;
+    else if (token.type === "def") {
+      // Its links are defined at the end of each piece. Here an empty one keeps the lists around it apart.
+      if (parts.length && !parts.at(-1)!.picture) add({ text: "\n[//]: #\n\n" });
+    }
     else if (token.type === "blockquote" && blocks([token]).length)
       split(token.tokens).forEach((part, i) => {
         // Blank lines are quoted too, or each would start another quote and another list.
@@ -87,7 +90,7 @@ function split(tokens: Token[]): Part[] {
         });
         nested = item.tokens.filter((t) => t.type !== "space" && t.type !== "def").at(-1)?.type === "list";
       });
-    else add({ text: token.raw });
+    else add({ text: token.raw }, token.type === "list");
   }
   return parts;
 }

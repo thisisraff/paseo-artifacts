@@ -89,6 +89,11 @@ test("a picture in a list leaves Preview the same numbers as Word", async () => 
     [`1. A\n${pic("   ")}\n   1. B\n   1. C\n\n1. D\n`, ["1 A", "1 B", "2 C", "2 D"]],
     [`1. A\n   1. B\n      1. C\n${pic("         ")}      1. D\n   1. E\n1. F\n`, ["1 A", "1 B", "1 C", "2 D", "2 E", "2 F"]],
     [`- A\n  1. B\n${pic("     ")}  1. C\n- D\n  1. E\n`, ["1 B", "2 C", "1 E"]],
+    // Nor is it the start of a new list below it.
+    [`- Setup\n${pic("  ")}\n  1. a\n  2. b\n\n1. c\n2. d\n`, ["1 a", "2 b", "1 c", "2 d"]],
+    [`1. Install\n   - Mac\n${pic("     ")}\n     1. a\n     2. b\n\n   1. c\n`, ["1 Install", "1 a", "2 b", "1 c"]],
+    // A link definition between two lists keeps them apart.
+    [`1. A\n${pic("   ")}1. B\n\n[r]: https://example.org\n\n1. C\n`, ["1 A", "2 B", "1 C"]],
     [`- A\n${pic("  ")}- B\n`, []],
     [`> 1. A\n>\n> 1. B\n${pic("> ").replace("\n", ">\n")}>\n> 1. C\n>\n> 1. D\n`, ["1 A", "2 B", "1 C", "2 D"]],
     [`1. [ ] A\n${pic("   ")}1. [x] B\n`, ["1 A", "2 B"]],
