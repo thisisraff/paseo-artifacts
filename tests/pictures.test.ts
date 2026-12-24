@@ -273,6 +273,26 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('filter="url(#none)"'), "filter: url(#none)"],
     [shape('style="mix-blend-mode:plus-lighter"'), "mix-blend-mode: plus-lighter"],
     [shape('stroke-dasharray="5 foo"'), "stroke-dasharray: 5 foo"],
+    // A state inside :not() or :is() doesn't make a rule one for interaction.
+    [shape("", "rect:not(:hover){fill:blue}"), "the selector rect:not(:hover)"],
+    [shape("", ":is(rect, rect:hover){fill:blue}"), "the selector :is(rect, rect:hover)"],
+    // The checks don't reach into another SVG.
+    [shape("", "", `<image width="9" height="9" href="data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9" fill="var(--a)"/></svg>').toString("base64")}"/>`), "image/svg+xml images"],
+    [shape("", "", '<image width="9" href="data:image/png;base64,AA"/>'), "<image> without a height"],
+    // An inner <svg> would get these twice, and a symbol not at all.
+    [shape("", "", '<svg transform="rotate(9)"/>'), "transform on <svg>"],
+    [shape("", "", '<svg style="transform:rotate(9deg)"/>'), "transform on <svg>"],
+    [shape("", ".a{transform:rotate(9deg)}", '<svg class="a"/>'), "transform on <svg>"],
+    [shape("", "", '<svg opacity=".5"/>'), "opacity on <svg>"],
+    [shape("", "", '<svg width="0"/>'), 'width="0"'],
+    [shape("", "", '<symbol id="s" transform="scale(2)"/>'), "transform on <symbol>"],
+    // On the whole picture, only what turns around its middle.
+    [shape("", "svg{transform:scale(.5)}"), "transform on <svg>"],
+    ['<svg viewBox="0 0 90 40" transform="translate(5 5)"/>', "transform on <svg>"],
+    ['<svg viewBox="0 0 90 40" transform="rotate(9)"><rect width="200" height="9"/></svg>', "transform on <svg>"],
+    ['<svg viewBox="0 0 90 40" transform="scale(-1 1)" style="background:red"/>', "transform on <svg>"],
+    [shape('style="mask:url(#m) no-repeat"', "", '<mask id="m"/>'), "mask: url(#m) no-repeat"],
+    [shape("", "", '<text><textPath path="M0 9h9">A</textPath></text>'), "path on <textPath>"],
     [shape("", "", '<marker id="m" orient="auto-start-reverse"/><path d="M0 0h9" style="marker:url(#m)"/>'), "auto-start-reverse at the start of a line"],
   ];
   for (const [source, feature] of refused)
@@ -292,7 +312,7 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   const more = '><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><clipPath id="c"><circle cx="20" cy="20" r="9"/></clipPath><filter id="f"><feOffset dx="9"/></filter><g/';
   const line = (attributes: string, orient = "auto") =>
     `<svg viewBox="0 0 90 40"><marker id="m" orient="${orient}" refX="2" refY="2"><path d="M0 0L4 2L0 4z"/></marker><path d="M10 9L40 30L70 9" fill="none" stroke="red" ${attributes}/></svg>`;
-  const text = (attributes: string) => `<svg viewBox="0 0 90 40"><text x="5" y="30" ${attributes}>Plan</text></svg>`;
+  const text = (attributes: string, words = "Plan") => `<svg viewBox="0 0 90 40"><text ${/\bx=/.test(attributes) ? "" : 'x="5"'} y="30" ${attributes}>${words}</text></svg>`;
   const pairs: [string, string][] = [
     [rect('fill="rgb(255 0 0 / .4)"'), rect('fill="#ff000066"')],
     [rect('fill="hsl(120deg 100% 50% / 40%)"'), rect('fill="#00ff0066"')],
@@ -319,6 +339,42 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
     [`<svg viewBox="0 0 90 40"><g stroke-linecap="round"><path d="M20 20h40" stroke="red" stroke-width="20" stroke-linecap="foo"/></g></svg>`,
       `<svg viewBox="0 0 90 40"><path d="M20 20h40" stroke="red" stroke-width="20" stroke-linecap="round"/></svg>`],
     [`<svg viewBox="0 0 90 40"><g fill="red"><rect width="9" height="9" fill=""/></g></svg>`, `<svg viewBox="0 0 90 40"><rect width="9" height="9" fill="red"/></svg>`],
+    // A space that opens an element after text counts, unless the text ends there or has one already.
+    ...[
+      ['Total:<tspan font-weight="bold"> 42</tspan>', 'Total:<tspan font-weight="bold">&#160;42</tspan>'],
+      ['Total:<tspan fill="red">\n  42</tspan> kg', 'Total:<tspan fill="red">&#160;42</tspan> kg'],
+      ["A<tspan> </tspan>42", "A&#160;42"],
+      ["A<tspan> </tspan> 42", "A&#160;42"],
+      ["A<tspan>B<tspan> C</tspan></tspan>", "AB&#160;C"],
+      ['See<a href="#x"> this</a>', "See&#160;this"],
+      ["A<tspan><!-- --><![CDATA[ <B]]></tspan>", "A&#160;&lt;B"],
+      ["A <tspan> B</tspan>", "A <tspan>B</tspan>"],
+      ["<tspan> A</tspan>", "A"],
+      ["A<tspan> </tspan>", "A"],
+    ].flatMap(([given, plain]) => ["", 'text-anchor="end" x="80"'].map((at): [string, string] => [text(at, given), text(at, plain)])),
+    // Only text keeps its spaces.
+    [text("", "A  B").replace("<svg", '<svg xml:space="preserve"'), text("", "A B")],
+    ...["rotate(180)", "matrix(-1, 0, 0, 1, 0, 0)", "scale(.5) rotate(20)"].flatMap((turn): [string, string][] => {
+      const plain = `<svg viewBox="10 0 90 40"><g transform="translate(55 20) ${turn} translate(-55 -20)"><path d="M20 5h30v9z"/></g></svg>`;
+      const root = (attributes: string) => `<svg viewBox="10 0 90 40" ${attributes}><path d="M20 5h30v9z"/></svg>`;
+      return [[root(`transform="${turn}"`), plain], [root(`style="transform:${turn.replace(/(\d)\)$/, turn.startsWith("m") ? "$1)" : "$1deg)")}"`), plain]];
+    }),
+    // A reference to something else than a paint, clip or mask is skipped.
+    [rect('fill="url(#c) red"', "", more), rect('fill="red"', "", more)],
+    [rect('stroke="red" fill="url(#c)"', "", more), rect('stroke="red" fill="none"', "", more)],
+    [rect('clip-path="url(#g)" mask="url(#g)" filter="url(#g)"', "", more), rect("", "", more)],
+    // Lines and paths have markers, other shapes don't.
+    [`<svg viewBox="0 0 90 40"><marker id="m"><path d="M0 0h9v9z"/></marker><g marker-start="url(#m)"><rect x="9" y="9" width="9" height="9" style="fill:red"/><circle cx="40" cy="20" r="9"/><ellipse cx="60" cy="20" rx="9" ry="5"/></g></svg>`,
+      `<svg viewBox="0 0 90 40"><rect x="9" y="9" width="9" height="9" fill="red"/><circle cx="40" cy="20" r="9"/><ellipse cx="60" cy="20" rx="9" ry="5"/></svg>`],
+    [text('style="font-variant-numeric:tabular-nums"', "1171"), text("", "1171")],
+    [text('style="font-variant:tabular-nums"', "1171"), text("", "1171")],
+    [rect("", "@media (prefers-reduced-motion: no-preference) { rect { fill: blue; animation: a 1s } }"), rect('fill="blue"')],
+    // A symbol's own size counts where <use> gives none.
+    ['<svg viewBox="0 0 90 40"><symbol id="s" viewBox="0 0 9 9" width="30" height="20"><path d="M0 0h9v9z"/></symbol><use href="#s"/></svg>',
+      '<svg viewBox="0 0 90 40"><symbol id="s" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></symbol><use href="#s" width="30" height="20"/></svg>'],
+    // What diagrams.net and Illustrator write around their fallbacks.
+    ['<svg viewBox="0 0 90 40"><switch><g requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"/><text y="20">No</text></switch></svg>', '<svg viewBox="0 0 90 40"/>'],
+    ['<svg viewBox="0 0 90 40"><switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><path d="M0 0h9v9z"/></switch></svg>', '<svg viewBox="0 0 90 40"><path d="M0 0h9v9z"/></svg>'],
   ];
   for (const [given, plain] of pairs) assert.equal(await draw(given), await draw(plain), given);
   assert.notEqual(await draw(rect("", "", ' style="background:#0f172a"')), await draw(rect("")));
@@ -335,7 +391,7 @@ test("a picture whose size can't be read is never cropped without a word", async
     assert.deepEqual(await drawPicture("sized", at(350, `width="25${unit}" height="400"`)), reason(`width="25${unit}"`));
     assert.ok("png" in (await drawPicture("sized", at(350, `width="25${unit}" height="25${unit}" viewBox="0 0 400 400"`))), unit);
   }
-  for (const [root, what] of [['width="100%"', 'width="100%"'], ['width="4e2" height="4e2"', 'width="4e2"'], ['style="width:400px"', "CSS width"]]) {
+  for (const [root, what] of [['width="100%"', 'width="100%"'], ['style="width:100%"', "CSS width"]]) {
     assert.deepEqual(await drawPicture("sized", at(350, root)), reason(what));
     assert.ok("png" in (await drawPicture("sized", at(50, root))), root);
   }
@@ -344,6 +400,31 @@ test("a picture whose size can't be read is never cropped without a word", async
     '<rect width="100%" height="100%" stroke="red" stroke-width="4"/>', '<path d="M0 75H299" stroke="red" stroke-width="20"/>',
     '<clipPath id="c"><rect width="9" height="9"/></clipPath><rect width="900" height="900" clip-path="url(#c)"/>',
   ]) assert.ok("png" in (await drawPicture("sized", svg(`<svg width="100%">${shape}</svg>`))), shape);
+});
+
+test("a picture has the size its CSS gives it, and one that can't be read is named", async () => {
+  const shapes = '<circle cx="50%" cy="35%" r="20" fill="red"/><circle cx="50%" cy="65%" r="20" fill="blue"/>';
+  const draw = (root: string, css = "") => drawPicture("css size", svg(`<svg ${root}><style>${css}</style>${shapes}</svg>`));
+  const square = await draw('width="400" height="400"');
+  assert.ok("png" in square && square.width === 400 && square.height === 400);
+  for (const [root, css] of [
+    ['style="width:400px;height:400px"'], ['style="width:300pt;height:25pc"'], ['style="width:400;height:4E2PX"'], ['width="4e2" height="400PX"'],
+    ["", "svg{width:400px;height:400px}"], ['id="a" class="b"', "#a{width:400px}.b{width:9px;height:400px}svg{height:9px}"],
+    ['style="width:9px;height:400px"', "svg{width:400px!important}"], ['width="400" height="400" style="max-width:100%;height:auto"'],
+    ['width="400" height="400" style="max-width:600px"'],
+  ]) assert.deepEqual(await draw(root, css), square, root + css);
+  // One side says nothing about the other without a viewBox, and sets it with one.
+  for (const [root, width, height] of [
+    ['width="400"', 400, 150], ['style="height:400px"', 300, 400], ['style="width:400px" viewBox="0 0 80 20"', 400, 100],
+    ['style="width:20em" viewBox="0 0 80 20"', 80, 20],
+  ] as const) {
+    const drawn = await draw(root);
+    assert.deepEqual("png" in drawn && [drawn.width, drawn.height], [width, height], root);
+  }
+  for (const [root, what] of [
+    ['style="width:20em"', "CSS width: 20em without a viewBox"], ['style="height:calc(1px + 9px)"', "CSS height: calc(1px + 9px) without a viewBox"],
+    ['width="400" style="max-width:100px"', "CSS max-width without a viewBox"], ['style="width:0" viewBox="0 0 9 9"', "CSS width: 0"], ['height="0"', 'height="0"'],
+  ]) assert.deepEqual(await draw(root), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what });
 });
 
 test("checking hostile CSS takes time in proportion to its size", async () => {

@@ -80,16 +80,19 @@ Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and th
 
 The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
-- HTML inside `<foreignObject>`.
+- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`.
 - CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
 - Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours.
 - Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
 - References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
 - System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
 - Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
-- Without a `viewBox`, a `width` or `height` in units such as `em` or `vw`. One in percent, or set in CSS, is named only if something would be cut off.
-- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes set in CSS.
-- Selectors such as `:root`, `:nth-child()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` on a `<symbol>`. Put them on a `<g>` around it.
+- A `transform` on the whole picture that moves it, is set in a style sheet, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
+- `<textPath>` with its own `path` or on the right side.
+- A `width` or `height` of 0. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, and sizes of shapes set in CSS.
+- Selectors such as `:root`, `:nth-child()`, `:not()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps and `paint-order` on text.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, common symbols such as ✓ and ★, and emoji.
 

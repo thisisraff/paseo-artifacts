@@ -66,7 +66,7 @@ const presentation = words(
 );
 const lengths = words("x y x1 y1 x2 y2 width height r rx ry cx cy fx fy fr dx dy offset startOffset textLength markerWidth markerHeight refX refY pathLength");
 // Without effect in an SVG picture, or only on its size, movement or outer edge.
-const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline|color-scheme|print-color|forced-color|transform-box|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align)/;
+const idle = /^(?:--|-|cursor$|pointer-|user-select|transition|animation|will-change|margin|m(?:ax|in)-|position$|top$|left$|right$|bottom$|z-index|line-height|text-align$|border-radius|box-|outline|color-scheme|print-color|forced-color|transform-box|touch-action|font-(?:feature|optical|smooth|synthesis|display|language)|text-size-adjust|content$|font-variant-numeric$|flex|gap$|align-(?:items|content|self)|justify-|float|word-break|overflow-(?:wrap|x|y|anchor)|tab-size|hyphens|quotes|contain|object-|aspect-ratio|scroll|resize|appearance|vertical-align)/;
 // Of these, a shape takes only a width and height, and the whole picture only a border and padding.
 const outer = /^(?:background|border|padding|width$|height$)/;
 // Here 0, auto and none replace what the attribute says.
@@ -97,7 +97,7 @@ const colours = words(
 
 // Values it reads past.
 const ignored = {
-  "vector-effect": /^non/i, "white-space": /^(?:pre|break)/i, "font-variant": /^(?!normal)/i, "font-weight": /^lighter/i,
+  "vector-effect": /^non/i, "white-space": /^(?:pre|break)/i, "font-variant": /^(?!normal|[a-z]+-nums$)/i, "font-weight": /^lighter/i,
   "paint-order": /^(?!normal|fill)/i, "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
   direction: /^rtl/i, fr: /[1-9]/, pathLength: /./, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
   "letter-spacing": /%/, "word-spacing": /%/, "stroke-width": /^-/, "font-size": /^-/, "stroke-dasharray": /,\s*,|;|[\s,][a-z]/i,
@@ -163,14 +163,74 @@ function parse(css) {
 const decode = (text) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, x, d, name) =>
     name ? { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name] : String.fromCodePoint(x ? parseInt(x, 16) : +d));
+// Comments, style sheets with their type and CSS, CDATA, and opening tags with their name and attributes.
+const tags = /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+const read = (name, attributes) => ({
+  ...Object.fromEntries([...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, key, given]) => [key, decode(given.slice(1, -1))])),
+  name,
+});
 const encode = (text) => text.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
+// The renderer drops a space that opens a <tspan> or link after text. It keeps one that doesn't break.
+function spaced(svg) {
+  const parts = svg.match(/<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<(?:"[^"]*"|'[^']*'|[^>"'])*>|[^<]+/g) ?? [];
+  // Inside a <text>: its open elements, and the character before with how deep it is.
+  const open = [];
+  let [before, deep] = ["", 0];
+  // A space counts only once text follows it, and so does leaving out the spaces after it.
+  let held = [];
+  parts.forEach((part, i) => {
+    const [, end, name] = /^<(\/?)([\w:.-]+)/.exec(part) ?? [];
+    if (name) {
+      if (end) open.pop();
+      else if ((open.length || name === "text") && !part.endsWith("/>")) {
+        if (!open.length) [before, held] = ["", []];
+        const around = open.at(-1);
+        const space = /\sxml:space\s*=\s*["'](\w*)/.exec(part)?.[1];
+        open.push({
+          kept: space ? space === "preserve" : around?.kept,
+          hidden: around?.hidden || /^(?:title|desc|style|script|metadata)$/.test(name),
+        });
+      }
+      return;
+    }
+    if (!open.length || open.at(-1).hidden || part.startsWith("<!--")) return;
+    const cdata = /^<!\[CDATA\[([^]*)\]\]>$/.exec(part)?.[1];
+    const shown = cdata ?? decode(part);
+    if (!shown) return;
+    const rest = shown.replace(/^[ \t\r\n]+/, "");
+    if (!open.at(-1).kept && rest !== shown) {
+      if (held.length) held.push([i, encode(rest)]);
+      else if (before && !/[ \t\r\n]/.test(before) && open.length > deep) held.push([i, "&#160;" + encode(rest)]);
+    }
+    if (rest) {
+      for (const [at, text] of held) parts[at] = text;
+      held = [];
+    }
+    [before, deep] = [shown.at(-1), open.length];
+  });
+  return parts.join("");
+}
+
 // Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
-function supported(svg, handwritten) {
+// size: undefined if it has a viewBox.
+function supported(svg, handwritten, size) {
   const missing = new Set();
-  const ids = new Set([...svg.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(([, a, b]) => decode(a ?? b)));
+  const byId = new Map();
+  // The picture's own <svg>, then those inside it and symbols.
+  const frames = [];
+  for (const [, , , name, attributes] of svg.matchAll(tags)) {
+    if (!name) continue;
+    const element = read(name, attributes);
+    if (element.id !== undefined && !byId.has(element.id)) byId.set(element.id, element);
+    if (name === "svg" || name === "symbol") frames.push(element);
+  }
+  const top = frames.shift();
+  const marked = /marker(?:-start|-mid|-end)?\s*[:=]/.test(svg);
   const [starts, reversed] = [new Set(), new Set()];
-  let background, sized;
+  // The sizes CSS gives the whole picture, and its transform.
+  const own = {};
+  let background, turn;
   const refuse = (what) => void missing.add(what);
 
   // Undefined for what a browser would skip.
@@ -190,8 +250,12 @@ function supported(svg, handwritten) {
         if (/^url\(\s*["']?\s*#/i.test(part)) skip(part.slice(0, 40));
         return part;
       }
+      const target = byId.get(id)?.name;
       // Without its filter a shape would be left out.
-      if (name === "filter" && !ids.has(id)) refuse("filter: " + part.slice(0, 40));
+      if (name === "filter" && !target) refuse("filter: " + part.slice(0, 40));
+      const wanted = paint ? /^(?:(?:linear|radial)Gradient|pattern)$/ : { "clip-path": /^clipPath$/, mask: /^mask$/, filter: /^filter$/ }[name];
+      // A browser ignores a reference to something else, but the renderer leaves out the shape.
+      if (target && wanted && !wanted.test(target)) return paint ? "" : "none";
       if (name === "marker-start") starts.add(id);
       return "url(#" + id + ")";
     };
@@ -215,6 +279,8 @@ function supported(svg, handwritten) {
         return word === "currentcolor" ? (name === "color" ? "inherit" : "currentColor") : word === "rebeccapurple" ? "#663399" : word;
       },
     );
+    if (paint) result = result.trim() || "none";
+    if (/^(?:mask|clip-path)$/.test(name) && /^url\(#[^()]*\)\s*\S/.test(result)) refuse(name + ": " + text.slice(0, 40));
     if (keywords[name] && !keywords[name].has(result)) return;
     if (name === "overflow" && result === "clip") result = "hidden";
     if (paint && !odd && !name.startsWith("background")) {
@@ -246,8 +312,15 @@ function supported(svg, handwritten) {
     ].map(([name, v]) => name + ":" + value(name, v) + (important && " !important")).join(";");
   }
 
-  // root: whether these declarations are for the picture as a whole.
-  function declarations(items, root) {
+  // On an <svg> inside the picture these are applied twice, and on a symbol a transform isn't applied.
+  function framed(name, given, frame) {
+    if ((name === "transform" || (frame === "svg" && /^(?:opacity|filter|mask)$/.test(name))) && !/^(?:none|1(?:\.0*)?|100%|)$/.test(given.trim()))
+      refuse(name + " on <" + frame + ">");
+  }
+
+  // root: how much these declarations weigh, if they are for the picture as a whole.
+  // frame: the name of an inner <svg> or symbol they are for.
+  function declarations(items, root, frame) {
     const kept = [];
     for (const { text } of items) {
       if (text === undefined) {
@@ -262,7 +335,18 @@ function supported(svg, handwritten) {
         for (const at of ["-start:", "-mid:", "-end:"]) kept.push(name + at + value(name + at.slice(0, -1), given));
         continue;
       }
-      if (root && /^(?:width|height)$/.test(name)) sized ??= "CSS " + name;
+      if (frame) framed(name, given, frame);
+      if (/^(?:(?:min|max)-)?(?:width|height)$|^aspect-ratio$/.test(name)) {
+        if (frame === "svg") refuse("CSS " + name);
+        const [, size, important] = /^([^]*?)\s*(!\s*important)?$/i.exec(given);
+        const weight = important ? Infinity : root;
+        if (root && !(own[name]?.weight > weight)) own[name] = { weight, size };
+      }
+      if (root && name === "transform") {
+        if (root === inline) turn = value(name, given);
+        else if (!/^none$/i.test(given)) refuse("transform on <svg>");
+        continue;
+      }
       if (!presentation.has(name) && (root || !geometry.has(name)) && /^(?:none|normal|auto|0|0 0)$/i.test(given)) continue;
       if (name === "font") kept.push(font(given));
       else if (presentation.has(name)) {
@@ -279,13 +363,15 @@ function supported(svg, handwritten) {
     return kept.filter(Boolean).join(";");
   }
 
-  let top;
-  // Whether a selector is for the picture as a whole.
-  const whole = (selector) =>
-    selector === ":root" ||
-    (/^(?:svg)?(?:[.#][\w-]+)*$/.test(selector) &&
-      (selector.match(/[.#][\w-]+/g) ?? []).every((part) =>
-        (part[0] === "#" ? [top.id] : (top.class ?? "").split(/\s+/)).includes(part.slice(1))));
+  const inline = 1e9;
+  // How specific a selector of one element is, plus one, or 0 if it isn't for this element.
+  function weigh(selector, element) {
+    const [, name, rest] = /^([\w-]*)((?:[.#][\w-]+)*)$/.exec(selector) ?? [];
+    if (rest === undefined || (name && name !== element.name)) return 0;
+    const parts = rest.match(/[.#][\w-]+/g) ?? [];
+    const fits = parts.every((part) => (part[0] === "#" ? [element.id] : (element.class ?? "").split(/\s+/)).includes(part.slice(1)));
+    return fits ? parts.reduce((sum, part) => sum + (part[0] === "#" ? 1e6 : 1e3), name ? 2 : 1) : 0;
+  }
 
   function rules(items) {
     let css = "";
@@ -294,7 +380,7 @@ function supported(svg, handwritten) {
       if (start[0] === "@") {
         const [, name, query] = /^@([\w-]*)\s*([^]*)$/.exec(start);
         if (/^(?:font-face|property|page|(?:-\w+-)?keyframes)/i.test(name)) continue;
-        if (/^media$/i.test(name) && /^(?:screen|all|\(\s*prefers-color-scheme\s*:\s*light\s*\))$/i.test(query)) css += rules(inner);
+        if (/^media$/i.test(name) && /^(?:screen|all|\(\s*prefers-(?:color-scheme\s*:\s*light|reduced-motion\s*:\s*no-preference)\s*\))$/i.test(query)) css += rules(inner);
         else if (!/^media$/i.test(name) || !/^(?:print|\(\s*prefers-(?:color-scheme\s*:\s*dark|reduced-motion(?:\s*:\s*reduce)?|contrast\s*:\s*more)\s*\))$/i.test(query))
           refuse("@" + name);
         continue;
@@ -303,11 +389,14 @@ function supported(svg, handwritten) {
       for (const selector of start.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? []) {
         const one = selector.trim();
         // Nothing is ever hovered, focused or selected in a picture, and shapes have no ::before.
-        if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(one)) continue;
-        const kept = declarations(inner, whole(one));
+        // Inside :not() or :is() such a state doesn't rule the selector out.
+        const bare = one.replace(/\[[^\]]*\]/g, "").replace(/^([^(]*)\([^]*\)/, "$1");
+        if (/::|:(?:before|after|hover|active|focus(?:-\w+)?|visited|target|checked)\b/.test(bare)) continue;
+        const last = one.split(/[\s>+]+/).at(-1);
+        const kept = declarations(inner, one === ":root" ? 1e3 : weigh(one, top), frames.find((frame) => weigh(last, frame))?.name);
         if (!kept) continue;
         if (handwritten) {
-          const odd = one.replace(/\[[\w-]+(?:[~|]?=(?:"[^"]*"|'[^']*'|[\w-]+))?\]/g, "").match(/~|\[|:(?!first-child\b)[\w-]+|&/);
+          const odd = one.replace(/\[[\w-]+(?:[~|]?=(?:"[^"]*"|'[^']*'|[\w-]+))?\]/g, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
           if (odd) refuse("the selector " + one.slice(0, 40));
           if (/!important/.test(kept)) refuse("!important");
         }
@@ -317,8 +406,8 @@ function supported(svg, handwritten) {
     return css;
   }
 
-  const result = svg.replace(
-    /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
+  let first = true;
+  let result = svg.replace(tags,
     (tag, type, css, name, attributes) => {
       if (css !== undefined) {
         // The renderer reads only the type. A browser also leaves out CSS for another medium.
@@ -329,20 +418,47 @@ function supported(svg, handwritten) {
         return "<style>" + encode(rules(parse(plain))) + "</style>";
       }
       if (!name) return tag;
-      if (/^(?:\w+:)?foreignObject$/.test(name)) refuse("foreignObject");
-      const read = [...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)];
-      const first = !top;
-      top ??= Object.fromEntries(read.map(([, key, given]) => [key, decode(given.slice(1, -1))]));
-      return "<" + name + attributes.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals, quoted) => {
+      const element = read(name, attributes);
+      const root = first;
+      first = false;
+      // A browser leaves out what needs an extension it lacks, as Illustrator writes for itself.
+      if (/^(?:\w+:)?foreignObject$/.test(name) && !/^(?!.*(?:xhtml|MathML)).*\S/s.test(element.requiredExtensions ?? "")) refuse("foreignObject");
+      const frame = !root && (name === "svg" || name === "symbol") ? name : undefined;
+      const symbol = name === "use" && byId.get((element.href ?? element["xlink:href"] ?? "").trim().slice(1));
+      let more = "";
+      // Without a size on <use>, a symbol's own counts.
+      if (symbol?.name === "symbol")
+        for (const side of ["width", "height"])
+          if (element[side] === undefined && symbol[side]) more += ` ${side}="${encode(symbol[side])}"`;
+      // Only lines and paths have markers, though a shape can inherit one.
+      const unmarked = marked && /^(?:rect|circle|ellipse)$/.test(name) ? "marker-start:none;marker-mid:none;marker-end:none" : "";
+      if (unmarked && element.style === undefined) more += ` style="${unmarked}"`;
+      if (name === "image" && (element.width === undefined) !== (element.height === undefined) && /^\s*data:/i.test(element.href ?? element["xlink:href"]))
+        refuse("<image> without a " + (element.width === undefined ? "width" : "height"));
+      return "<" + name + more + attributes.replace(/([\w:.-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (whole, key, equals, quoted) => {
         const given = decode(quoted.slice(1, -1));
         let next = given;
-        if (key === "style") next = declarations(parse(given), first);
+        if (frame) {
+          framed(key, given, frame);
+          if (frame === "symbol" && /^[xy]$/.test(key) && parseFloat(given)) refuse(key + " on <symbol>");
+        }
+        // Nothing is shown at this size, but the renderer reads it as no size.
+        if (/^(?:width|height)$/.test(key) && (frame === "svg" || symbol?.name === "symbol") && parseFloat(given) === 0) refuse(`${key}="0"`);
+        if (key === "style") next = [declarations(parse(given), root && inline, frame), unmarked].filter(Boolean).join(";");
+        else if (key === "transform" && root) {
+          turn ??= given;
+          return "";
+        // Browsers prefer href, dropped requiredFeatures, and read xml:space only on text.
+        } else if ((key === "xlink:href" && element.href !== undefined) || key === "requiredFeatures" ||
+          (key === "xml:space" && !/^(?:text|tspan|textPath|a)$/.test(name))) return "";
         else if (/^(?:xlink:)?href$/.test(key)) {
-          if (/^\s*data:image\/(?:webp|avif|bmp|x-icon)/i.test(given)) refuse(given.trim().slice(5, 20).split(/[;,]/)[0] + " images");
-        } else if (key === "transform-origin") refuse(key);
+          // An SVG in here would need all of these checks as well.
+          if (/image$/i.test(name) && /^\s*data:(?!image\/(?:png|jpe?g|gif)\s*[;,])/i.test(given)) refuse(given.trim().slice(5, 40).split(/[;,]/)[0] + " images");
+        } else if (name === "textPath" && (key === "path" || (key === "side" && given.trim() === "right"))) refuse(key + " on <textPath>");
+        else if (key === "transform-origin") refuse(key);
         else if (key === "orient" && given === "auto-start-reverse") {
           // The same as auto, but at the start of a line.
-          reversed.add(decode(read.find(([, other]) => other === "id")?.[2].slice(1, -1) ?? ""));
+          reversed.add(element.id ?? "");
           next = "auto";
         } else if (key === "preserveAspectRatio" && (/^\s*defer/.test(given) || (name === "marker" && /^\s*xM.*slice/.test(given)))) refuse(key + ": " + given.slice(0, 40));
         else if (!given.trim() && presentation.has(key)) return "";
@@ -353,7 +469,33 @@ function supported(svg, handwritten) {
     },
   );
   if ([...reversed].some((id) => starts.has(id))) refuse("auto-start-reverse at the start of a line");
-  return { svg: result, background, sized, missing: [...missing].slice(0, 5).join(", ") };
+  result = spaced(result);
+  if (turn?.trim() && turn !== "none") {
+    // Around the middle, as a browser does. Lengths would be in the page's units, not the picture's.
+    const n = "[-+\\d.e]+";
+    const plain = new RegExp(`^(?:[\\s,]*(?:(?:rotate|skew[XY])\\(\\s*${n}\\s*\\)|scale\\(\\s*${n}(?:[\\s,]+${n})?\\s*\\)|matrix\\(\\s*(?:${n}[\\s,]+){4}0[\\s,]+0\\s*\\)))+[\\s,]*$`);
+    if (!plain.test(turn) || background || !/^\s*(?:xMidYMid(?:\s+(?:meet|slice))?\s*)?$/.test(top.preserveAspectRatio ?? "")) refuse("transform on <svg>");
+    const [x, y, width, height] = size === undefined ? top.viewBox.trim().split(/[\s,]+/).map(Number) : [0, 0, +top.width, +top.height];
+    const [cx, cy] = [x + width / 2, y + height / 2];
+    turn = ` transform="translate(${cx} ${cy}) ${encode(turn)} translate(${-cx} ${-cy})"`;
+  } else turn = undefined;
+  const css = {};
+  let sized;
+  for (const name of ["width", "height"]) {
+    const given = own[name]?.size;
+    if (given === undefined) continue;
+    if (/^auto$|%$/i.test(given)) sized ??= "CSS " + name;
+    // Only a style attribute may leave out the unit.
+    else if (own[name].weight >= inline || !/^[\d.]*[1-9][\d.]*$/.test(given)) css[name] = given;
+  }
+  if (size !== undefined)
+    for (const [name, { size: given }] of Object.entries(own)) {
+      const [, limit, side] = /^(min|max)-(\w+)$/.exec(name) ?? [];
+      if (/^(?:width|height)$/.test(name) || /^(?:0|none|auto)$|%$/i.test(given)) continue;
+      const most = /^([\d.]+)px$/i.exec(given)?.[1];
+      if (!most || (limit === "min" ? most > +top[side] : most < +top[side])) refuse("CSS " + name + " without a viewBox");
+    }
+  return { svg: result, background, sized, css, turn, missing: [...missing].slice(0, 5).join(", ") };
 }
 
 // Whether anything shows past the right or bottom edge. The outer half of a thin frame may.
@@ -371,7 +513,7 @@ function cropped(Resvg, drawing) {
 }
 
 const largest = 3_000_000;
-function picture({ Resvg }, { svg: source, width, handwritten, size }) {
+function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css: used }) {
   const font = {
     fontBuffers: fonts, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
     monospaceFamily: "Arimo", cursiveFamily: "Arimo", fantasyFamily: "Arimo",
@@ -380,10 +522,20 @@ function picture({ Resvg }, { svg: source, width, handwritten, size }) {
   new Resvg(source, { font }).free();
   const missing = unknown(source);
   if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
-  const { svg, background, sized, missing: unsupported } = supported(source, handwritten);
-  if (unsupported) return { unsupported };
-  // A length with a unit, as opposed to a percentage, sets a size of its own.
-  if (/="[\d.]+(?:e[-+]?\d+)?[a-z]+"$/i.test(size)) return { unsupported: size + " without a viewBox" };
+  const { svg: flat, background, sized, css, turn, missing: unsupported } = supported(source, handwritten, size);
+  // The server lays it out again with these.
+  if (!used && Object.keys(css).length) return { css };
+  if (unsupported || unread) return { unsupported: unsupported || unread };
+  let svg = flat;
+  if (turn) {
+    // A browser cuts it off at its edges before turning it.
+    const drawing = new Resvg(flat, { font });
+    const box = drawing.getBBox();
+    const outside = box && (box.x < -2 || box.y < -2 || box.x + box.width > drawing.width + 2 || box.y + box.height > drawing.height + 2);
+    drawing.free();
+    if (outside) return { unsupported: "transform on <svg>" };
+    svg = flat.replace("<svg", () => "<svg" + turn);
+  }
   for (;;) {
     const drawing = new Resvg(svg, { font, background, fitTo: { mode: "width", value: width } });
     if (size !== undefined && (size || sized) && cropped(Resvg, drawing)) return { unsupported: (size || sized) + " without a viewBox" };

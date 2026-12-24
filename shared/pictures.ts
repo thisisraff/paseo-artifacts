@@ -109,17 +109,18 @@ export function documentParts(markdown: string): Part[] {
 const attribute = (tag: string, name: string) =>
   new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").exec(tag)?.slice(1).find((v) => v !== undefined);
 const positive = (value?: string) => {
-  const size = /^\s*[\d.]+(?:px)?\s*$/.test(value ?? "") ? parseFloat(value!) : 0;
+  const size = /^\s*[\d.]+(?:e[-+]?\d+)?(?:px)?\s*$/i.test(value ?? "") ? parseFloat(value!) : 0;
   return size > 0 && size < 100_000 ? size : undefined;
 };
 const perInch: Record<string, number> = { in: 1, cm: 2.54, mm: 25.4, q: 101.6, pt: 72, pc: 6 };
 const length = (value?: string) => {
-  const [, size, unit] = /^\s*([\d.]+)(in|cm|mm|q|pt|pc)\s*$/i.exec(value ?? "") ?? [];
+  const [, size, unit] = /^\s*([\d.]+(?:e[-+]?\d+)?)(in|cm|mm|q|pt|pc)\s*$/i.exec(value ?? "") ?? [];
   return positive(unit ? String((parseFloat(size) / perInch[unit.toLowerCase()]) * 96) : value);
 };
 
-// A renderer needs sized XML, so supply what markup written for HTML leaves out.
-export function svgImage(source: string) {
+// A renderer needs sized XML, so supply what markup written for HTML leaves out. css: the sizes its
+// CSS gives the whole picture, which replace those of the attributes.
+export function svgImage(source: string, css: { width?: string; height?: string } = {}) {
   // This can't be interrupted, so every step reads the source once, whatever it holds.
   const start = source.search(/<svg[\s/>]/);
   if (start < 0) return null;
@@ -128,12 +129,23 @@ export function svgImage(source: string) {
   const box = attribute(root, "viewBox")?.trim().split(/[\s,]+/) ?? [];
   const [w, h] = [positive(box[2]), positive(box[3])];
   const ratio = w && h ? w / h : 2;
-  const [givenWidth, givenHeight] = [length(attribute(root, "width")), length(attribute(root, "height"))];
-  const width = givenWidth ?? (givenHeight ? givenHeight * ratio : w && h ? w : 300);
-  const height = givenHeight ?? width / ratio;
+  const [givenWidth, givenHeight] = (["width", "height"] as const).map((name) => length(css[name]) ?? length(attribute(root, name)));
+  // Without a viewBox, one side says nothing about the other.
+  const width = givenWidth ?? (w && h ? (givenHeight ? givenHeight * ratio : w) : 300);
+  const height = givenHeight ?? (w && h ? width / ratio : 150);
   // Only a viewBox shows everything whatever the size, so without one, name a size that can't be read.
-  const unread = ["width", "height"].map((name) => [name, attribute(root, name)?.trim()]).find(([, v]) => v !== undefined && !length(v));
-  const size = w && h ? undefined : unread ? `${unread[0]}="${unread[1]!.slice(0, 20)}"` : "";
+  let [size, unread] = [w && h ? undefined : "", undefined as string | undefined];
+  for (const name of ["width", "height"] as const) {
+    const value = (css[name] ?? attribute(root, name))?.trim();
+    if (value === undefined || length(value)) continue;
+    const label = css[name] ? `CSS ${name}: ${value.slice(0, 20)}` : `${name}="${value.slice(0, 20)}"`;
+    // Nothing shows at this size, even with a viewBox.
+    if (/^(?:-[\d.]+|0+\.?0*|\.0+)(?:[a-z]+|%)?$/i.test(value)) unread ??= label;
+    else if (size === undefined) continue;
+    // A percentage is of a page that isn't known, and a browser skips what isn't a length.
+    else if (css[name] || /^[\d.]+(?:e[-+]?\d+)?[a-z]+$|\(/i.test(value)) unread ??= label + " without a viewBox";
+    else size ||= label;
+  }
   const names =
     (/\sxmlns\s*=/.test(root) ? "" : ' xmlns="http://www.w3.org/2000/svg"') +
     (/\sxmlns:xlink\s*=/.test(root) ? "" : ' xmlns:xlink="http://www.w3.org/1999/xlink"');
@@ -141,5 +153,5 @@ export function svgImage(source: string) {
   const svg = `<svg${names} width="${width}" height="${height}"${rest}` + source.slice(start + root.length);
   // Still escaped, as in the source.
   const [, title = ""] = /^[^>]*>([^<]*)</.exec(source.split(/<title(?=[\s>])/, 2)[1] ?? "") ?? [];
-  return { svg, width, height, size, title: title.trim() };
+  return { svg, width, height, size, unread, title: title.trim() };
 }
