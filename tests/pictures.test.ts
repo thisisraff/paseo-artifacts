@@ -2,6 +2,7 @@ import "./home";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
+import { crc32, deflateSync } from "node:zlib";
 import { strFromU8, unzipSync } from "fflate";
 import { marked, type Token, type Tokens } from "marked";
 import { drawnPictures, drawPicture } from "../server/pictures";
@@ -265,6 +266,118 @@ test("an emoji of several characters is drawn as one next to text, or named", as
     assert.deepEqual(await drawPicture("emoji", text(`A ${emoji} b`)), { reason: "Picture not drawn. Artifacts has no font for: " + emoji });
 });
 
+// A PNG with these rows, each after its filter byte. Colour type 6 has transparency, and 2 hasn't.
+function png(width: number, rows: number[][], type = 6, interlaced = 0) {
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length);
+    ends.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const head = Buffer.from([0, 0, 0, width, 0, 0, 0, interlaced ? width : rows.length, 8, type, 0, 0, interlaced]);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.from(rows.flat()))), chunk("IEND", Buffer.alloc(0))]);
+}
+const red = png(1, [[0, 255, 0, 0]], 2);
+// Both 8 by 8, and the second in CMYK.
+const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ABRa8f/Z", "base64");
+const cmyk = Buffer.from("/9j/4AAQSkZJRgABAQAASABIAAD/7gAOQWRvYmUAZAAAAAAA/8AAFAgACAAIBAERAAIRAQMRAQQRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMADw8PDw8PGg8PGiUaGholMiUlJSUyPzIyMjIyP0w/Pz8/Pz9MTExMTExMTFtbW1tbW2pqampqd3d3d3d3d3d3d//bAEMBEhMTHhweNBwcNHxURVR8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fP/dAAQAAf/aAA4EAQACEQMRBBEAPwD0OvmT40+3P//Z", "base64");
+// The first frame has this place and size in a GIF of 2 by 2, in the first of two colours.
+const gif = (x: number, y: number, side: number) =>
+  Buffer.from([...Buffer.from("GIF89a"), 2, 0, 2, 0, 128, 0, 0, 255, 0, 0, 0, 0, 255, 33, 249, 4, 0, 0, 0, 0, 0, 44, x, 0, y, 0, side, 0, side, 0, 0, 2, 2, side === 2 ? 132 : 68, side === 2 ? 81 : 1, 0, 59]);
+
+test("an embedded image counts by its bytes, and one that can't be drawn is named", async () => {
+  const picture = (href: string) => svg(`<svg viewBox="0 0 90 40"><image width="40" height="40" preserveAspectRatio="none" href="${href}"/></svg>`);
+  const data = (type: string, bytes: Buffer) => `data:image/${type};base64,${bytes.toString("base64")}`;
+  const draw = async (href: string) => {
+    const drawn = await drawPicture("images", picture(href));
+    assert.ok("png" in drawn, href.slice(0, 40) + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const whole = await draw(data("png", red));
+  const none = await drawPicture("images", svg('<svg viewBox="0 0 90 40"/>'));
+  assert.ok("png" in none && whole !== none.png);
+  const photo = await draw(data("jpeg", jpeg));
+  assert.notEqual(photo, none.png);
+  for (const type of ["png", "gif", "jpg", "webp"]) assert.equal(await draw(data(type, jpeg)), photo, type);
+  for (const type of ["jpeg", "gif"]) assert.equal(await draw(data(type, red)), whole, type);
+  assert.equal(await draw("data:image/jpeg," + red.toString("hex").replace(/../g, "%$&")), whole);
+  assert.equal(await draw(data("jpeg", red).replace(/.{30}/g, "$&\n  ")), whole);
+  assert.equal(await draw(data("png", gif(0, 0, 2))), whole);
+  // Transparent all over, whatever colour it has under that, also in the seven passes of an interlaced one.
+  assert.equal(await draw(data("png", png(2, [[0, 9, 9, 9, 0, 255, 0, 0, 0], [1, 5, 5, 5, 0, 0, 0, 0, 0]]))), none.png);
+  assert.equal(await draw(data("png", png(2, [[0, 9, 9, 9, 0], [0, 5, 5, 5, 0], [0, 7, 7, 7, 0, 7, 7, 7, 0]], 6, 1))), none.png);
+  const clear = gif(0, 0, 2);
+  clear[22] = 1;
+  assert.equal(await draw(data("gif", clear)), none.png);
+  const flipped = Buffer.from(red);
+  flipped[45] ^= 255;
+  const turned = (order: number) => Buffer.concat([jpeg.subarray(0, 2), Buffer.from("ffe10022457869660000" + "4d4d002a00000008" + "0001" + `011200030000000100${order.toString(16).padStart(2, "0")}0000` + "00000000", "hex"), jpeg.subarray(2)]);
+  assert.equal(await draw(data("jpeg", turned(1))), photo);
+  for (const [href, reason] of [
+    [data("jpeg", cmyk), "a CMYK or damaged JPEG image"], [data("png", cmyk), "a CMYK or damaged JPEG image"], [data("jpeg", jpeg.subarray(0, 200)), "a CMYK or damaged JPEG image"],
+    [data("png", red.subarray(0, -20)), "a damaged image"], [data("png", flipped), "a damaged image"], [data("png", red.subarray(0, 20)), "a damaged image"], [data("png", Buffer.from("text")), "a damaged image"],
+    [data("png", png(2, [[0, 9, 9, 9, 0, 9, 9, 9, 0], [0, 9]])), "a damaged image"], [data("gif", gif(0, 0, 2).subarray(0, -6)), "a damaged image"],
+    [data("gif", gif(1, 1, 1)), "a GIF with a smaller first frame"], [data("jpeg", turned(6)), "an image turned by its EXIF data"],
+    [data("webp", Buffer.from("RIFF")), "image/webp images"],
+  ]) assert.deepEqual(await drawPicture("images", picture(href)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + reason }, href.slice(0, 60));
+});
+
+test("a percentage in a symbol counts from the size a browser gives it, or is named", async () => {
+  const picture = (inside: string) => svg(`<svg viewBox="0 0 200 100">${inside}</svg>`);
+  const bars = '<path d="M3 5h14M3 10h14M3 15h14" stroke="red"/>';
+  const icon = `<svg viewBox="0 0 20 20">${bars}</svg>`;
+  const symbol = (inner: string, attributes = "", use = "", defs = "") => `<defs>${defs}</defs><symbol id="s" ${attributes}>${inner}</symbol><use href="#s" ${use}/>`;
+  const circle = '<circle id="o" cx="50%" cy="50%" r="4"/>';
+  const box = 'viewBox="0 0 48 48"';
+  const shared = "% in what a <symbol> or <svg> takes from elsewhere";
+  const clip = '<clipPath id="c"><rect width="50%" height="50%"/></clipPath>';
+  const clipped = '<rect width="40" height="40" clip-path="url(#c)"/>';
+  for (const [inside, reason] of [
+    ...['width="48" height="48"', 'width="48"', 'x="9" y="9" width="48" height="48"'].flatMap((use) => [icon, icon.replace(bars, '<circle cx="10" cy="10" r="5"/>'), `<svg>${icon}</svg>`]
+      .map((inner) => [symbol(inner, "", use), "% in a <symbol> without a viewBox"])),
+    // The size on <use> replaces the one here.
+    [symbol(circle, 'width="20" height="20"', 'width="40" height="40"'), "% in a <symbol> without a viewBox"],
+    [symbol('<svg width="9"><path d="M0 0h30v9z"/></svg>'), "% in a <symbol> without a viewBox"],
+    [symbol('<use href="#t"/>', box, "", `<symbol id="t">${icon}</symbol>`), "% in a <symbol> without a viewBox"],
+    [symbol('<use href="#o"/>', box, "", circle), shared],
+    [symbol('<use href="#g"/>', box, "", `<g id="g"><use href="#o"/></g>${circle}`), shared],
+    [symbol('<use href="#o"/>', box, "", '<rect id="o" width="100%" height="100%" rx="10%"/>'), shared],
+    [symbol('<use href="#o"/>', box, "", '<path id="o" d="M0 9h30" stroke="red" style="stroke-width:5%"/>'), shared],
+    [symbol('<use href="#o"/>', box, "", icon.replace("<svg", '<svg id="o"')), shared],
+    [symbol(circle, box) + '<use href="#o"/>', shared],
+    [symbol(clip + clipped, box), shared],
+    [`${clip}<svg ${box}>${clipped}</svg>`, shared],
+    [symbol('<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="50%" height="50%"><feOffset/></filter><rect width="40" height="40" filter="url(#f)"/>', box), shared],
+    [`<linearGradient id="g" gradientUnits="userSpaceOnUse"/><svg ${box}><rect width="40" height="40" fill="url(#g)"/></svg>`, shared],
+  ]) assert.deepEqual(await drawPicture("symbols", picture(inside)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + reason }, inside);
+  const draw = async (inside: string) => {
+    const drawn = await drawPicture("symbols", picture(inside));
+    assert.ok("png" in drawn, inside + JSON.stringify(drawn));
+    return drawn.png;
+  };
+  const placed = (scale: number, inner = bars) => `<g transform="scale(${scale})">${inner}</g>`;
+  const sized = icon.replace("<svg", '<svg width="48" height="48"');
+  for (const [inside, plain] of [
+    // Without a size anywhere, it is as large as the picture.
+    [symbol(icon), `<g transform="translate(50) scale(5)">${bars}</g>`],
+    [symbol(`<svg>${icon}</svg>`), `<g transform="translate(50) scale(5)">${bars}</g>`],
+    [symbol(sized, "", 'width="48" height="48"'), placed(2.4)],
+    [symbol(icon, box, 'width="48" height="48"'), placed(2.4)],
+    [symbol(icon, 'width="48" height="48"'), placed(2.4)],
+    [symbol(`<svg>${bars}</svg>`, "", 'width="48" height="48"'), bars],
+    [symbol(circle, 'width="20" height="20"', 'width="20"'), '<circle cx="10" cy="10" r="4"/>'],
+    [symbol('<use href="#o"/>', box, 'width="48" height="48"', '<circle id="o" cx="10" cy="10" r="4"/>'), '<circle cx="10" cy="10" r="4"/>'],
+    [symbol('<use href="#o"/>', box, 'width="48" height="48"', '<svg id="o" width="20" height="20"><circle cx="50%" cy="50%" r="4"/></svg>'), '<circle cx="10" cy="10" r="4"/>'],
+    [`<defs>${circle}</defs><svg width="20" height="20"><use href="#o"/></svg>`, '<circle cx="10" cy="10" r="4"/>'],
+    // A browser takes a clip's percentages of where it is written, and those of a filter's box of the shape.
+    [clip + symbol(clipped, box, 'width="48" height="48"'), '<rect width="40" height="40"/>'],
+    [symbol('<filter id="f" x="-20%" y="-20%" width="140%" height="140%"><feOffset/></filter><rect width="40" height="40" filter="url(#f)"/>', box, 'width="48" height="48"'), '<rect width="40" height="40"/>'],
+    // One side alone cuts an <svg> off too.
+    ['<svg width="9"><path d="M0 0h30v9h-30z"/></svg>', '<path d="M0 0h9v9h-9z"/>'],
+  ]) assert.equal(await draw(inside), await draw(plain), inside);
+});
+
 test("what the renderer would silently skip is named, and the block stays code", async () => {
   const shape = (attributes: string, css = "", more = "") =>
     `<svg viewBox="0 0 90 40"><style>${css}</style><rect width="90" height="40" ${attributes}/>${more}</svg>`;
@@ -285,6 +398,12 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape("", "", '<path d="M0 0h9v9z" style="d:none"/>'), "CSS d"],
     [shape('style="transform:translate(10%, 0)"'), "% in transform"],
     [shape('style="transform:translate(5)"'), "transform: translate(5)"],
+    // It reads this for shapes, but not for text, which may take it from around it.
+    [shape("", "", '<text paint-order="stroke">A</text>'), "paint-order: stroke"],
+    [shape("", ".a{paint-order:stroke fill markers}", '<text><tspan class="a">A</tspan></text>'), "paint-order: stroke fill markers"],
+    [shape("", "", '<g style="paint-order:stroke"><g><text>A</text></g></g>'), "paint-order: stroke"],
+    [shape("", "", '<symbol id="s"><text>A</text></symbol><g paint-order="stroke"><use href="#s"/></g>'), "paint-order: stroke"],
+    [shape("", "svg{paint-order:stroke}", "<text>A</text>"), "paint-order: stroke"],
     // Any paint but the ones it reads turns black.
     [shape('fill="context-stroke"'), "fill: context-stroke"],
     [shape('style="stroke:context-fill"'), "stroke: context-fill"],
@@ -302,7 +421,7 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape("", ":is(rect, rect:hover){fill:blue}"), "the selector :is(rect, rect:hover)"],
     // The checks don't reach into another SVG.
     [shape("", "", `<image width="9" height="9" href="data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9" fill="var(--a)"/></svg>').toString("base64")}"/>`), "image/svg+xml images"],
-    [shape("", "", '<image width="9" href="data:image/png;base64,AA"/>'), "<image> without a height"],
+    [shape("", "", '<image width="9" href="data:image/png;base64,' + red.toString("base64") + '"/>'), "<image> without a height"],
     // An inner <svg> would get these twice, and a symbol not at all.
     [shape("", "", '<svg transform="rotate(9)"/>'), "transform on <svg>"],
     [shape("", "", '<svg style="transform:rotate(9deg)"/>'), "transform on <svg>"],
@@ -485,6 +604,10 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   const symbol = (attributes: string) =>
     `<svg viewBox="0 0 320 100"><symbol id="s" viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16" stroke="black" ${attributes}/></symbol><use href="#s" width="40" height="40"/></svg>`;
   pairs.push(
+    ...['paint-order="stroke"', 'style="paint-order:stroke fill markers"', 'class="a"'].map((order): [string, string] => {
+      const [plain, words] = [rect(`fill="blue" stroke="red" stroke-width="9" ${order}`, ".a{paint-order:stroke}"), '<text y="38">A</text>'];
+      return [plain.replace("</svg>", words + "</svg>"), `<svg viewBox="0 0 90 40"><rect x="5" y="5" width="50" height="30" stroke="red" stroke-width="9"/><rect x="5" y="5" width="50" height="30" fill="blue"/>${words}</svg>`];
+    }),
     // Animations are left out, and here fill says what stays at their end.
     ...["animate", "set", "animateTransform", "animateMotion"].flatMap((name) => ["freeze", "remove"].map((fill): [string, string] =>
       [rect("", "", `><${name} fill="${fill}" dur="1s"/><g/`), rect("")])),

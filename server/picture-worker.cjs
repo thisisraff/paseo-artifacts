@@ -2,6 +2,8 @@
 // interrupted, but a worker can be ended.
 // oxlint-disable-next-line typescript/no-require-imports -- It has no modules to import from.
 const { parentPort, workerData } = require("node:worker_threads");
+// oxlint-disable-next-line typescript/no-require-imports -- As above.
+const { crc32 } = require("node:zlib");
 const { engine, wasm, fonts, mermaid } = workerData;
 const text = (bytes) => new TextDecoder().decode(bytes);
 
@@ -119,6 +121,7 @@ function unknown(svg) {
 
 // resvg skips what it can't read and says nothing, so a fill turns black or text goes missing.
 // What has an exact equivalent it does read is rewritten. Anything else it would skip is named.
+const outlined = /^stroke-(?:width|dash)/;
 const words = (list) => new Set(list.split(" "));
 const presentation = words(
   "alignment-baseline baseline-shift clip-path clip-rule color color-interpolation color-interpolation-filters " +
@@ -165,7 +168,7 @@ const colours = words(
 // Values it reads past.
 const ignored = {
   "vector-effect": /^non-/i, "font-variant": /^(?!normal|[a-z]+-nums$)/i, "font-weight": /^lighter/i,
-  "paint-order": /^(?!normal|fill)/i, "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
+  "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
   direction: /^rtl/i, fr: /[1-9]/, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
   "letter-spacing": /%/, "word-spacing": /%/, "stroke-width": /^-/, "font-size": /^-/, "stroke-dasharray": /,\s*,|;|[\s,][a-z]/i,
   // CSS takes no bare numbers or missing commas here, so a browser drops all of it.
@@ -305,8 +308,8 @@ function parse(css) {
 const decode = (text) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (_, x, d, name) =>
     name ? { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name] : String.fromCodePoint(x ? parseInt(x, 16) : +d));
-// Comments, style sheets with their type and CSS, CDATA, the end of text, symbols and <svg>, and opening tags with their name and attributes.
-const tags = /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<\/(?:text|symbol|svg)\s*>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+// Comments, style sheets with their type and CSS, CDATA, closing tags, and opening tags with their name and attributes.
+const tags = /<!--[^]*?-->|<style\b([^>]*)(?<!\/)>([^]*?)<\/style\s*>|<!\[CDATA\[[^]*?\]\]>|<\/[\w:.-]+\s*>|<([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
 const read = (name, attributes) => ({
   ...Object.fromEntries([...attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, key, given]) => [key, decode(given.slice(1, -1))])),
   name,
@@ -363,30 +366,214 @@ function spaced(svg) {
   return { svg: parts.join(""), wide };
 }
 
+// Where the first frame of a GIF is, and what says whether it has a transparent colour.
+function frame(bytes) {
+  let at = 13 + (bytes[10] & 128 ? 6 << (bytes[10] & 7) : 0);
+  let flags;
+  for (; bytes[at] === 0x21; at++) {
+    if (bytes[at + 1] === 0xf9) flags = at + 3;
+    for (at += 2; bytes[at]; ) at += bytes[at] + 1;
+  }
+  return { at, flags };
+}
+
+// All the data of a PNG as one row of grey, so that something shows if it can be read, however transparent it is.
+function solid(bytes) {
+  const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  const bits = bytes[24] * ({ 2: 3, 4: 2, 6: 4 }[bytes[25]] ?? 1);
+  const passes = bytes[28] ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
+  const size = passes.reduce((sum, [x, y, across, down]) => {
+    const wide = Math.ceil((width - x) / across);
+    return sum + (wide > 0 ? Math.max(0, Math.ceil((height - y) / down)) * (1 + Math.ceil((wide * bits) / 8)) : 0);
+  }, 0);
+  const head = Buffer.from(bytes.subarray(0, 33));
+  head.writeUInt32BE(size - 1, 16);
+  head.writeUInt32BE(1, 20);
+  head.set([8, 0, 0, 0, 0], 24);
+  head.writeUInt32BE(crc32(head.subarray(12, 29)), 29);
+  const parts = [head];
+  for (let at = 33; at + 12 <= bytes.length; ) {
+    const end = at + 12 + bytes.readUInt32BE(at);
+    if (bytes.toString("latin1", at + 4, at + 8) !== "tRNS") parts.push(bytes.subarray(at, end));
+    at = end;
+  }
+  return Buffer.concat(parts);
+}
+
+// Whether an embedded photo says that it must be turned. A browser does that.
+function askew(bytes, type) {
+  const mark = type === "jpeg" ? "Exif\0\0" : "eXIf";
+  const start = type === "gif" ? -1 : bytes.indexOf(mark, 0, "latin1");
+  if (start < 0) return false;
+  const tiff = start + mark.length;
+  const read = (at, size) => {
+    const part = [...bytes.subarray(tiff + at, tiff + at + size)];
+    return (bytes[tiff] === 0x49 ? part.reverse() : part).reduce((sum, byte) => sum * 256 + byte, 0);
+  };
+  const list = read(4, 4);
+  for (let i = 0; i < read(list, 2); i++) if (read(list + 2 + 12 * i, 2) === 0x112) return /^[2-8]$/.test(read(list + 10 + 12 * i, 2));
+  return false;
+}
+
+// An embedded image with the type its bytes have, because the renderer believes the one it is given, or why it can't be drawn.
+function embedded(Resvg, given) {
+  const comma = given.indexOf(",");
+  const head = given.slice(0, comma < 0 ? 40 : comma).trim();
+  const other = { refused: head.slice(5, 40).split(";")[0] + " images" };
+  if (comma < 0 || !/^data:image\/(?!svg)/i.test(head)) return other;
+  const data = given.slice(comma + 1).replace(/%([\da-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+  const bytes = Buffer.from(data, /;\s*base64$/i.test(head) ? "base64" : "latin1");
+  const start = bytes.toString("hex", 0, 4);
+  const type = start === "89504e47" ? "png" : start === "47494638" ? "gif" : start.startsWith("ffd8ff") ? "jpeg" : "";
+  if (!type) return /^data:image\/(?:png|jpe?g|gif)\b/i.test(head) ? { refused: "a damaged image" } : other;
+  if (askew(bytes, type)) return { refused: "an image turned by its EXIF data" };
+  const write = (bytes) => `data:image/${type};base64,` + bytes.toString("base64");
+  const shows = (href) => {
+    const drawing = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image width="16" height="16" preserveAspectRatio="none" href="${href}"/></svg>`);
+    const image = drawing.render();
+    const found = image.pixels.some((part) => part);
+    image.free();
+    drawing.free();
+    return found;
+  };
+  const href = write(bytes);
+  const { at, flags } = type === "gif" ? frame(bytes) : {};
+  // The renderer stretches that frame over the whole image.
+  if (bytes[at] === 0x2c && bytes.toString("hex", at + 1, at + 9) !== "00000000" + bytes.toString("hex", 6, 10)) return { refused: "a GIF with a smaller first frame" };
+  if (shows(href)) return { href };
+  if (type === "jpeg") return { refused: "a CMYK or damaged JPEG image" };
+  // Nothing shows of one that is transparent all over either.
+  if (flags) bytes[flags] &= ~1;
+  return shows(write(type === "png" && bytes.length > 33 ? solid(bytes) : bytes)) ? { href } : { refused: "a damaged image" };
+}
+
 // Mermaid's own CSS sets much that never applied to a picture, so there only its values are checked.
 // size: undefined if it has a viewBox.
-function supported(svg, handwritten, size) {
+function supported(Resvg, svg, handwritten, size) {
   const missing = new Set();
   const byId = new Map();
   const elements = [];
   const symbolic = new Set();
+  // What each element is in, holds and refers to with url(), and the <svg> or <symbol> around it.
+  const [parents, children, links, frames] = [new Map(), new Map(), new Map(), new Map()];
+  const open = [];
   let within = false;
-  let deep = false;
-  for (const [tag, , , name, attributes] of svg.matchAll(tags)) {
-    if (tag.startsWith("</t")) within = false;
-    if (tag.startsWith("</sy")) deep = false;
+  let sheets = "";
+  const linked = (text) => [...text.matchAll(/url\(\s*(?:["']|&\w+;|&#\w+;)?#([^\s"'()\\&]+)/gi)].map(([, id]) => id);
+  for (const [tag, , css, name, attributes] of svg.matchAll(tags)) {
+    if (css !== undefined) sheets += css;
+    if (/^<\/text\s*>/.test(tag)) within = false;
+    if (tag.startsWith("</") && css === undefined) open.pop();
     if (!name) continue;
     const element = read(name, attributes);
     if (element.id !== undefined && !byId.has(element.id)) byId.set(element.id, element);
     if (name === "text") within = !tag.endsWith("/>");
     elements.push([element, within]);
-    if (deep) symbolic.add(element);
-    if (name === "symbol") deep = !tag.endsWith("/>");
+    const parent = open.at(-1);
+    children.set(element, []);
+    children.get(parent)?.push(element);
+    parents.set(element, parent);
+    links.set(element, linked(attributes));
+    frames.set(element, /^(?:svg|symbol)$/.test(parent?.name) ? parent : frames.get(parent));
+    if (parent && (parent.name === "symbol" || symbolic.has(parent))) symbolic.add(element);
+    if (!tag.endsWith("/>")) open.push(element);
   }
   const top = elements[0][0];
   const target = (element) => byId.get((element.href ?? element["xlink:href"] ?? "").trim().slice(1));
+  // The elements that have text in them, also through <use>.
+  const uses = new Map();
+  for (const [element] of elements)
+    if (element.name === "use") {
+      const used = target(element);
+      if (!uses.has(used)) uses.set(used, []);
+      uses.get(used).push(element);
+    }
+  const lettered = new Set();
+  const holding = svg.includes("paint-order") ? elements.filter(([, within]) => within).map(([element]) => element) : [];
+  while (holding.length) {
+    const element = holding.pop();
+    if (!element || lettered.has(element)) continue;
+    lettered.add(element);
+    holding.push(parents.get(element), ...(uses.get(element) ?? []));
+  }
+  const sides = ["width", "height"];
+  const asked = (element) => sides.map((side) => (/^(?:auto|100%)$/.test(element[side]) ? undefined : element[side]));
+  // Whether a frame is as large as the <svg> or picture around its symbols, which the renderer knows itself.
+  const wholes = new Map();
+  function isFullFrame(frame) {
+    if (!symbolic.has(frame) && frame?.name !== "symbol") return true;
+    if (!wholes.has(frame)) {
+      wholes.set(frame, false);
+      const around = frame.name === "symbol" ? uses.get(frame) ?? [] : [frame];
+      wholes.set(frame, !frame.viewBox && [frame, ...around].every((one) => asked(one).every((side) => !side)) && around.every((one) => isFullFrame(frames.get(one))));
+    }
+    return wholes.get(frame);
+  }
+  const plain = (element) => {
+    let frame = frames.get(element);
+    while (frame?.name === "symbol") frame = frames.get(frame);
+    return frame;
+  };
+  // What <use> and url() draw elsewhere than it is written: in which <svg>, and whether its percentages count
+  // from another size there. The renderer takes those of that <svg>, and this code those of a <symbol> it is in.
+  const moved = new Map();
+  const next = [];
+  const from = (element, svg, across) => {
+    const used = element.name === "use" ? target(element) : undefined;
+    const lost = across || !isFullFrame(frames.get(element));
+    // A symbol has a size of its own.
+    if (used) next.push([used, svg, used.name !== "symbol" && (across || (frames.get(element) !== frames.get(used) && !(isFullFrame(frames.get(element)) && isFullFrame(frames.get(used)))))]);
+    for (const id of links.get(element)) {
+      const used = byId.get(id);
+      // A browser takes a filter's of what it is on, and of all others where they are written.
+      if (used) next.push([used, svg, used.name === "filter" ? lost : symbolic.has(used) || svg !== plain(used)]);
+    }
+  };
+  if (elements.some(([{ name }], i) => i && /^(?:svg|symbol)$/.test(name))) {
+    for (const [element] of elements) from(element, plain(element), false);
+    // What a style sheet puts them on isn't known here.
+    const svg = elements.some(([{ name }], i) => i && name === "svg") ? null : top;
+    for (const id of linked(sheets)) {
+      const used = byId.get(id);
+      if (used) next.push([used, svg, used.name === "filter" || !svg || symbolic.has(used)]);
+    }
+  }
+  while (next.length) {
+    let [element, svg, across] = next.pop();
+    const before = moved.get(element);
+    // In more than one <svg>, so not all of them are the right one.
+    if (before && before.svg !== svg) svg = null;
+    across ||= before?.across ?? false;
+    if (before && before.svg === svg && before.across === across) continue;
+    moved.set(element, { svg, across });
+    from(element, svg, across);
+    // What is in an <svg> with a size or viewBox of its own counts from that.
+    const framed = element.name === "svg" && (element.viewBox || sides.every((side) => element[side] && !element[side].includes("%")));
+    for (const child of children.get(element)) if (child.name !== "symbol") next.push([child, framed ? element : svg, across && !framed]);
+  }
+  // What says that these count from the picture, and which sizes are in percent if left out.
+  const regions = {
+    filter: ["filterUnits", ...sides], mask: ["maskUnits", ...sides], pattern: ["patternUnits"],
+    linearGradient: ["gradientUnits", "x2"], radialGradient: ["gradientUnits", "cx", "cy", "r"],
+  };
+  for (const [element, { svg, across }] of moved) {
+    if (!across) continue;
+    const { name } = element;
+    const symbol = name === "use" ? target(element) : undefined;
+    const [units, ...left] = regions[name] ?? [];
+    const placed = !units || (element[units] === "userSpaceOnUse" && (name === "filter" || svg !== plain(element)));
+    // Without a size it is as large as what is around, which matters if that scales it or cuts it off.
+    const given = sides.filter((side) => element[side] ?? (symbol && symbol[side]) ?? (uses.get(element) ?? [{}]).every((use) => use[side]));
+    if ((name === "svg" ? given.length === 1 || (element.viewBox && !given.length) : symbol?.name === "symbol" && given.length < 2) ||
+      (placed && left.some((key) => element[key] === undefined) && (element.href ?? element["xlink:href"]) === undefined) ||
+      Object.entries(element).some(([key, given]) => given.includes("%") &&
+        (key === "style" ? /stroke-(?:width|dash\w+)\s*:[^;]*%/.test(given) : outlined.test(key) || (placed && (geometry.has(key) || /^(?:[df][xy]|[xy][12])$/.test(key))))))
+      missing.add("% in what a <symbol> or <svg> takes from elsewhere");
+  }
   // What an element is in the table above.
-  const kinds = (element, within) => (symbolic.has(element) ? [...sort(element, within), "in symbol"] : sort(element, within));
+  const kinds = (element, within) => [
+    ...sort(element, within), ...(symbolic.has(element) || moved.get(element)?.across ? ["in symbol"] : []), ...(lettered.has(element) ? ["with text"] : []),
+  ];
   function sort(element, within) {
     const { name, x, y, dx, dy } = element;
     if (element === top) return ["root"];
@@ -508,8 +695,7 @@ function supported(svg, handwritten, size) {
     if (name === "font-weight" && /^\d+$/.test(text) && text % 100) return String(text > 500 ? 700 : 400) + (important ? " !important" : "");
     if (name === "transform" && text.includes("%")) refuse("% in transform");
     const skipped = handwritten ? ignored[name] : undefined;
-    // It reads paint-order for shapes, but not for text.
-    if (skipped?.test(text) && (name !== "paint-order" || svg.includes("<text"))) refuse(name + ": " + text.slice(0, 40));
+    if (skipped?.test(text)) refuse(name + ": " + text.slice(0, 40));
     return result + (important ? " !important" : "");
   }
 
@@ -528,6 +714,8 @@ function supported(svg, handwritten, size) {
   function check(kinds, name, given) {
     const kind = kinds.find((kind) => misread[name]?.[0].test(kind));
     if (kind && !harmless(name, given)) refuse(`${name} on <${kind.split(" ").at(-1)}>`);
+    // The renderer reads it for shapes only.
+    if (name === "paint-order" && handwritten && kinds.includes("with text") && !/^\s*(?:normal|fill)/i.test(given)) refuse(name + ": " + given.replace(/\s*!.*/, "").slice(0, 40));
     if (name === "filter" && kinds.includes("root") && /drop-shadow|url/i.test(given)) cast = true;
     if (name === "filter" && kinds.some((kind) => /^(?:root|switch)$/.test(kind))) whole = true;
     // The background isn't part of what these apply to.
@@ -593,7 +781,6 @@ function supported(svg, handwritten, size) {
 
   const inline = 1e9;
   const texts = /^(?:text|tspan|textPath|text a|in symbol|placed tspan)$/;
-  const outlined = /^stroke-(?:width|dash)/;
   const nonzero = /[1-9]/;
   const spacing = /^(?:(?:letter|word)-spacing|stroke-dash(?:array|offset))$/;
   const drawn = /^(?:path|line|polyline|polygon|rect|circle|ellipse)$/;
@@ -658,10 +845,12 @@ function supported(svg, handwritten, size) {
   const boxes = [];
   // Whether something in a symbol has an outline in percent for what is in it.
   let loose = false;
-  const sides = (element, around) => element.viewBox?.trim().split(/[\s,]+/).slice(2).map(Number) ?? ["width", "height"].map((side, i) => {
+  const viewportSize = (element, around) => element.viewBox?.trim().split(/[\s,]+/).slice(2).map(Number) ?? sides.map((side, i) => {
     const [, n, unit] = /^\s*([\d.]+)(%|[a-z]*)\s*$/i.exec(element[side] ?? "100%") ?? [];
     return unit === "%" ? (n / 100) * around[i] : n * (unit ? pixels[unit.toLowerCase()] : 1);
   });
+  // Without a viewBox, a size on <use> replaces the symbol's own.
+  const extent = (symbol) => (symbol.viewBox || (uses.get(symbol) ?? []).every((use) => asked(use).every((side, i) => !side || side === symbol[sides[i]])) ? viewportSize(symbol, []) : []);
   const shares = (key, given, [w, h]) => given?.replace(/[-+]?[\d.]+%/g, (part) => {
     if (!(w && h)) refuse("% in a <symbol> without a viewBox");
     return String((parseFloat(part) / 100) * (/^(?:d?x|x\d|cx|rx|width)$/.test(key) ? w : /^(?:d?y|y\d|cy|ry|height)$/.test(key) ? h : Math.hypot(w, h) / Math.SQRT2));
@@ -677,7 +866,7 @@ function supported(svg, handwritten, size) {
         return "<style>" + encode(rules(parse(plain))) + "</style>";
       }
       if (!name) {
-        if (tag.startsWith("</s")) boxes.pop();
+        if (/^<\/(?:symbol|svg)\s*>/.test(tag)) boxes.pop();
         if (!boxes.at(-1)) loose = false;
         return tag;
       }
@@ -691,7 +880,7 @@ function supported(svg, handwritten, size) {
       const symbol = name === "use" && target(element);
       const box = boxes.at(-1);
       // What it holds and its outline take the size it gives them, and its place that of what is around.
-      const frame = name === "symbol" ? sides(element, []) : name === "svg" && box ? sides(element, box) : box;
+      const frame = name === "symbol" ? extent(element) : name === "svg" && box ? viewportSize(element, box) : box;
       if (/^(?:symbol|svg)$/.test(name) && !tag.endsWith("/>")) boxes.push(frame);
       if (name === "svg" && box && loose) refuse("stroke-width in % around an <svg>");
       const outline = (given) => {
@@ -735,10 +924,13 @@ function supported(svg, handwritten, size) {
       }
       let more = "";
       // Without a size on <use>, a symbol's own counts. Without any, it is all of the symbol around.
-      const sized = symbol?.name === "symbol" ? symbol : name === "svg" && box ? {} : undefined;
+      const sized = symbol?.name === "symbol" ? symbol : name === "svg" && !root ? {} : undefined;
+      // Only one side of an <svg> doesn't cut it off.
+      const lone = name === "svg" && (element.width === undefined) !== (element.height === undefined);
+      const filled = lone || (box && ((box[0] && box[1]) || ((sized === symbol ? symbol : element)?.viewBox && !isFullFrame(frames.get(element)))));
       if (sized)
-        for (const side of ["width", "height"]) {
-          const given = sized[side] || (box?.[0] && box[1] ? "100%" : "");
+        for (const side of sides) {
+          const given = sized[side] || (filled ? "100%" : "");
           if (element[side] === undefined && given) more += ` ${side}="${encode(box ? shares(side, given, box) : given)}"`;
         }
       // Only lines and paths have markers, though a shape can inherit one.
@@ -774,7 +966,11 @@ function supported(svg, handwritten, size) {
           (key === "xml:space" && !/^(?:text|tspan|textPath|a)$/.test(name))) return "";
         else if (/^(?:xlink:)?href$/.test(key)) {
           // An SVG in here would need all of these checks as well.
-          if (/image$/i.test(name) && /^\s*data:(?!image\/(?:png|jpe?g|gif)\s*[;,])/i.test(given)) refuse(given.trim().slice(5, 40).split(/[;,]/)[0] + " images");
+          if (/image$/i.test(name) && /^\s*data:/i.test(given)) {
+            const { href, refused } = embedded(Resvg, given);
+            if (refused) refuse(refused);
+            else next = href;
+          }
         } else if (key === "transform" && given.trim() === "none") return "";
         else if (name === "textPath" && (key === "path" || (key === "side" && given.trim() === "right"))) refuse(key + " on <textPath>");
         else if (key === "transform-origin") refuse(key);
@@ -1106,7 +1302,7 @@ function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css
   new Resvg(source, { font }).free();
   const missing = unknown(source);
   if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
-  const { svg: flat, background, sized, css, turn, functions, whole, top, missing: unsupported } = supported(source, handwritten, size);
+  const { svg: flat, background, sized, css, turn, functions, whole, top, missing: unsupported } = supported(Resvg, source, handwritten, size);
   // The server lays it out again with these.
   if (!used && Object.keys(css).length) return { css };
   if (unsupported || unread) return { unsupported: unsupported || unread };

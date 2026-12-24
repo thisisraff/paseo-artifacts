@@ -80,7 +80,7 @@ Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and th
 
 The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
-- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`.
+- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`, also under the wrong one of these types. CMYK and damaged ones, photos turned by their EXIF data, and a GIF whose first frame is smaller than the image stay as code.
 - CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
 - Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours.
 - Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
@@ -96,14 +96,16 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - `drop-shadow()` without a colour where the SVG sets `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
 - A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead. With a shadow, a white background too.
 - In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color`, or `flood-color` of a `<feDropShadow>` in sRGB, other than basic ones such as `white`. Use hex there.
-- Percentages in a `<symbol>` without a `viewBox`, and a `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it, or an `<svg>` inside a symbol from around it.
+- Percentages in a `<symbol>` without a `viewBox`, and an `<svg>` with a `viewBox` but no size in one that gets its size from `<use>` or its own attributes. Give the symbol a `viewBox`.
+- Percentages in something that a `<symbol>` uses from outside it or the other way round, or in a clip, mask, pattern, filter or gradient used by another `<svg>` or `<symbol>` inside the picture. Those of a gradient’s or pattern’s default units work.
+- A `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it, or an `<svg>` inside a symbol from around it.
 - `pathLength` with dashes on anything but a `<circle>` or `<line>`, with dashes set in a style sheet or around the shape, or with a `startOffset` that isn’t in percent. With no dashes or nonpercentage startOffset, pathLength alone does not prevent rendering.
 - A `transform` on the whole picture that moves it, is set in a style sheet, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
 - `<textPath>` with its own `path` or on the right side.
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
 - CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
 - Selectors such as `:root`, `:nth-child()`, `:not()` and `~`, nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
-- Right-to-left `direction`, small caps and `paint-order` on text, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
+- Right-to-left `direction`, small caps and `paint-order` on text or around it, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
 
 These look different without a notice:
@@ -114,6 +116,9 @@ These look different without a notice:
 - Rounded corners and shadows on the picture as a whole are left out.
 - A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
 - `<feDisplacementMap>` moves edges by a different amount, so a rough or wavy edge has another outline.
+- `<feDiffuseLighting>` and `<feSpecularLighting>` draw a bevel with its light and shadow in slightly other places.
+- Embedded images lose their colour profile and gamma, so strong colours of a Display P3 photo or screenshot look paler. Only the first frame of an animated one shows. A JPEG damaged in the middle can break off differently.
+- The tiles of a pattern can be up to a pixel off.
 - On a whole picture with a `transform`, a shadow that reaches past the picture’s edge is drawn whole, where a browser cuts it off before turning it.
 - A straight line with markers and a `url()` filter without a size in user units is drawn, where a browser leaves it out.
 - Pictures from other addresses are left out, because nothing is fetched.
