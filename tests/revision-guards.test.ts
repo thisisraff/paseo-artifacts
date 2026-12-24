@@ -9,7 +9,7 @@ import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/
 import { formatSchema } from "../shared/library";
 import { registerCreation } from "../server/creation";
 import { guarded, noteCreated, noteRead } from "../server/guarded";
-import { createDesign, edit, InvalidChanges, preview, reviseDesign, type DesignChange } from "../server/store";
+import { createDesign, edit, InvalidChanges, preview, publish, reviseDesign, type DesignChange } from "../server/store";
 import { adapters, type Change } from "../server/submission-formats";
 
 assert.ok(home);
@@ -125,3 +125,51 @@ test("a failed element read shows no notes or order, so it doesn't count as read
     assert.ok(!saved.isError, saved.text);
   }
 });
+
+// Render and patch compare only the screen they write, so someone else's edit can land inside the save.
+const size = { width: 1920, height: 1080 };
+const saves = {
+  patch: { changes: [{ op: "replace", screen: "a", find: ">a<", replace: ">A<" }] },
+  render: { changes: [{ op: "screen", id: "a", title: "Slide a", ...size, html: page("A") }] },
+  "render of a new slide": { changes: [{ op: "screen", ...slide("c"), ...size }] },
+} satisfies Record<string, { changes: Change[] }>;
+type Deck = Awaited<ReturnType<typeof deck>>;
+async function saveBoard(d: Deck, name: keyof typeof saves, meanwhile = async () => {}) {
+  const { changes } = saves[name];
+  const [change] = changes;
+  const base = (await d.now()).boards.find(({ id }) => id === "a")!.sourceRevision;
+  await guarded("chat", { root: d.root, project: d.root }, format, d.key, undefined, changes, async () => {
+    await meanwhile();
+    if (change.op === "replace")
+      return publish(d.root, d.key, { design: d.key, id: "a", baseRevision: base!, ops: [{ find: change.find, replace: change.replace }] });
+    const { op: _, html, ...screen } = change;
+    return publish(d.root, d.key, html, undefined, screen, screen.id === "a" ? base : undefined);
+  });
+}
+const edits = {
+  screen: { user: { op: "replace", screen: "b", find: ">b<", replace: ">Mine<" }, agent: { op: "screen", id: "b", title: "Slide b", html: page("Agent") }, read: { screen: "b" } },
+  notes: { user: { op: "notes", screen: "b", text: "Mine" }, agent: { op: "notes", screen: "b", text: "Agent" }, read: {} },
+  "cleared notes": { user: { op: "notes", screen: "b", text: "" }, agent: { op: "notes", screen: "b", text: "Agent" }, read: {} },
+  order: { user: { op: "move", screen: "b", to: 1 }, agent: { op: "move", screen: "b", to: 2 }, read: {} },
+} satisfies Record<string, { user: DesignChange; agent: DesignChange; read: object }>;
+for (const name of Object.keys(saves) as (keyof typeof saves)[]) {
+  for (const [what, { user, agent, read }] of Object.entries(edits))
+    test(`${what} that someone changed during a ${name} needs a read first`, async (t) => {
+      const d = await deck(t);
+      await saveBoard(d, name, async () => {
+        await reviseDesign(d.root, d.key, d.root, (await d.now()).revision, [user], { batch: "user" });
+      });
+      const { revision } = await d.now();
+      await assert.rejects(d.change(agent), refused("read-first"));
+      assert.equal((await d.now()).revision, revision);
+      await noteRead("chat", { root: d.root, project: d.root }, format, d.key, (await adapters.design.read({ root: d.root, project: d.root }, d.key, read)).saw);
+      await d.change(agent);
+    });
+  test(`a ${name} on its own forgets nothing the chat knew`, async (t) => {
+    const d = await deck(t);
+    await saveBoard(d, name);
+    for (const { agent } of Object.values(edits)) await d.change(agent);
+    await d.change({ op: "screen", id: "a", title: "Slide a", html: page("again") });
+    if (name === "render of a new slide") await d.change({ op: "notes", screen: "c", text: "Agent" });
+  });
+}
