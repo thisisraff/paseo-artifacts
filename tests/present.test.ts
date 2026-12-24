@@ -50,7 +50,10 @@ type Props = Record<string, any>;
 
 // Present without a browser: just enough of React to keep state and memos by place and key.
 // Effects don't run, and the frame is a stub that hands over its props.
-async function present(host: { call: (input: Props) => Promise<unknown>; save: (still: Props) => Promise<unknown> }) {
+async function present(
+  host: { call: (input: Props) => Promise<unknown>; save: (still: Props) => Promise<unknown> },
+  slides = ["<script>boardData.list()</script>"],
+) {
   const { outputFiles } = await build({
     entryPoints: ["client/presentation.web.tsx"],
     bundle: true,
@@ -120,11 +123,10 @@ async function present(host: { call: (input: Props) => Promise<unknown>; save: (
         "./poster.web": {},
       })[name] ?? {},
   });
-  const board = {
-    id: "one", mode: "interactive", html: "<script>boardData.list()</script>", error: null,
-    sourceRevision: "1", width: 320, height: 180,
-  };
-  const props = { hostId: "h", workspaceId: "w", fileKey: "f", boards: [board] };
+  const boards = slides.map((html, i) => ({
+    id: `slide-${i}`, mode: "interactive", html, error: null, sourceRevision: "1", width: 320, height: 180,
+  }));
+  const props = { hostId: "h", workspaceId: "w", fileKey: "f", boards };
   const Root = () => {
     const { action, presentation } = module.exports.usePresentation(props, 0, {});
     return [action, presentation];
@@ -142,14 +144,22 @@ async function present(host: { call: (input: Props) => Promise<unknown>; save: (
       assert.ok(button, label);
       button.props.onClick({ stopPropagation() {} });
     },
+    label() {
+      render();
+      return found.find(({ props }) => props.role === "region")!.props["aria-label"];
+    },
     frame() {
       render();
       const view = found.find(({ type }) => type === BoardView)!.props;
-      const instance: string = /instance:\\"([\w-]+)/.exec(view.slide.html)![1];
+      // Only a page that uses boardData gets one.
+      const instance = /instance:\\"([\w-]+)/.exec(view.slide.html)?.[1];
       const replies: any[] = [];
       return {
         instance,
         replies,
+        // What the injected listeners post for a key or click inside the page.
+        navigate: (key: string) =>
+          view.onMessage(new RegExp(`\\\\"${key}\\\\":\\\\"([\\w-]+)`).exec(view.slide.html)![1], () => {}),
         status: view.onStatus as (status: string) => void,
         send: (message: Props) => view.onMessage(message, (reply: unknown) => replies.push(reply)),
         capture: (html: string, seen: number) =>
@@ -183,4 +193,65 @@ test("Retry on a stopped slide starts a new run, whose still is saved after the 
   await sleep(20);
   assert.deepEqual(saved, ["<p>Second run</p>"]);
   assert.notEqual(second.instance, first.instance);
+});
+
+const data = "<script>boardData.list()</script>";
+const plain = "<p>Plain</p>";
+const write = { type: "artifact-data", id: 1, op: "set", key: "k", value: "1" };
+const working = (saved: string[] = []) => ({
+  call: async () => ({ value: "null", before: "a", after: "b" }),
+  save: async ({ html }: Props) => saved.push(html),
+});
+
+test("a press that advances and saves data keeps its still, and repeated presses move one slide", async () => {
+  const saved: string[] = [];
+  const show = await present(working(saved), [data, plain, plain, plain]);
+  show.press("Present");
+  const frame = show.frame();
+  frame.status("ready");
+  // The page's own click handler runs after the injected one, so its write arrives second.
+  frame.navigate("click");
+  frame.send(write);
+  frame.navigate("click");
+  await sleep(60);
+  frame.navigate("ArrowRight");
+  assert.equal(show.label(), "Slide 1 of 4");
+  frame.capture("<p>Done</p>", 1);
+  await sleep(100);
+  assert.deepEqual(saved, ["<p>Done</p>"]);
+  assert.equal(show.label(), "Slide 2 of 4");
+});
+
+test("Escape during a wait still exits, whatever is pressed before or after it", async () => {
+  const show = await present(working(), [plain, data, plain]);
+  show.press("Present");
+  show.frame().status("ready");
+  show.frame().navigate("click");
+  assert.equal(show.label(), "Slide 2 of 3", "a slide without saved data moves at once");
+  const frame = show.frame();
+  frame.status("ready");
+  frame.send(write);
+  for (const key of ["ArrowRight", "Escape", "ArrowRight"]) frame.navigate(key);
+  await sleep(20);
+  frame.capture("<p>Done</p>", 1);
+  await sleep(100);
+  assert.equal(show.label(), "Slide 1 of 3", "back on the slide it started from");
+  show.frame().navigate("ArrowRight");
+  await sleep(60);
+  assert.equal(show.label(), "Slide 1 of 3", "and no longer active");
+});
+
+test("a slide that isn't running moves at once, and a wait it interrupts doesn't move again", async () => {
+  const show = await present(working(), [data, data, plain, plain]);
+  show.press("Present");
+  show.frame().navigate("ArrowRight");
+  assert.equal(show.label(), "Slide 2 of 4", "not started yet");
+  const frame = show.frame();
+  frame.status("ready");
+  frame.navigate("ArrowRight");
+  frame.status("failed");
+  frame.navigate("ArrowRight");
+  assert.equal(show.label(), "Slide 3 of 4");
+  await sleep(100);
+  assert.equal(show.label(), "Slide 3 of 4");
 });

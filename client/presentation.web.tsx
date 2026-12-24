@@ -79,11 +79,28 @@ function Presentation({
     [page, open, attempt],
   );
   // Leaving a slide closes its page. Let a change that was just made reach its still, but
-  // never wait for a page that hasn't started or has already stopped.
+  // never wait for a page that hasn't started or has already stopped. A press inside the page
+  // arrives before the data it saves, so any running page that uses boardData gets a short wait.
   const running = useRef(false);
+  const pending = useRef<{ key: string }>(undefined);
   const move = useCallback(
-    (key: string) =>
-      running.current && live?.busy() ? void live.settled().then(() => go(key)) : go(key),
+    (pressed: string) => {
+      // One move waits at a time. The last press decides it, except that nothing undoes Escape.
+      const key = pending.current?.key === "Escape" ? "Escape" : pressed;
+      if (!running.current || !live?.remembers) {
+        pending.current = undefined;
+        go(key);
+      } else if (pending.current) {
+        pending.current.key = key;
+      } else {
+        const wait = (pending.current = { key });
+        void live.settled().then(() => {
+          if (pending.current !== wait) return;
+          pending.current = undefined;
+          go(wait.key);
+        });
+      }
+    },
     [live],
   );
   const leave = useRef(move);
