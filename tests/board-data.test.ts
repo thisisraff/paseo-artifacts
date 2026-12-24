@@ -389,6 +389,12 @@ test("a still names the data its run showed, and a run that missed a change save
   quiet.receive(shot(quiet.instance, 0), true, () => {});
   await settle();
   assert.deepEqual(saved, [a, b, c]);
+
+  // Without the current data's hash, a still would replace a valid one and never be shown.
+  const unknown = host(async () => ({ error: "No" }), { save });
+  unknown.receive(shot(unknown.instance, 0), true, () => {});
+  await settle();
+  assert.deepEqual(saved, [a, b, c], "a still with unknown data isn't saved");
 });
 
 const live = page.replace("start()", "boardData.get('water')");

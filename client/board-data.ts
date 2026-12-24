@@ -91,6 +91,8 @@ export function liveBoard(
   async function keep(capture: Snapshot) {
     const at = seen;
     if (remembers && shown === undefined) await ask({ op: "list" });
+    // That request failed. A still without its data's hash would only replace a valid one.
+    if (remembers && shown === undefined) return;
     // The page has had newer data since. Its next still shows that.
     if (shown === null || seen !== at) return;
     const state = remembers ? shown : undefined;
