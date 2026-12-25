@@ -135,7 +135,7 @@ const rowOf = (part: string) => {
 const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
 
 // What a screen's file holds: HTML, or an App's source, which stays readable when it can't run.
-const textOf = (board: Awaited<ReturnType<typeof preview>>["boards"][number]) => ("source" in board && board.source) || board.html;
+const textOf = (board: Awaited<ReturnType<typeof preview>>["boards"][number]) => (board.mode === "component" && "source" in board && board.source) || board.html;
 const design: Adapter = {
   content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
   ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
@@ -215,7 +215,7 @@ const design: Adapter = {
     if (!board)
       throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
     const { id } = board;
-    const app = "source" in board;
+    const app = board.mode === "component";
     const html = textOf(board);
     if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
     const part = { title, revision, screen: id };

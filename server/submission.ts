@@ -440,8 +440,8 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         }
         const design = await preview(at.root, key, at.project);
         if (design.revision !== revision) return stale();
-        const saved = design.boards.filter((board) => board.html || board.error || "source" in board);
-        const apps = saved.filter((board) => "source" in board && !board.error).map((board) => board.id);
+        const saved = design.boards.filter((board) => board.html || board.error || board.mode === "component");
+        const apps = saved.filter((board) => board.mode === "component" && !board.error).map((board) => board.id);
         const boards = saved.filter((board) => !apps.includes(board.id));
         const all = boards.map((board) => board.id);
         const unknown = screens?.filter((screen) => !all.includes(screen) && !apps.includes(screen)) ?? [];

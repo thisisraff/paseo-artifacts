@@ -829,11 +829,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
             "\nCurrent pins. They replace the pins listed in the attachment:\n" +
             pinLines(pins.filter((p) => p.sent === job.receipt)).join("\n");
         const board = boards.find((b) => b.id === id);
-        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null && !("source" in boards[0]);
+        const empty = boards.length === 1 && boards[0].html === null && boards[0].error === null && boards[0].mode !== "component";
         if (id !== undefined && !board)
           throw unknownBoard(id, target.key, title, empty ? [] : boards);
         // An App's source stays readable even when it can't run, so the agent can repair it.
-        const app = board && "source" in board ? board.source : undefined;
+        const app = board?.mode === "component" && "source" in board ? board.source : undefined;
         const content = app ?? board?.html;
         if (!empty && id && !content) throw Error();
         if (job) {
@@ -1924,7 +1924,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       throw error;
     });
     const interrupted = !job && generating;
-    const saved = boards.filter((b) => b.html || b.error || "source" in b);
+    const saved = boards.filter((b) => b.html || b.error || b.mode === "component");
     const notice = failure && typeof failure !== "string"
       ? editNotice(failure.edit, kind === "deck", saved)
       : failure;

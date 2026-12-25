@@ -1228,6 +1228,39 @@ test("reading before the first render reports an empty design, not a replacement
   }
 });
 
+test("a page whose manifest has a source field of its own is still a page, also before its first render", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const mark = async () => {
+    const file = f.file(key, "design.json");
+    const design = JSON.parse(await readFile(file, "utf8"));
+    design.boards[0].source = "imported from a site";
+    await writeFile(file, JSON.stringify(design));
+  };
+  const [render, read] = (await f.open())!;
+  await mark();
+  const empty = await read.execute({}, f.context);
+  assert.deepEqual(JSON.parse(empty.text!).screens, [], empty.text);
+  assert.ok(!(await render.execute({ screen, html: page("Old") }, f.context)).isError);
+  await mark();
+  const found = JSON.parse((await read.execute({ id: "trips", find: "Old" }, f.context)).text!);
+  assert.equal(found.matches?.length, 1, JSON.stringify(found));
+  assert.match(JSON.parse((await read.execute({ id: "trips", element: "trips" }, f.context)).text!).outerHTML, /Old/);
+});
+
+test("an unwritten page with a source field of its own doesn't count as saved", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const file = f.file(key, "design.json");
+  const design = JSON.parse(await readFile(file, "utf8"));
+  design.boards[0].source = "imported from a site";
+  delete design.generating;
+  await writeFile(file, JSON.stringify(design));
+  f.reload();
+  const { status, error } = await f.view(key);
+  assert.deepEqual([status, error], ["failed", "No artboard was saved. Submit the brief again."]);
+});
+
 async function lunchRequest(t: TestContext) {
   const f = await setup(t);
   const { key } = await f.start();
