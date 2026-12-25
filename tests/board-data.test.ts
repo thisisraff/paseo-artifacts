@@ -927,3 +927,82 @@ test("a history that can't be written doesn't reject the save, and the next save
   await t.ask(set("water", 2));
   assert.equal((await t.entries()).length, 1);
 });
+
+const twoKeys = '{"version":1,"data":{\n"water":1,\n"walk":2\n}}\n';
+// A checkout that arrived with committed data, and what its archived card brings back, if it has one.
+async function checkoutWithData() {
+  const t = await checkout((dir) => writeFile(join(dir, "state.json"), twoKeys));
+  git(t.root, "init", "-q");
+  git(t.root, "add", ".");
+  git(t.root, "commit", "-qm", "Design");
+  return {
+    ...t,
+    file: join(t.dir, "state.json"),
+    async afterArchiving() {
+      await archive(project, t.root, "Checkout");
+      await rm(t.root, { recursive: true });
+      const item = (await archived(project)).find((x) => x.artifactId === t.artifactId);
+      if (!item) return null;
+      const dest = { root: await workspace(), project };
+      const { key } = await continueIn({ archive: item }, dest, async () => true);
+      const left = await boards.readState(await folder(dest.root, key));
+      return left && JSON.parse(left).data;
+    },
+  };
+}
+const remove = (key: string) => ({ op: "delete" as const, key });
+
+test("a checkout without history gets an archived card once a request changes its data, also by deleting", async () => {
+  const cases = [
+    { requests: [remove("water")], left: { walk: 2 } },
+    { requests: [remove("water"), remove("walk")], left: {} },
+    { requests: [set("water", 3)], left: { water: 3, walk: 2 } },
+    { requests: [remove("gone"), set("water", 1), get("water"), { op: "list" as const }], left: null },
+  ];
+  for (const { requests, left } of cases) {
+    const t = await checkoutWithData();
+    for (const request of requests) await t.ask(request);
+    assert.equal((await t.entries()).length, left ? 1 : 0, JSON.stringify(requests));
+    if (!left) assert.equal(await readFile(t.file, "utf8"), twoKeys);
+    assert.deepEqual(await t.afterArchiving(), left);
+  }
+});
+
+test("putting stored data back in a recreated checkout without history also gives it an archived card", async () => {
+  type Checkout = Awaited<ReturnType<typeof checkoutWithData>>;
+  const ask = (request: DataRequest) => (t: Checkout) => t.ask(request);
+  const cases = [
+    { use: ask(get("water")), edited: { water: 9 }, removed: null },
+    { use: ask(remove("gone")), edited: { water: 9 }, removed: null },
+    { use: ask(remove("water")), edited: {}, removed: null },
+    { use: ask(set("walk", 2)), edited: { water: 9, walk: 2 }, removed: { walk: 2 } },
+    { use: (t: Checkout) => assert.rejects(t.ask({ op: "set", key: "a", value: "{" })), edited: { water: 9 }, removed: null },
+    {
+      use: async (t: Checkout) =>
+        continueIn({ ...t, project, type: design }, { root: await workspace(), project }, async () => true),
+      edited: { water: 9 },
+      removed: null,
+    },
+  ];
+  for (const { use, ...left } of cases)
+    for (const change of ["edited", "removed", "none"] as const) {
+      const t = await checkoutWithData();
+      const saved = await workspace();
+      await cp(t.root, saved, { recursive: true });
+      // Changed outside a board, and noticed by a read.
+      if (change === "edited") await writeFile(t.file, '{"version":1,"data":{"water":9}}');
+      if (change === "removed") await rm(t.file);
+      await t.ask(get("water"));
+      assert.equal((await t.entries()).length, 0);
+      await rm(t.root, { recursive: true });
+      await cp(saved, t.root, { recursive: true });
+      if (change === "none") {
+        await t.ask(get("water"));
+        assert.equal((await t.entries()).length, 0, "the same data records nothing");
+        continue;
+      }
+      await use(t);
+      assert.equal((await t.entries()).length, 1, change + " " + use);
+      assert.deepEqual(await t.afterArchiving(), left[change], change + " " + use);
+    }
+});
