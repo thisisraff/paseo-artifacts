@@ -11,6 +11,7 @@ import { OneLibrary } from "./client/one-library";
 import { share } from "./client/copies";
 
 import { ArtifactPill, studios } from "./client/studios";
+import { CreatingSettings } from "./client/settings";
 
 const screen = { id: "artifacts-library", title: "Artifacts" };
 
@@ -64,6 +65,7 @@ export default function contribute(client: PluginClientContext) {
       />
     ),
   });
+  const removeSettings = client.addSettingsScreen({ id: "creating", title: "Artifacts", icon: "Layers", Component: CreatingSettings });
   const removeItem = client.addSidebarHeaderItem({ ...screen, Component: LibraryItem });
   return () => {
     if (leave) leave();
@@ -72,6 +74,7 @@ export default function contribute(client: PluginClientContext) {
     if (removeSource) removeSource();
     if (removePill) removePill();
     panels.dispose();
+    removeSettings();
     removeItem();
     removeScreen();
   };

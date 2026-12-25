@@ -74,6 +74,15 @@ export function personalDirectory() {
 export function galleryDirectory() {
   return storage(["gallery"], true);
 }
+// What each chat has read or written (see seen.ts).
+export function seenDirectory() {
+  return storage(["seen"], true);
+}
+// Pictures agents imported, named by their content. Saved pages and their history only hold the name.
+// shortcut: nothing removes a picture, add a sweep over every log and workspace if they add up
+export function imageDirectory(create: boolean) {
+  return storage(["images"], create);
+}
 export function posterDirectory(workspace: string, create: boolean) {
   return storage(["posters", digest.parse(workspace)], create);
 }
@@ -159,6 +168,10 @@ async function restore(objects: string, id: string, before?: Files) {
     else files[file] = key === null ? null : await blob(objects, key, file);
   }
   return files;
+}
+// The files of an earlier revision, while the history still has them.
+export async function filesAt(project: string, id: string, revision: string) {
+  return restore(join(await directory(project, id, false), "objects"), z.string().regex(/^[a-f0-9]{64}$/).parse(revision));
 }
 // Keep complete recent turns plus the latest snapshot for each worktree.
 // Publish the smaller log before sweeping, so a crash can only leave extra blobs.

@@ -271,6 +271,7 @@ test("archive cards keep the last display name when the archive hook has no cust
     return () => {};
   };
   t.after(contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: register,
     handle: (contract: { name: string }, fn: Function) => register(contract.name, fn),
   } as never));

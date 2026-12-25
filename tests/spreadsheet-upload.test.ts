@@ -21,6 +21,7 @@ async function fixture() {
   const paseo = { workspaces: { ref: () => workspace } };
   let send!: Send;
   const dispose = contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: () => () => {},
     handle(contract: PluginRpcContract, handler: Function) {
       if (contract.name === importSheet.name)

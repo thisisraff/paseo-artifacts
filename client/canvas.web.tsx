@@ -23,6 +23,7 @@ import {
 } from "./layout";
 import { destination, fromRuntimeSchema } from "../shared/runtime-protocol";
 import { frameDocument } from "./runtime";
+import { useImages } from "./images";
 export { Poster } from "./poster.web";
 import { PosterPicker, usePoster } from "./poster.web";
 import { usePlayback, address } from "./interactive.web";
@@ -37,6 +38,7 @@ type Gesture = {
   y: number;
   view: View;
   board?: Placed;
+  missed: boolean; // A comment was meant for a board, but nothing there takes one.
   pointer: number;
 };
 
@@ -56,23 +58,25 @@ export function Frame({
   onMessage: (event: unknown) => void;
 }) {
   const [{ phase, attempt }, dispatch] = useReducer(frameState, initialFrame);
+  const shown = useImages(html);
+  const waiting = shown === undefined;
   useEffect(() => {
-    if (phase !== "loading" && phase !== "retrying") return;
+    if (waiting || (phase !== "loading" && phase !== "retrying")) return;
     const retry = phase === "retrying";
     const timer = setTimeout(
       () => dispatch({ type: retry ? "retry" : "timeout", attempt }),
       retry ? 250 : 8000,
     );
     return () => clearTimeout(timer);
-  }, [phase, attempt]);
+  }, [phase, attempt, waiting]);
   return (
     <>
-      {phase !== "failed" && (
+      {phase !== "failed" && !waiting && (
         <HtmlFrame
           key={attempt}
           testID={sourceIds ? "inspect-preview" : undefined}
           csp={{ resourceDomains: [], connectDomains: [] }}
-          html={frameDocument(html, id, controls, sourceIds)}
+          html={frameDocument(shown, id, controls, sourceIds)}
           fill
           onMessage={onMessage}
           onError={({ type }) =>
@@ -749,9 +753,12 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const clicked = (e.target as HTMLElement).closest<HTMLElement>("[data-art-board]")?.dataset
       .artBoard;
     if (!board && clicked && boards.some((b) => b.mode === "interactive")) choose(clicked);
-    if (!board && editor.start(e, commenting)) return;
+    if (!board && editor.start(e, commenting)) {
+      if (commenting) setNotice("");
+      return;
+    }
     if (board) editor.deselect();
-    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board };
+    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board, missed: commenting && !!clicked };
   }
   function move(e: PointerEvent) {
     if (editor.pointer(e)) return;
@@ -782,7 +789,11 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const g = gesture.current;
     if (!g || g.pointer !== e.pointerId) return;
     gesture.current = null;
-    if (!g.board) return;
+    if (!g.board) {
+      if (g.missed && e.type === "pointerup" && Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) < 3)
+        setNotice("This part can’t be commented on. Choose another part.");
+      return;
+    }
     if (e.type === "pointercancel") {
       setDraft(undefined);
       return;
@@ -931,6 +942,8 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       )}
       {playback.toolbar}
       {(conflict || notice) && (
+        // A notice lies over the canvas, so the page stays under the pointer.
+        <div style={conflict ? undefined : { position: "relative", height: 0, zIndex: 6 }}>
         <div
           role="alert"
           style={{
@@ -939,6 +952,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
             alignItems: "center",
             gap: 6,
             color: c.statusDanger,
+            background: c.surface0,
             flexWrap: "wrap",
           }}
         >
@@ -966,6 +980,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
               </button>
             </>
           )}
+        </div>
         </div>
       )}
       <div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>

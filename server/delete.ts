@@ -12,6 +12,7 @@ import { sheetFile } from "../shared/spreadsheet";
 import { purgeHistory, purgePosters, archived, inspectRemoval, version } from "./revisions";
 import { forgetSearch } from "./gallery-search";
 import { forgetIfLast } from "./personal";
+import { forgetPreviews } from "./previews";
 import { spreadsheetFolder } from "./spreadsheet";
 import { adoptSheetExport, forgetExports, recordedExports } from "./exports";
 
@@ -99,6 +100,7 @@ async function removeBroken(source: Broken, identity: string) {
     // unlink removes a name, never a link's target.
     for (const name of names) await unlink(join(dir, name));
     if (type !== "document") await rmdir(dir);
+    if (type === "design") await forgetPreviews(root, key);
     await forgetExports(root, storedFormat(type), key);
   });
 }
@@ -127,6 +129,7 @@ async function removeLive(source: Live, identity: string) {
       if (nested) await rmdir(dir);
     });
     await forgetExports(root, storedFormat(type), key);
+    if (type === "design") await forgetPreviews(root, key);
     await purgePosters(
       location,
       boards.map((b) => sourceRevision(JSON.stringify([key, b.id]))),

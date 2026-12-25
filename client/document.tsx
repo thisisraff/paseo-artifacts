@@ -369,11 +369,16 @@ export function DocumentEditor({
               accessibilityRole="alert"
               style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}
             >
-              File changed on disk. Your draft is still here.
+              {data?.changeSource === "agent"
+                ? "The agent changed this document."
+                : data?.changeSource === "studio"
+                  ? "This document was changed in Paseo."
+                  : "File changed on disk."}{" "}
+              Your draft is still here.
             </Text>
             <Text style={muted}>
               {confirm === revision
-                ? "Replace the current disk version with your draft?"
+                ? "Replace the current version with your draft?"
                 : "Take theirs keeps your draft in history. Undo can restore it."}
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>

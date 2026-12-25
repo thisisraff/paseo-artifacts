@@ -1,3 +1,4 @@
+import { guard } from "../shared/guard";
 import { captureMessage, posterLimit } from "../shared/poster";
 type Frame = { phase: "loading" | "loaded" | "retrying" | "failed"; attempt: number };
 type FrameEvent = { type: "timeout" | "startup" | "error" | "loaded" | "retry"; attempt: number };
@@ -28,28 +29,6 @@ export function takeSnapshot(instance: string) {
     return { width, height, html };
   };
 }
-
-// HtmlFrame installs its sandbox, CSP and host bootstrap before this string.
-// Its connect-src doesn't govern ICE. Lock down the page's global before any
-// saved script runs, including vendor aliases and newly exposed RTC interfaces.
-// Block direct child handles too. The opaque sandbox and frame-src policy still
-// matter for indexed/named frames. This is not a network security boundary.
-const guard = `<script>(() => {
-  const lock = (object, key, value) => Object.defineProperty(object, key, {
-    value, writable: false, configurable: false
-  });
-  const names = new Set(["RTCPeerConnection","webkitRTCPeerConnection","mozRTCPeerConnection",
-    "RTCDataChannel","RTCRtpSender","RTCRtpReceiver","RTCIceTransport","RTCSessionDescription"]);
-  for (const key of Object.getOwnPropertyNames(globalThis)) {
-    if (/^(?:webkit|moz|ms)?RTC/.test(key)) names.add(key);
-  }
-  for (const key of names) lock(globalThis, key, undefined);
-  for (const type of ["HTMLIFrameElement","HTMLFrameElement","HTMLObjectElement"]) {
-    const proto = globalThis[type]?.prototype;
-    if (!proto) continue;
-    for (const key of ["contentWindow","contentDocument"]) lock(proto, key, null);
-  }
-})();</script>`;
 
 export function previewScale(width: number, available: number, fitWidth: boolean) {
   return fitWidth && available > 0 ? available / width : 1;
@@ -87,7 +66,8 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       }
       for(const input of root.querySelectorAll("input"))input.removeAttribute("value");
       for(const input of root.querySelectorAll("textarea"))input.textContent="";
-      const html=root.outerHTML;
+      // Imported pictures go back to their names. A still keeps those, not the bytes.
+      const html=root.outerHTML.replace(/data:image\\/[a-z]+;artifact=([0-9a-f]{64}\\.[a-z]+);base64,[A-Za-z0-9+/=]+/g,"artifact-image:$1");
       if(html.length<=${posterLimit})send({type:"artifact-poster",instance:${JSON.stringify(instance)},width:innerWidth,height:innerHeight,html},"*");
     },220),{once:true});
   })();</script>`;

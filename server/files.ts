@@ -19,7 +19,7 @@ export const artifactsFolder = "artifacts";
 export const designRoot = (root: string, create = false) => artifactRoot(root, "designs", create);
 export async function artifactRoot(
   root: string,
-  kind: "designs" | "documents" | "spreadsheets",
+  kind: "designs" | "documents" | "spreadsheets" | ".previews",
   create = false,
 ) {
   let path = await realpath(root);

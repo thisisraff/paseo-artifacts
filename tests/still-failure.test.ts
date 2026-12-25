@@ -31,7 +31,7 @@ const react = `
 const stubs: Record<string, string> = {
   react,
   "react/jsx-runtime": `export * from "react"`,
-  "@tanstack/react-query": `export const useQuery = ({ queryKey }) => ({ data: window.saved[queryKey[3].board], isFetchedAfterMount: true });`,
+  "@tanstack/react-query": `export const useQuery = ({ queryKey }) => ({ data: window.saved[queryKey[3]?.board], isFetchedAfterMount: true });`,
   "@getpaseo/plugin/client": `
     export const useSubscription = () => ({ status: "ready" });
     export const useRpc = () => async (input) => window.sent.push(input.action) && { status: "ready", ticket: "t" };`,

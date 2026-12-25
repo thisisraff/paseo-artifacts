@@ -302,6 +302,38 @@ export async function readSpreadsheet(
   return result;
 }
 
+// Every row's typed cells, by sheet and row number.
+export async function spreadsheetRows(root: string, key: string) {
+  const { manifest, sheets, files } = await load(await spreadsheetFolder(root, key));
+  return {
+    revision: version(files),
+    rows: sheets.flatMap((sheet, s) => [...sheet].map(([row, cells]) => ({ sheet: manifest.sheets[s].name, row, cells }))),
+  };
+}
+
+// What a saved workbook holds, with formulas that work but calculate to an error.
+export async function describeSpreadsheet(root: string, key: string) {
+  const workbook = await load(await spreadsheetFolder(root, key));
+  const model = evaluated(build(workbook));
+  const { manifest, sheets, files } = workbook;
+  const errors = sheets.flatMap((sheet, s) =>
+    [...sheet].flatMap(([row, cells]) =>
+      Object.entries(cells).flatMap(([col, formula]) => {
+        const value = formula.startsWith("=") ? model.getFormattedCellValue(s, row, columnIndex(col)) : "";
+        return /^#(REF!|NAME\?|DIV\/0!|VALUE!|N\/A|NUM!|NULL!|CIRC!|SPILL!|CALC!|ERROR!|N\/IMPL!?)$/.test(value)
+          ? [{ cell: `${manifest.sheets[s].name}!${col}${row}`, formula, value }]
+          : [];
+      }),
+    ),
+  );
+  return {
+    title: manifest.title,
+    revision: version(files),
+    sheets: manifest.sheets.map((info, s) => ({ name: info.name, rows: sheets[s].size, lastRow: lastRow(sheets[s]) })),
+    errors,
+  };
+}
+
 function sheetIndex(manifest: Manifest, name: string) {
   const s = manifest.sheets.findIndex((info) => info.name === name);
   if (s < 0)
@@ -314,8 +346,10 @@ function sheetIndex(manifest: Manifest, name: string) {
 // Like Excel, refuse a formula that doesn't parse. A blank model keeps errors in other
 // cells, which propagate as #ERROR! too, from looking like a typing mistake.
 export class IncompleteFormula extends SpreadsheetError {
+  // Every formula refused in the same edit, this one first.
+  all: IncompleteFormula[] = [this];
   constructor(
-    where: string,
+    readonly where: string,
     readonly reason: string,
   ) {
     super(where + ": " + reason);
@@ -334,6 +368,7 @@ function parses(input: string) {
 function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
   const { manifest, sheets } = workbook;
   const touched: { s: number; row: number; column: number }[] = [];
+  const incomplete: IncompleteFormula[] = [];
   const put = (s: number, row: number, column: number, input: string | null) => {
     const cells = sheets[s].get(row) ?? {};
     const col = columnLetters(column);
@@ -341,11 +376,13 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
       delete cells[col];
       model.rangeClearContents(s, row, column, row, column);
     } else {
-      if (input.startsWith("=") && !parses(input))
-        throw new IncompleteFormula(
+      if (input.startsWith("=") && !parses(input)) {
+        incomplete.push(new IncompleteFormula(
           `${manifest.sheets[s].name}!${col}${row}`,
           `${input} isn't a complete formula. Check its brackets, quotes and operators, or start with ' to keep it as text.`,
-        );
+        ));
+        return;
+      }
       cells[col] = input;
       model.setUserInput(s, row, column, input);
     }
@@ -358,9 +395,12 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
     try {
       run(s, op);
     } catch (e) {
-      if (e instanceof IncompleteFormula) throw e;
       throw new SpreadsheetError(`Op ${i + 1} (${op.op} on ${op.sheet}): ${message(e)}`);
     }
+  }
+  if (incomplete.length) {
+    incomplete[0].all = incomplete;
+    throw incomplete[0];
   }
   // Report each cell once, at its address after every insert in this call.
   const cells = new Map(touched.map((t) => [`${t.s}:${t.row}:${t.column}`, t]));
@@ -746,16 +786,61 @@ export async function listSpreadsheets(root: string) {
   return items;
 }
 
+const sheetKey = (title: string, suffix: string) =>
+  (title
+    .toLowerCase()
+    .slice(0, 44)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "spreadsheet") +
+  "-" +
+  suffix;
+export type NewSheet = { name: string; rows: (string | null)[][]; formats?: Record<string, string> };
+// The files of a complete workbook. A formula that doesn't parse refuses all of it.
+export function newWorkbook(title: string, sheets: NewSheet[]) {
+  const artifactId = randomUUID();
+  const files: Files = Object.fromEntries(sheets.map((_, i) => [`sheet${i + 1}.jsonl`, ""]));
+  files[manifestName] = serializeManifest({
+    artifactId,
+    title,
+    sheets: sheets.map(({ name, formats = {} }, i) => ({
+      name,
+      file: `sheet${i + 1}.jsonl`,
+      ...(Object.keys(formats).length && {
+        columns: Object.fromEntries(Object.entries(formats).map(([column, format]) => [column, { format }])),
+      }),
+    })),
+  });
+  const made = workbook(files);
+  apply(made, build(made), sheets.map(({ name, rows }) => ({ op: "set", sheet: name, cell: "A1", values: rows })));
+  made.manifest.sheets.forEach(({ file }, s) => {
+    files[file] = serializeSheet(made.sheets[s]);
+    if (Buffer.byteLength(files[file]) > sheetLimit) throw tooLarge(file);
+  });
+  return { artifactId, files };
+}
+export async function createSpreadsheet(
+  root: string,
+  project: string,
+  suffix: string,
+  { title, owner, sheets }: { title: string; owner: string; sheets: NewSheet[] },
+) {
+  const { artifactId, files } = newWorkbook(title, sheets);
+  const key = sheetKey(title, suffix);
+  const dir = join(await spreadsheetRoot(root, true), key);
+  await mkdir(dir);
+  try {
+    await commit(dir, project, root, artifactId, "agent", {}, files, undefined, { owner });
+  } catch (error) {
+    await rmdir(dir).catch(() => {});
+    throw error;
+  }
+  return { key, revision: version(files) };
+}
+
 // A new spreadsheet from a brief: one empty sheet. Its history starts here, because that is
 // where the chat that made it is saved: on this computer, never in the workspace.
 export async function initializeSpreadsheet(root: string, title: string, project = root, owner?: string) {
-  const prefix =
-    title
-      .toLowerCase()
-      .slice(0, 44)
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "spreadsheet";
-  const key = prefix + "-" + randomUUID().slice(0, 8);
+  const key = sheetKey(title, randomUUID().slice(0, 8));
   await mkdir(join(await spreadsheetRoot(root, true), key));
   const dir = await spreadsheetFolder(root, key);
   const artifactId = randomUUID();
