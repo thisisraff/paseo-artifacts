@@ -60,7 +60,8 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
   const html = await snapshot.file(board.file);
   const labels = design.boards.map((b) => b.title ?? b.id);
   let capture = null;
-  if (html) {
+  // An App with an empty file is broken, not missing.
+  if (typeof html === "string" && (html || board.mode === "component")) {
     if (runs(board.mode)) {
       if (snapshot.key)
         capture =

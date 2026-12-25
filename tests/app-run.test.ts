@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readArchive } from "../server/library";
@@ -8,7 +8,7 @@ import { crashPoster, loadPoster, readStill, storePoster } from "../server/poste
 import { formatSchema, inspectArchive } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
-import { archive, archived } from "../server/revisions";
+import { archive, archived, commit } from "../server/revisions";
 import { edit, initialize, openApp, preview, publish, sourceRevision } from "../server/store";
 
 const app = (title: string) => `export default function App() {
@@ -120,6 +120,30 @@ test("Quick look says an App that never worked needs a fix", async () => {
   assert.deepEqual(await capture(), neverWorked, "it crashed");
   await writeFile(file, "export default () => <p>");
   assert.deepEqual(await capture(), neverWorked, "it doesn't compile");
+});
+
+test("an App whose source file is empty needs a fix in Quick look and the archive", async () => {
+  const captures = async (still: boolean) => {
+    const { root, key, file } = await studio(app("One"));
+    if (still) await storePoster(root, key, "sales", sourceRevision(app("One")), shot("One"));
+    const dir = await realpath(join(root, "artifacts/designs", key));
+    const design = await readFile(join(dir, "design.json"), "utf8");
+    const { artifactId } = JSON.parse(design);
+    const source = { root, project: root, key, type: formatSchema.enum.design, artifactId, workspaceId: "studio" };
+    await writeFile(file, "");
+    const look = (await quickLook(source as never, false)).capture;
+    // History can have recorded the empty file too.
+    const files = { "design.json": design, "sales.tsx": "" };
+    await commit(dir, root, root, artifactId, "text", files, { ...files }, undefined, { observed: true });
+    await archive(root, root, "Studio");
+    const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
+    return [look, inspectArchive.output.parse(await readArchive(item, 0)).capture];
+  };
+  assert.deepEqual(await captures(false), [neverWorked, neverWorked], "without a still");
+  for (const capture of await captures(true)) {
+    assert.deepEqual([capture?.needsFix, capture?.width], [true, 1000], "with a still");
+    assert.match(capture!.html, />One</);
+  }
 });
 
 test("an App without a single data-art-id gets a still too", async () => {
