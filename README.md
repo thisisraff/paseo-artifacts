@@ -62,7 +62,7 @@ Chats that were open before you installed or updated Artifacts get this the next
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |
-| **Documents** | Edit plain Markdown, preview your draft and export a saved document to Word. |
+| **Documents** | Edit plain Markdown, preview your draft and export a saved document to Word. Mermaid diagrams and SVG blocks show as pictures in both. |
 | **Slides** | Review individual slides and speaker notes, present the deck and export to PowerPoint. |
 | **Spreadsheets (beta)** | Edit cells and formulas, ask for changes and export to Excel. |
 

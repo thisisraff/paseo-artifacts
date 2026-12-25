@@ -172,10 +172,25 @@ test("tables in a row stay separate, also in lists and quotes, with the usual sp
   for (const separator of separators)
     assert.match(separator, /<w:spacing w:after="0" w:before="0" w:line="140" w:lineRule="exact"\/>/);
 });
-test("a Mermaid block warns that its diagram isn't exported, and other code doesn't", async (t) => {
-  const { run, output } = await setup(t, "# Flow\n\n- Step\n\n  ```Mermaid\n  graph TD; A-->B\n  ```");
-  assert.deepEqual((await run()).warnings, ["Mermaid diagrams aren't exported yet."]);
-  assert.match(strFromU8(unzipSync(await readFile(output))["word/document.xml"]), /graph TD; A--&gt;B/);
+test("Word embeds a picture of each Mermaid and SVG block, and nothing is left as code", async (t) => {
+  const { run, output } = await setup(
+    t,
+    "# Flow\n\n- Step\n\n  ```Mermaid\n  graph TD; A-->B\n  ```\n\n```svg\n<svg viewBox='0 0 40 20'><title>Red &amp; round</title></svg>\n```",
+  );
+  assert.deepEqual((await run()).warnings, []);
+  const parts = unzipSync(await readFile(output));
+  const xml = strFromU8(parts["word/document.xml"]);
+  assert.equal(xml.match(/<w:drawing>/g)?.length, 2);
+  // 40 px in English Metric Units, though the PNG has twice the pixels.
+  assert.match(xml, /<wp:extent cx="381000" cy="190500"\/>/);
+  assert.match(xml, /descr="Red &amp; round"/);
+  assert.doesNotMatch(xml, /graph TD|viewBox/);
+});
+
+test("a diagram or SVG that can't be drawn stays as code with a note, and other code gets none", async (t) => {
+  const { run, output } = await setup(t, "# Flow\n\n- Step\n\n  ```Mermaid\n  graph TD; A--> [\n  ```\n\n```svg\n<svg><g></svg>\n```");
+  assert.deepEqual((await run()).warnings, ["Some diagrams or SVG pictures couldn’t be drawn. Their source is shown as code."]);
+  assert.match(strFromU8(unzipSync(await readFile(output))["word/document.xml"]), /graph TD; A--&gt; \[[^]*&lt;svg&gt;&lt;g&gt;/);
   const plain = await setup(t, "# Plain\n\n```js\nconst mermaid = 1;\n```");
   assert.deepEqual((await plain.run()).warnings, []);
 });

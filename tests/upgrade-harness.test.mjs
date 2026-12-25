@@ -43,6 +43,8 @@ test("each search cache version is recognised for its own artifact type", () => 
     assert.equal(searchVersion(header(version), "stamp"), version);
     assert.equal(searchVersion(header(version), "stamp", true), version); // Decks before deck-v4.
   }
+  assert.equal(searchVersion(header("text-v4"), "stamp"), "text-v4");
+  assert.equal(searchVersion(header("text-v4"), "stamp", true), undefined); // Decks moved to deck-v4 first.
   assert.equal(searchVersion(header("deck-v4"), "stamp", true), "deck-v4");
   assert.equal(searchVersion(header("deck-v4"), "stamp"), undefined);
   assert.equal(searchVersion("stale", "stamp", true), undefined);
@@ -73,6 +75,9 @@ test("reload must rebuild exactly the caches whose own version or gallery schema
   const now = info("deck-v4");
   assert.deepEqual(checkRebuilt(["deck.txt"], info("text-v3"), now), ["Launch plan search text-v3 → deck-v4"]);
   assert.deepEqual(checkRebuilt([], now, now), []);
+  assert.deepEqual(checkRebuilt(["archive.txt", "sheet.txt"], now, info("deck-v4", "v7", "text-v4")), [
+    "Ticket sales search text-v3 → text-v4", "Winter service search text-v3 → text-v4",
+  ]);
   assert.equal(checkRebuilt(["archive.txt", "deck.txt", "gallery.json", "sheet.txt"], info("text-v1", "v5", "text-v1"), now).length, 4);
   // A gallery schema is part of the live fingerprint, so that index is rebuilt too.
   assert.equal(checkRebuilt(["gallery.json", "sheet.txt"], info("deck-v4", "v5"), now).length, 2);

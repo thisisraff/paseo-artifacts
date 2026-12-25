@@ -55,6 +55,80 @@ For generation, read the [sign-in details](#create-a-design-with-a-real-agent) a
 4. Make an unsaved edit and change the same file on disk. **Compare** shows both versions. **Keep editing** leaves the conflict marked and **Review** reopens it. **Keep mine** asks for confirmation before replacing the disk version. **Take theirs** stores your draft in history and keeps the current disk file. **Undo** restores that draft to disk and **Redo** brings back the other version.
 5. Return to the Library and reopen the document and the design. In Paseo 0.21.5 ordinary file links in chat open the native file viewer. The plugin SDK has no handler to redirect those links into the workspace panel, so the agent is asked to identify the document by its title in Artifacts.
 
+### Diagrams and SVG
+
+Add these two blocks to a document and open **Preview**.
+
+````md
+```mermaid
+flowchart LR
+  A[Merge] --> B{Checks pass?} -->|Yes| C[Deploy]
+```
+
+```svg
+<svg viewBox="0 0 320 120"><title>Blue circle</title><circle cx="160" cy="60" r="50" fill="#2563eb"/></svg>
+```
+````
+
+Both show as pictures in Preview, Quick look and archived copies, on desktop, web and phone. The background is white in both themes. The plugin server draws them to PNG in a worker with its bundled Mermaid, SVG renderer and fonts. Scripts and event handlers in an SVG do nothing, and nothing is fetched.
+
+A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more, or makes the renderer crash, stops there and stays as code with a reason, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
+
+Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
+
+Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
+
+The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
+
+- HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`, other than `auto`, also under the wrong one of these types. CMYK and damaged ones, photos turned by their EXIF data, and a GIF whose first frame is smaller than the image stay as code.
+- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours. Also `currentColor` or `dominant-baseline` on something that several `<use>` elements draw, if it depends on which one draws it.
+- Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
+- `marker-mid` on a path with an arc of more than a quarter turn, or with a closed part and another one. Also on a curve that bulges past its ends, if it or something around it has a gradient, pattern, clip, mask or filter that counts from the shape’s size. Any marker on a path with a part that only starts, such as `M0 0M9 9h9`. A marker at the end of a path, polyline or polygon with a single point, or at the start of such a polygon. Close the path with `Z` or write the point twice.
+- References to a filter the SVG doesn’t have, `mix-blend-mode: plus-lighter` and `color-interpolation: linearRGB`.
+- System fonts in the CSS `font` shorthand, such as `font: caption`. Other uses of `font` work.
+- Units such as `rem` and `vw`, and percentages or bare numbers such as `translate(5)` in a CSS `transform`. The `transform` attribute takes bare numbers.
+- A `transform`, `opacity`, `filter` or `mask` on an `<svg>` inside the picture, and a `transform` or blend mode on a `<symbol>`. Put them on a `<g>` around it.
+- `opacity`, `filter`, `mask`, `clip-path`, a blend mode or another writing direction on a `<tspan>`, `<textPath>` or link inside `<text>`. They work on the whole `<text>`, and `fill-opacity` works on each part. Also an underline or other `text-decoration` on such a part if text of another colour is nested in it, or if the part has two of these lines. Set it on the nested part too, or on the whole `<text>`.
+- `textLength` on a `<text>` with a `<tspan>`, `<textPath>` or link in it or with `text-anchor` middle or end, `textLength` on a `<tspan>` if its text or a part of that has such a `text-anchor` or `lengthAdjust="spacingAndGlyphs"`, that `lengthAdjust` together with `letter-spacing` or `word-spacing`, and `baseline-shift` on a whole `<text>`.
+- `opacity`, `filter`, `mask` or `clip-path` on a `<marker>`, a `filter`, `mask` or `clip-path` on a `<use>` that moves a symbol, `display: none` on a gradient, pattern, mask, clip or filter, and a CSS `transform` on a gradient or pattern.
+- Shapes that reach very far outside the picture, inside a group with `opacity`, a clip, a mask or a filter. The limit depends on the picture’s size: around one of 760 × 500 they can reach four times its size on every side, and further around a smaller one or in one direction only. A picture near the limit may be drawn at half the sharpness.
+- A `url()` filter that moves, tiles, lights or floods, on a turned or mirrored shape, any on a turned shape that reaches past the filter’s region, and one that blurs a shape much larger than its own region. Set a larger `x`, `y`, `width` and `height` on the filter. The CSS functions, such as `blur()` and `drop-shadow()`, work on both.
+- `drop-shadow()` without a colour on something that has a `color`, on a symbol that several `<use>` elements turn differently, or with sizes in units such as `em`.
+- A coloured background on the whole picture together with `opacity`, `filter`, `mask`, `clip-path`, a blend mode or `visibility: hidden` on it. Draw the background as a `<rect>` instead. With a shadow, a white background too.
+- In filters, `primitiveUnits="objectBoundingBox"`, `operator="lighter"`, a size on `<feOffset>`, and a named `lighting-color`, or `flood-color` of a `<feDropShadow>` in sRGB, other than basic ones such as `white`. Use hex there.
+- Percentages in a `<symbol>` without a `viewBox`, and an `<svg>` with a `viewBox` but no size in one that gets its size from `<use>` or its own attributes. Give the symbol a `viewBox`.
+- Percentages in something that a `<symbol>` uses from outside it or the other way round, or in a clip, mask, pattern, filter or gradient used by another `<svg>` or `<symbol>` inside the picture. Those of a gradient’s or pattern’s default units work.
+- A `stroke-width` or dashes in percent that a symbol gets from a style sheet or from around it, or an `<svg>` inside a symbol from around it.
+- `pathLength` with dashes on anything but a `<circle>` or `<line>`, with dashes set in a style sheet or around the shape, or with a `startOffset` that isn’t in percent. With no dashes or nonpercentage startOffset, pathLength alone does not prevent rendering.
+- A `transform` on the whole picture that moves it, is set in a style sheet to anything but `none`, or turns a picture with a background or with shapes past its edges. Others, such as `rotate(180)`, turn it around its middle as in a browser.
+- `<textPath>` with its own `path` or on the right side.
+- A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
+- CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
+- Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, except `:root` with only a background or size. Also nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
+- Right-to-left `direction`, small caps, `paint-order` on text or around it, `paint-order: inherit`, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces, unless CSS such as `white-space: normal` is set on that text itself.
+- Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
+
+These look different without a notice:
+
+- All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
+- With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. With `textLength`, `letter-spacing` can move letters as much. `baseline-shift: super` and `sub` move text a little less than in a browser.
+- Vertical text can be a pixel or two to the side. Hidden parts of a text can leave a second space, and an underline under parts of different sizes has another thickness. An underline set around a `<text>`, such as on a link, has the colour of the text, where a browser takes that of the link.
+- Animations are left out. The picture shows each shape without them.
+- Rounded corners and shadows on the picture as a whole are left out.
+- A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
+- `<feDisplacementMap>` moves edges by a different amount, so a rough or wavy edge has another outline.
+- `<feDiffuseLighting>` and `<feSpecularLighting>` draw a bevel with its light and shadow in slightly other places.
+- Embedded images lose their colour profile and gamma, so strong colours of a Display P3 photo or screenshot look paler. Only the first frame of an animated one shows. A JPEG damaged in the middle can break off differently.
+- The tiles of a pattern can be up to a pixel off.
+- On a whole picture with a `transform`, a shadow that reaches past the picture’s edge is drawn whole, where a browser cuts it off before turning it.
+- On a closed path, `orient="auto"` turns a marker at the start or end along one side, where a browser turns it halfway between the first and last sides. On a curve that starts with a control point at its start, a marker there follows the curve, where a browser may point it elsewhere.
+- A style rule that reaches a shape through what is around it, such as `.icons path`, also styles the copies `<use>` makes of it. A browser leaves those without that style.
+- A straight line with markers is drawn if it has a `url()` filter without a size in user units, or a clip or mask that counts from its own size, where a browser leaves it out.
+- Pictures from other addresses are left out, because nothing is fetched.
+
+For a standalone SVG picture, ask for a design with one board that contains a single inline SVG. It gets a Library still like any other board.
+
 ## Try the Design Studio demo
 
 Use Node 24, npm 11, Git and Paseo 0.21.6 on macOS with Paseo in Applications and `paseo` on PATH. Run the commands from this checkout. The launcher loads Artifacts in a disposable profile, creates the **Travel** project and its **Review** worktree, and starts a loopback-only daemon with relay disabled.
