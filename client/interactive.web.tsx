@@ -288,13 +288,15 @@ export function Running({
   ready: () => void;
 }) {
   const c = theme.colors;
-  const [started] = useState(() => performance.now());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const open = useLiveBoard(address);
   // The HTML only says whether a page uses boardData, which an App can’t.
   const [live] = useState(() => open(app ? { ...page, html: "" } : page));
   const frame = useRef<HtmlFrameHandle>(null);
   const html = useImages(page.html!);
+  // The start limit is for the page itself, so it runs from when its pictures are here.
+  const loaded = html !== undefined;
+  const started = useRef(Infinity);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -302,15 +304,16 @@ export function Running({
       mounted.current = false;
     };
   }, []);
-  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes restart the startup deadline.
+  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes and loaded pictures restart the startup deadline.
   useEffect(() => {
-    if (phase !== "starting") return;
+    if (phase !== "starting" || !loaded) return;
+    started.current = performance.now();
     const timer = setTimeout(
       () => set((current) => (current === "starting" ? "timeout" : current)),
       startLimit,
     );
     return () => clearTimeout(timer);
-  }, [phase]);
+  }, [phase, loaded]);
   useLayoutEffect(() => {
     if (phase !== "stopping") return;
     void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
@@ -345,7 +348,7 @@ export function Running({
     set((current) =>
       current !== "starting"
         ? current
-        : performance.now() - started >= startLimit
+        : performance.now() - started.current >= startLimit
           ? "timeout"
           : "running",
     );

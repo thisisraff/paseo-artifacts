@@ -102,10 +102,11 @@ const element = () => ({
   contains: () => focus.inside,
   addEventListener() {},
   removeEventListener() {},
+  postMessage() {},
 });
 
 const { outputFiles } = await build({
-  entryPoints: ["client/canvas.web.tsx"],
+  stdin: { contents: 'export { Canvas } from "./client/canvas.web"; export { Running } from "./client/interactive.web";', resolveDir: process.cwd() },
   bundle: true, write: false, format: "cjs", platform: "browser", jsx: "automatic",
   plugins: [{
     name: "stubs",
@@ -283,3 +284,76 @@ test("the end of the wait doesn't take focus from another part of the app", asyn
     assert.equal(focus.taken, inside ? 1 : 0);
   }
 });
+
+// The real Running, as an App or an interactive board, before its imported pictures have arrived.
+function starting(t: TestContext, app: boolean) {
+  let now = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => now);
+  let pictures = false;
+  let phase = "";
+  const module = { exports: {} as { Running: unknown } };
+  const tree = renderer(() => ({ type: Host, props: {} }));
+  const reports = { message() {}, script() {}, hung() {} };
+  function Host() {
+    const [current, set] = tree.react.useState("starting");
+    phase = current;
+    return tree.jsx.jsx(module.exports.Running, {
+      page: { html: "<p>week</p>" }, address: {}, theme: { colors: {} }, phase, set, ready() {}, app: app ? reports : undefined,
+    });
+  }
+  const modules: Props = {
+    react: tree.react,
+    "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame" },
+    "./images": { useImages: (html: string) => (pictures ? html : undefined) },
+    "./live-board.web": { dataBridge: "", useLiveBoard: () => () => ({ instance: "i", receive() {} }) },
+  };
+  new Function("module", "require", outputFiles[0]!.text)(module, (name: string) => modules[name] ?? {});
+  t.after(tree.close);
+  tree.redraw();
+  const frame = () => tree.find((h) => h.type === "HtmlFrame");
+  return {
+    phase: () => phase,
+    frame,
+    wait: (ms: number) => tree.act(() => { now += ms; t.mock.timers.tick(ms); }),
+    // This page is held up itself, so its timers are late.
+    freeze: (ms: number) => void (now += ms),
+    arrive() {
+      pictures = true;
+      tree.redraw();
+    },
+    started: () => tree.act(() => (app ? frame()!.onMessage({ type: "app-started" }) : frame()!.onLoad())),
+  };
+}
+
+for (const [name, app] of [["an App", true], ["an interactive board", false]] as const) {
+  test(`${name} has its whole start limit after slow pictures arrive`, (t) => {
+    const view = starting(t, app);
+    view.wait(20_000);
+    assert.equal(view.phase(), "starting", "loading pictures isn't a slow start");
+    assert.equal(view.frame(), undefined);
+    view.arrive();
+    view.wait(5999);
+    assert.equal(view.phase(), "starting");
+    view.started();
+    assert.equal(view.phase(), "running");
+  });
+  test(`${name} that doesn't start within the limit is still stopped`, (t) => {
+    const view = starting(t, app);
+    view.wait(3000);
+    view.arrive();
+    view.wait(5999);
+    assert.equal(view.phase(), "starting");
+    view.wait(1);
+    assert.equal(view.phase(), "timeout");
+  });
+  test(`${name} that reports its start after the limit is stopped, also when the timer is late`, (t) => {
+    const view = starting(t, app);
+    view.wait(3000);
+    view.arrive();
+    view.freeze(6000);
+    view.started();
+    assert.equal(view.phase(), "timeout");
+  });
+}
