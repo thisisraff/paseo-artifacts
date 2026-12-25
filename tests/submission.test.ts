@@ -1015,6 +1015,15 @@ for (const kind of [format, "slides"] as const)
     assert.match(guide, /Show an error if saving fails/);
   });
 
+test("the guides of tools that can't make an App don't ask for one", async (t) => {
+  const c = await chat(t);
+  for (const kind of [format, "slides"]) {
+    const { guide } = await c.call(inspect, { guide: kind });
+    assert.doesNotMatch(guide, /\bApps?\b|mode component|recharts/);
+    assert.match(guide, /set mode interactive/);
+  }
+});
+
 const readSheet = "paseo_artifacts_read_spreadsheet";
 const editSheet = "paseo_artifacts_edit_spreadsheet";
 // The older spreadsheet tools answer some errors in plain text.
