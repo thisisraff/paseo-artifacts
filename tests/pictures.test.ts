@@ -1022,6 +1022,67 @@ test("white-space counts only for a text it reaches that has spaces to keep", as
   ]) await refused(source, reason);
 });
 
+test("CSS for a text itself counts for more than its xml:space, and CSS from around it for less", async () => {
+  const keep = 'xml:space="preserve"';
+  const text = (attributes: string, css = "", inside = "Total:    10") => canvas(`<style>${css}</style><text x="9" y="30" ${attributes}>${inside}</text>`);
+  const [kept, single] = [await shows(text(keep)), await shows(text(""))];
+  assert.notEqual(kept, single);
+  for (const word of ["normal", "nowrap", "inherit"])
+    for (const source of [text(`${keep} style="white-space:${word}"`), text(keep, `text{white-space:${word}}`)]) assert.equal(await shows(source), single, source);
+  for (const source of [text(`${keep} white-space="normal"`), text(`${keep} style="white-space:pre"`), text(keep, "svg{white-space:normal}"), text(`${keep} style="white-space:foo"`)]) assert.equal(await shows(source), kept, source);
+  assert.equal(await shows(text(`${keep} style="white-space:pre-line"`, "", "Total: 10")), await shows(text("", "", "Total: 10")));
+  for (const inside of ["Total:    10", " Total: 10"]) await named(text(`${keep} style="white-space:pre-line"`, "", inside), "white-space: pre-line");
+  // Parts of a text can differ, and a space after one that is kept shows too.
+  const normal = ".n{white-space:normal}";
+  for (const [given, same] of [
+    [text(keep, normal, 'A  <tspan class="n">B   C</tspan>  D'), text(keep, "", "A  <tspan>B C</tspan>  D")],
+    [text(keep, normal, 'A  <a class="n">  B</a>'), text(keep, "", "A  <a>&#160;B</a>")],
+    [text(keep, "text{white-space:normal}", `A   B<tspan ${keep}>  C </tspan>  D`), text(keep, "", "A B<tspan>  C </tspan>&#160;D")],
+    [text(keep, "tspan{white-space:inherit}", 'A  <tspan xml:space="default">B   C</tspan>'), text(keep, "", "A  <tspan>B   C</tspan>")],
+    [text(`${keep} style="white-space:normal"`, "", '\n  <tspan>A</tspan>\n  <tspan font-weight="bold">B</tspan>\n'), text("", "", 'A <tspan font-weight="bold">B</tspan>')],
+    // A browser doesn't read it on a link.
+    [text("", "", `A<a ${keep}>  B   C</a>`), text("", "", "A<a> B C</a>")],
+    [text(keep, "", 'A<a xml:space="default">  B   C</a>'), text(keep, "", "A<a>  B   C</a>")],
+  ]) assert.equal(await shows(given), await shows(same), given);
+  // Nor this as an attribute, so what is around the part still counts.
+  await named(text('style="white-space:pre"', "", 'A<tspan white-space="normal">  B</tspan>'), "white-space: pre");
+});
+
+test("an outline in percent counts from the symbol that draws it, wherever it is set, or is named", async () => {
+  const bars = (attributes = "") => `<path d="M3 5h14M3 10h14M3 15h14" stroke="red" ${attributes}/>`;
+  const symbol = (inside: string, attributes = "", id = "s") => `<symbol id="${id}" class="i" viewBox="0 0 20 20" ${attributes}>${inside}</symbol>`;
+  const used = (attributes = "") => `<use href="#s" width="80" height="80" ${attributes}/>`;
+  const styled = (css: string, inside: string) => canvas(`<style>${css}</style>${inside}`);
+  for (const [key, dash] of [["stroke-width", ""], ["stroke-dasharray", ""], ["stroke-dashoffset", 'stroke-dasharray="4"']]) {
+    const [rule, reason, icon] = [`{${key}:10%}`, `CSS ${key} in % in a <symbol>`, symbol(bars(dash)) + used()];
+    for (const source of [
+      ...["#s", "symbol", ".i"].map((one) => styled(one + rule, icon)),
+      styled(`#s${rule}path{${key}:inherit}`, icon),
+      styled("#s" + rule, symbol(bars(dash), `${key}="1%"`) + used()),
+      styled("#s" + rule, `<defs><g id="o">${bars(dash)}</g></defs>${symbol('<use href="#o"/>')}${used()}`),
+      styled("#o" + rule, symbol(bars(dash), "", "o") + symbol('<use href="#o"/>') + used()),
+      styled(".x" + rule, `${symbol(bars(`class="x" style="${key}:1" ${dash}`) + bars(dash))}<g class="x">${used()}</g>`),
+    ]) await named(source, reason);
+    // What it says for the inner symbol counts from that one's size.
+    for (const outer of [symbol('<use href="#o"/>', `${key}="10%"`), symbol(`<g ${key}="10%"><use href="#o"/></g>`), symbol(`<g style="${key}:10%"><use href="#o"/></g>`)])
+      await named(canvas(symbol(bars(dash), "", "o") + outer + used()), `${key} in % around a <symbol>`);
+    for (const source of [symbol('<use href="#o"/>', `${key}="10%"`), symbol(`<use href="#o" ${key}="10%"/>`), symbol(`<g style="${key}:10%"><g><use href="#o"/></g></g>`)])
+      await named(canvas(`<defs><svg id="o" width="20" height="20" viewBox="0 0 40 40">${bars(dash)}</svg></defs>${source}${used()}`), "stroke-width in % around an <svg>");
+    // An <svg> without a size is as large as the symbol, and only <use> knows that one.
+    await named(styled("#s" + rule, `<symbol id="s"><svg>${bars(dash)}</svg></symbol>${used()}`), reason);
+    // Nothing takes it here, or a value that wins does.
+    const plain = symbol(bars(`${dash} ${key}="2"`)) + used();
+    for (const source of [
+      plain, symbol(bars(dash), `style="${key}:2"`) + used(), symbol(`<g style="${key}:2">${bars(dash)}</g>`) + used(),
+    ]) assert.equal(await shows(styled("#s" + rule, source)), await shows(canvas(plain)), source);
+    assert.equal(await shows(styled(`#s{${key}:2}`, symbol(bars(dash), `${key}="10%"`) + used())), await shows(canvas(plain)));
+    assert.equal(await shows(styled("#s" + rule, symbol(bars(dash)) + bars(dash))), await shows(canvas(bars(dash))));
+    // The renderer knows the size of an <svg>, and of a symbol as large as the picture.
+    for (const size of ['viewBox="0 0 20 20"', ""]) assert.equal(await shows(styled("#s" + rule, symbol(`<svg ${size}>${bars(dash)}</svg>`) + used())), await shows(canvas(symbol(bars(dash), `${key}="10%"`) + used())));
+    assert.equal(await shows(styled("#s" + rule, `<symbol id="s">${bars(dash)}</symbol><use href="#s"/>`)), await shows(canvas(bars(`${dash} ${key}="10%"`))));
+  }
+});
+
 test("a style for one shape, line or label says nothing about the others", async () => {
   const [draw, refused, picture] = [shows, named, canvas];
   // A gradient that a rule puts on something else than the curve with a marker.

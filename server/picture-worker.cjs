@@ -325,11 +325,12 @@ function styled(attributes, css) {
 
 // The renderer drops a space that opens a <tspan> or link after text. It keeps one that doesn't break.
 // keeps: the white-space value with which the element at this place keeps all its spaces, if it has one.
-function spaced(svg, keeps) {
+// own: the value CSS gives that element itself.
+function spaced(svg, keeps, own) {
   const parts = svg.match(/<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<(?:"[^"]*"|'[^']*'|[^>"'])*>|[^<]+/g) ?? [];
-  // Inside a <text>: its open elements, and the character before with how deep it is.
+  // Inside a <text>: its open elements, and the character before with how deep it is and whether it is kept.
   const open = [];
-  let [before, deep] = ["", 0];
+  let [before, deep, solid] = ["", 0, false];
   // A space counts only once text follows it, and so does leaving out the spaces after it.
   let held = [];
   // The value of a part that has spaces a browser keeps and the renderer doesn't, and of the character before.
@@ -345,12 +346,17 @@ function spaced(svg, keeps) {
         if (!open.length) before = "";
       }
       else if ((open.length || name === "text") && !part.endsWith("/>")) {
-        if (!open.length) [before, held] = ["", []];
+        if (!open.length) [before, solid, held] = ["", false, []];
         const around = open.at(-1);
         const space = /\sxml:space\s*=\s*["'](\w*)/.exec(part)?.[1];
+        const read = space ? space === "preserve" : !!around?.kept;
+        // CSS for the element itself counts for more than its xml:space, which is all the renderer reads.
+        const css = own(at) ?? "";
+        const keep = /^(?:normal|nowrap|wrap|collapse|pre-line|preserve-breaks|\s)+$/.test(css) ? false : css === "inherit" ? !!around?.kept : read;
+        if (keep !== read) parts[i] = part.replace(/\sxml:space\s*=\s*(?:"[^"]*"|'[^']*')/, "").replace(/^<[\w:.-]+/, `$& xml:space="${keep ? "preserve" : "default"}"`);
         open.push({
           at,
-          kept: space ? space === "preserve" : around?.kept,
+          kept: keep,
           hidden: around?.hidden || /^(?:title|desc|style|script|metadata)$/.test(name),
         });
       }
@@ -370,13 +376,15 @@ function spaced(svg, keeps) {
     const rest = shown.replace(/^[ \t\r\n]+/, "");
     if (!open.at(-1).kept && rest !== shown) {
       if (held.length) held.push([i, encode(rest)]);
-      else if (before && !/[ \t\r\n]/.test(before) && open.length > deep) held.push([i, "&#160;" + encode(rest)]);
+      else if (solid || (before && !/[ \t\r\n]/.test(before) && open.length > deep)) held.push([i, "&#160;" + encode(rest)]);
     }
     if (rest) {
       for (const [at, text] of held) parts[at] = text;
       held = [];
     }
     [before, deep] = [shown.at(-1), open.length];
+    // Another space shows after this one.
+    solid = open.at(-1).kept && /[ \t\r\n]/.test(before);
   });
   return { svg: parts.join(""), wide };
 }
@@ -665,6 +673,8 @@ function supported(Resvg, svg, handwritten, size, root) {
   const lettered = holding(/paint-order/i.test(svg) ? elements.filter(([, within]) => within).map(([element]) => element) : []);
   // And those that have a symbol in them.
   const icons = holding([...uses].flatMap(([used, by]) => (used?.name === "symbol" ? by : [])));
+  // And those that have an <svg> in them.
+  const framing = holding(elements.slice(1).flatMap(([element]) => (element.name === "svg" ? [element] : [])));
   const sides = ["width", "height"];
   const asked = (element) => sides.map((side) => (/^(?:auto|100%)$/.test(element[side]) ? undefined : element[side]));
   // Whether a frame is as large as the <svg> or picture around its symbols, which the renderer knows itself.
@@ -945,7 +955,7 @@ function supported(Resvg, svg, handwritten, size, root) {
         else if (root === undefined && handwritten) doubt ??= "the selector " + selector.slice(0, 40);
         continue;
       }
-      if (!kinds.includes("in symbol") || kinds.includes("symbol use")) percent(kinds, name, given);
+      if (!selector || !kinds.includes("in symbol") || kinds.includes("symbol use")) percent(kinds, name, given);
       // The renderer skips these. Whether they matter is for each element to say.
       if (name === "transform-box" || name === "text-decoration-color") {
         kept.push(name + ":" + given.toLowerCase());
@@ -1169,6 +1179,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       if (name === "svg" && box && loose) refuse("stroke-width in % around an <svg>");
       const outline = (given) => {
         if (given?.includes("%") && !drawn.test(name)) loose = true;
+        if (given?.includes("%") && [symbol, ...children.get(element)].some((one) => framing.has(one))) refuse("stroke-width in % around an <svg>");
         return shares("", given, frame);
       };
       // How much longer a shape is than it says. The renderer doesn't read that.
@@ -1213,7 +1224,7 @@ function supported(Resvg, svg, handwritten, size, root) {
         const given = decode(quoted.slice(1, -1));
         let next = given;
         check(is, key, given);
-        if (!frame || symbol?.name === "symbol") percent(is, key, given);
+        percent(is, key, given);
         // Nothing is shown at this size, but the renderer reads it as no size.
         if ((/^(?:width|height)$/.test(key) && (/^(?:svg|fe\w+)$/.test(root ? "" : name) || symbol?.name === "symbol") && parseFloat(given) === 0) || (symbol?.name === "symbol" && /^(?:width|height)$/.test(key) && !positive.test(given)) ||
           (key === "viewBox" && given.trim().split(/[\s,]+/).slice(2).some((side) => parseFloat(side) === 0))) refuse(`${key}="${given.slice(0, 40)}"`);
@@ -1225,9 +1236,9 @@ function supported(Resvg, svg, handwritten, size, root) {
         else if (key === "transform" && root) {
           strongest(look, key, 0, given.trim() === "none" ? "" : given);
           return "";
-        // Browsers prefer href, dropped requiredFeatures, read two of these only as CSS, and xml:space only on text.
+        // Browsers prefer href, dropped requiredFeatures, read three of these only as CSS, and xml:space only on text.
         } else if ((key === "xlink:href" && element.href !== undefined) || /^(?:requiredFeatures|transform-box|text-decoration-color)$/.test(key) ||
-          (key === "xml:space" && !/^(?:text|tspan|textPath|a)$/.test(name))) return "";
+          (key === "white-space" && !/pre|break/i.test(given)) || (key === "xml:space" && !/^(?:text|tspan|textPath)$/.test(name))) return "";
         else if (/^(?:xlink:)?href$/.test(key)) {
           // An SVG in here would need all of these checks as well.
           if (/image$/i.test(name) && /^\s*data:/i.test(given)) {
@@ -1350,6 +1361,13 @@ function supported(Resvg, svg, handwritten, size, root) {
     }
     if (symbolic.has(element) || moved.get(element)?.across)
       for (const key of shared) if (said(key, element)?.includes("%") && !said(key, element, true)?.includes("%")) refuse(`CSS ${key} in % in a <symbol>`);
+    // And one that comes from the symbol or what is around it. The renderer knows the size of an <svg> in one itself,
+    // unless that is the size of a symbol without a viewBox.
+    const inner = frames.get(element);
+    let icon = inner;
+    while (icon?.name === "svg" && symbolic.has(icon) && !icon.viewBox && asked(icon).every((side) => !side)) icon = frames.get(icon);
+    if (shared.length && (drawn.test(name) || (within && worded.has(element))) && (moved.get(element)?.across || (icon?.name === "symbol" && uses.has(icon) && !isFullFrame(icon) && (icon === inner || !icon.viewBox))) && ![...missing].some((one) => one.includes("%")))
+      for (const key of shared) if (values(key, element).some((given) => given.includes("%"))) refuse(`CSS ${key} in % in a <symbol>`);
     if (/^(?:fill|content|stroke|border)-box/.test(said("transform-box", element)) && turns.test(said("transform", element))) refuse("CSS transform-box");
     if (handwritten && lined && /line/.test(said("text-decoration", element)) && said("text-decoration-color", element)) refuse("CSS text-decoration-color");
     if (bare && values("color", element).some(Boolean) && [...functions].some(([id, { plain }]) => plain && said("filter", element)?.includes(`(#${id})`))) refuse("drop-shadow() without a colour");
@@ -1365,7 +1383,7 @@ function supported(Resvg, svg, handwritten, size, root) {
   }
   if ([...reversed].some((id) => starts.has(id))) refuse("auto-start-reverse at the start of a line");
   const keeps = (at) => handwritten && values("white-space", elements[at][0]).find((given) => /^(?:pre|break)/.test(given))?.slice(0, 40);
-  const { svg: written, wide } = spaced(result, keeps);
+  const { svg: written, wide } = spaced(result, keeps, (at) => said("white-space", elements[at][0]));
   if (wide) refuse("white-space: " + wide);
   const [background, turning] = [look.background?.size || undefined, look.transform?.size];
   if (background && doubt) refuse(doubt);

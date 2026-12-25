@@ -106,7 +106,7 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - A `width` or `height` of 0, also `0%` or in a `viewBox`. Without a `viewBox`, also one in units such as `em` or `vw` or with `calc()`, and a `max-width` or `min-width` in CSS that would change the size. One in percent is named only if something would be cut off. Sizes in `px`, `pt`, `cm` and `in` work, as attributes and in CSS.
 - CSS properties SVG 1.1 lacks, such as `transform-origin` and `text-transform`, `transform-box` on a shape that is turned or scaled, sizes of shapes set in CSS, and an `outline` on a shape. Defaults that drawing programs write, such as `vector-effect: none`, are fine.
 - Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, except `:root` with only a background or size. Also nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
-- Right-to-left `direction`, small caps, `paint-order` on text or around it, `paint-order: inherit`, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces.
+- Right-to-left `direction`, small caps, `paint-order` on text or around it, `paint-order: inherit`, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces, unless CSS such as `white-space: normal` is set on that text itself.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
 
 These look different without a notice:
