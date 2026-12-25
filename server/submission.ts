@@ -440,20 +440,25 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         }
         const design = await preview(at.root, key, at.project);
         if (design.revision !== revision) return stale();
-        const boards = design.boards.filter((board) => board.html || board.error);
+        const saved = design.boards.filter((board) => board.html || board.error || board.mode === "component");
+        const apps = saved.filter((board) => board.mode === "component" && !board.error).map((board) => board.id);
+        const boards = saved.filter((board) => !apps.includes(board.id));
         const all = boards.map((board) => board.id);
-        const unknown = screens?.filter((screen) => !all.includes(screen)) ?? [];
-        if (unknown.length) throw reject("unknown-screen", `There’s no screen ${unknown.join(", ")}.`, "Use some of: " + all.join(", ") + ".");
+        const unknown = screens?.filter((screen) => !all.includes(screen) && !apps.includes(screen)) ?? [];
+        if (unknown.length) throw reject("unknown-screen", `There’s no screen ${unknown.join(", ")}.`, "Use some of: " + [...all, ...apps].join(", ") + ".");
         const broken = boards.filter((board) => !board.html);
         if (broken.length)
           throw new InvalidChanges(broken.map(({ id: screen, error }) =>
             ({ code: "unreadable-screen", screen, problem: error!, fix: `Replace this screen with ${reviseName}.` })));
+        const appNote = `Artifacts can’t draw an App here (${apps.join(", ")}). Its source compiles, but nobody has seen it run. Say so, and ask the user to open it in the Artifacts tab.`;
+        if (apps.length && (!all.length || screens?.every((screen) => apps.includes(screen))))
+          return { ...validated, preview: "preview unavailable: Artifacts can’t draw an App here", next: appNote };
         const address = [at.root, artifact, revision].join("\n");
         const done = drawn.get(address) ?? new Set<string>();
         drawn.set(address, done); // Before the drawing, so that calls at the same time share it.
         if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const waiting = all.filter((screen) => !done.has(screen));
-        const chosen = screens ?? (waiting.length ? waiting : all).slice(0, mostScreens);
+        const chosen = screens?.filter((screen) => !apps.includes(screen)) ?? (waiting.length ? waiting : all).slice(0, mostScreens);
         const result = await drawScreens(
           at.root, key, design, chosen.map((screen) => boards.find((board) => board.id === screen)!),
           async () => (await adapter.describe(at, key)).revision === revision, context.signal,
@@ -475,9 +480,10 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
             ? `Not finished: the pictures are drawn, but nobody has looked at them yet. Before you reply, open ${shown.length > 1 ? `all ${shown.length} images` : "the image"} at exactly the path given, with your image viewing tool. It isn’t part of this reply, and file searches skip its hidden folder.`
             : "No screen could be drawn, so nobody has seen it.") +
             (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
-            (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : ""),
+            (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : "") +
+            (apps.length ? " " + appNote : ""),
           ...validated,
-          status: notChecked.length ? validated.status : "preview-checked",
+          status: notChecked.length || apps.length ? validated.status : "preview-checked",
           screens: result.checked, ...(notChecked.length && { notChecked }),
         };
       }, "Nothing changed."),

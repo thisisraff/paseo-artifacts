@@ -8,6 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
+import { appSignal } from "../shared/app-error";
 import { dataBridge, useLiveBoard } from "./live-board.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 
@@ -24,25 +25,36 @@ import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 const startLimit = 6000;
+// A running App is asked for a sign of life every second. It is stopped after leaving four
+// questions unanswered, so it may always work for 4 seconds.
+const beat = 1000;
+const unansweredLimit = 4;
+// An App keeps its last still when it drew nothing.
+const drewNothing = (message: unknown) =>
+  String((message as { html?: unknown } | null)?.html).includes('<div id="root"></div>');
 type Theme = CanvasProps["theme"];
 type PreviewProps = {
   page: Page;
   address: PosterRef;
   theme: Theme;
   exit?: () => void;
+  // An App reports its own start and errors, and an error in a click handler doesn't end the run.
+  app?: { message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
 };
-type Phase =
+export type Phase =
   | "checking"
   | "starting"
   | "running"
   | "stopping"
   | "stopped"
   | "timeout"
+  | "hang"
   | "script"
   | "navigation"
   | "load"
   | "csp";
 const reasons = {
+  hang: "Preview stopped responding.",
   script: "A script failed. Check the saved source.",
   navigation: "Navigation detected. The board tried to open another page, so it was stopped.",
   load: "Preview failed to load.",
@@ -261,8 +273,9 @@ export function usePlayback(
   return { start, stop, leave, checked, playing, content, toolbar, inline };
 }
 
-function Running({
+export function Running({
   page,
+  app,
   address,
   exit,
   theme,
@@ -275,12 +288,15 @@ function Running({
   ready: () => void;
 }) {
   const c = theme.colors;
-  const [started] = useState(() => performance.now());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const open = useLiveBoard(address);
-  const [live] = useState(() => open(page));
+  // The HTML only says whether a page uses boardData, which an App can’t.
+  const [live] = useState(() => open(app ? { ...page, html: "" } : page));
   const frame = useRef<HtmlFrameHandle>(null);
   const html = useImages(page.html!);
+  // The start limit is for the page itself, so it runs from when its pictures are here.
+  const loaded = html !== undefined;
+  const started = useRef(Infinity);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -288,20 +304,54 @@ function Running({
       mounted.current = false;
     };
   }, []);
-  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes restart the startup deadline.
+  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes and loaded pictures restart the startup deadline.
   useEffect(() => {
-    if (phase !== "starting") return;
+    if (phase !== "starting" || !loaded) return;
+    started.current = performance.now();
     const timer = setTimeout(
       () => set((current) => (current === "starting" ? "timeout" : current)),
       startLimit,
     );
     return () => clearTimeout(timer);
-  }, [phase]);
+  }, [phase, loaded]);
   useLayoutEffect(() => {
     if (phase !== "stopping") return;
     void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
+  // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
+  const unanswered = useRef(0);
+  const hung = useRef(app?.hung);
+  hung.current = app?.hung;
+  const watched = !!app && (phase === "running" || phase === "script");
+  useEffect(() => {
+    if (!watched) return;
+    unanswered.current = 0;
+    let last = performance.now();
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = () => {
+      const now = performance.now();
+      // This page was held up itself, such as after sleep, so answers may be waiting too.
+      // A hidden browser tab runs this every 2 seconds at worst until it is throttled further.
+      if (now - last > 2 * beat + 500) unanswered.current = 0;
+      last = now;
+      if (unanswered.current === unansweredLimit) return hung.current?.();
+      unanswered.current++;
+      frame.current?.postMessage({ type: "app-ping" });
+      // Not an interval, which would shorten the next wait after a late one.
+      timer = setTimeout(ask, beat);
+    };
+    ask();
+    return () => clearTimeout(timer);
+  }, [watched]);
+  const run = () =>
+    set((current) =>
+      current !== "starting"
+        ? current
+        : performance.now() - started.current >= startLimit
+          ? "timeout"
+          : "running",
+    );
   return (
     <>
       {phase === "starting" && (
@@ -324,29 +374,31 @@ function Running({
       {html !== undefined && <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={contained(interactiveDocument(dataBridge + html, live.instance, exitKey))}
+        html={contained(interactiveDocument((app ? "" : dataBridge) + html, live.instance, exitKey))}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (!mounted.current) return;
           if (message === leftMessage) return set("navigation");
+          if (app) {
+            unanswered.current = 0;
+            if (appSignal(message) === "app-started") run();
+            app.message(message);
+            if (drewNothing(message)) return;
+          }
           live.receive(message, phase === "running" || phase === "stopping", (reply) =>
             frame.current?.postMessage(reply),
           );
         }}
         csp={closed}
         fill
+        // An App's frame loads before React renders, so a loop there would pass for a start.
         onLoad={() => {
           ready();
-          set((current) =>
-            current !== "starting"
-              ? current
-              : performance.now() - started >= startLimit
-                ? "timeout"
-                : "running",
-          );
+          if (!app) run();
         }}
-        onError={({ type }) => {
+        onError={({ type, message }) => {
           if (!mounted.current || type === "message") return;
+          if (type === "script" && app) return app.script(message);
           // The page can't navigate this frame. Paseo also says so when a page starts too slowly.
           set(type === "navigation" ? "timeout" : type);
         }}

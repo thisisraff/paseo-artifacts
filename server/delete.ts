@@ -45,7 +45,7 @@ const refusal = (file: string) => Error(`Move “${file}” out of this artifact
 export type Broken = Workspace & { type: StoredFormat; key: string; workspaceId?: string };
 // The manifest and any name its schema allows for a board or sheet file.
 const written: Record<Exclude<StoredFormat, "document">, (name: string) => boolean> = {
-  design: (n) => n === "design.json" || n === stateName || /^[a-z0-9][a-z0-9_-]*\.html$/.test(n),
+  design: (n) => n === "design.json" || n === stateName || /^[a-z0-9][a-z0-9_-]*\.(?:html|tsx)$/.test(n),
   spreadsheet: (n) => n === "spreadsheet.json" || sheetFile.safeParse(n).success,
 };
 async function inspectBroken(source: Broken) {

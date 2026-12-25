@@ -11,6 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
+import { checkApp, requireApp } from "./app";
 import { BoardValidationError, boardProblems, validateBoard } from "./board";
 import { dataRevision, readState } from "./board-data";
 import { keepPoster, loadPoster } from "./posters";
@@ -20,7 +21,7 @@ import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
 import { read, folder, sourceRevision, serialize, ChangedDesign } from "./files";
-import { available, commit, discardCreated, version, type Files } from "./revisions";
+import { available, commit, discardCreated, previewHistory, version, type Files } from "./revisions";
 export { ChangedDesign, read, sourceRevision, designRoot } from "./files";
 
 const placeholder = "<!doctype html><html><body></body></html>";
@@ -149,6 +150,10 @@ export function reviseDesign(
       };
       if (existing.has(id)) changed ??= { change: index + 1, screen: id };
       let board = boards.find((item) => item.id === id);
+      if (board?.mode === "component" && (change.op === "screen" || change.op === "element")) {
+        fail("app-source", "This screen is an App, not HTML.", "Change its source with op replace. For an HTML page use a new screen ID.");
+        continue;
+      }
       if (change.op === "screen") {
         const { op: _, html, ...details } = change;
         if (details.title) retitled.add(id);
@@ -208,6 +213,18 @@ export function reviseDesign(
     const patch: Files = {};
     for (const [id, { change, html }] of pages) {
       const board = boards.find((item) => item.id === id)!;
+      if (board.mode === "component" && !failed.has(id)) {
+        const { problem } = await checkApp(html);
+        const found = problem
+          ? [{ code: "app", problem, fix: "Correct the source and send the change again." }]
+          : await imageProblems(html);
+        problems.push(...found.map((item) => ({ ...item, change, screen: id })));
+        if (!found.length) {
+          board.sourceRevision = sourceRevision(html);
+          patch[board.file] = html;
+        }
+        continue;
+      }
       const found = failed.has(id) ? [] : [...boardProblems(html, board.mode), ...(await imageProblems(html))];
       problems.push(...found.map((problem) => ({ ...problem, change, screen: id })));
       if (failed.has(id) || found.length) continue;
@@ -247,17 +264,24 @@ export async function discardInitialized(root: string, key: string, project: str
 }
 
 const pagesOf = (boards: Artboard[], files: Files) => boards.flatMap(({ file }) => files[file] ?? []);
+const unreadable = (file: string) =>
+  `${file} can’t be read. It has to be a regular file of at most 2 MB that Paseo may read.`;
 async function checked(root: string, key: string) {
   const dir = await folder(root, key);
   const raw = await read(join(dir, "design.json"));
   const design = designFile.read(raw);
   const files: Files = { "design.json": raw };
+  // Files that are there but can't be read. Both these and missing ones are null in `files`.
+  const blocked = new Set<string>();
   await Promise.all(
     design.boards.map(async (b) => {
-      files[b.file] = await read(join(dir, b.file)).catch(() => null);
+      files[b.file] = await read(join(dir, b.file)).catch((error) => {
+        if (error.code !== "ENOENT") blocked.add(b.file);
+        return null;
+      });
     }),
   );
-  return { dir, design, files, revision: version(files) };
+  return { dir, design, files, blocked, revision: version(files) };
 }
 
 type Page = Awaited<ReturnType<typeof checked>>;
@@ -381,10 +405,16 @@ export function publish(
     }
     let html: string;
     if (previous && !initial) {
-      const before = files[previous.file];
+      const app = previous.mode === "component";
+      if (app && state.blocked.has(previous.file)) throw new BoardValidationError(unreadable(previous.file));
+      // As in `preview`, an App whose file is empty or gone has empty source, which a full render can replace.
+      const before = files[previous.file] ?? "";
       const expected = typeof input === "string" ? baseRevision : input.baseRevision;
-      if (!before || expected !== sourceRevision(before)) throw new ChangedDesign();
-      validateBoard(before, undefined, undefined, previous.mode);
+      if ((!before && !app) || expected !== sourceRevision(before)) throw new ChangedDesign();
+      // An App broken by a hand edit has to stay patchable. The result is checked below.
+      if (!app) validateBoard(before, undefined, undefined, previous.mode);
+      else if (typeof input !== "string" && input.ops.some((op) => "element" in op))
+        throw new BoardValidationError("An App has no HTML elements to replace. Patch it with find and replace.");
       html = typeof input === "string" ? input : applyOps(before, input.ops);
     } else {
       if (baseRevision && !previous)
@@ -393,15 +423,32 @@ export function publish(
       html = input;
     }
     const mode = typeof input === "string" ? screen?.mode : details.mode;
+    const app = mode === "component";
+    if (app && design.kind === "deck")
+      throw new BoardValidationError("Slides can't be Apps. Use a static slide.");
+    if (previous && !initial && app !== (previous.mode === "component"))
+      throw new BoardValidationError(
+        "A screen can't switch between HTML and an App. Render it with a new screen.id.",
+      );
     const ids = new Set<string>();
-    const links = validateBoard(html, ids, undefined, mode);
+    if (app) await requireApp(html);
+    const links = app ? [] : validateBoard(html, ids, undefined, mode);
     const others = design.boards.filter((item) => item !== previous);
     const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
     if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
-    const candidate = details.id + ".html";
-    const file =
-      previous?.file ??
-      (candidate in files ? details.id + "_" + randomUUID() + ".html" : candidate);
+    const extension = app ? ".tsx" : ".html";
+    const candidate = details.id + extension;
+    const file = previous?.file.endsWith(extension)
+      ? previous.file
+      : candidate in files
+        ? details.id + "_" + randomUUID() + extension
+        : candidate;
+    // An App can't take over the HTML placeholder's file.
+    const unused = previous && file !== previous.file ? previous.file : undefined;
+    if (unused) delete files[unused];
+    // Save a file that's gone as a new one, which never replaces one that came back meanwhile.
+    const gone = files[file] === null;
+    if (gone) delete files[file];
     const board = {
       ...previous,
       ...details,
@@ -423,15 +470,21 @@ export function publish(
       root,
       project,
       state,
-      batch && previous && !initial ? "revision" : "agent",
+      // Undo can't bring back a missing file.
+      batch && previous && !initial && !gone ? "revision" : "agent",
       { [file]: html },
       batch,
     );
+    if (unused) {
+      // The App is saved by now. Keep a file somebody edited meanwhile, and never report a failed cleanup as a failed save.
+      const path = join(state.dir, unused);
+      if ((await read(path).catch(() => null)) === placeholder) await unlink(path).catch(() => {});
+    }
     return {
       title: design.title,
       revision,
       sourceRevision: board.sourceRevision,
-      warnings: boardWarnings(html, board),
+      warnings: app ? [] : boardWarnings(html, board),
       missing: [
         ...new Set(
           design.pins
@@ -499,7 +552,7 @@ export async function edit(
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
       const html = board && state.files[board.file];
-      if (!board || !html) throw Error("Check the board file.");
+      if (!board || !html || board.mode === "component") throw Error("Check the board file.");
       const updated = patchPage(html, action, board.mode);
       validateBoard(updated, undefined, undefined, board.mode);
       if (board.mode === "interactive") {
@@ -527,11 +580,24 @@ export async function edit(
 }
 
 export async function preview(root: string, key: string, project = root) {
-  const { design, revision, files } = await checked(root, key);
+  const { design, revision, files, blocked } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  const boards = design.boards.map((board) => {
+  // A manifest may hold these fields of its own. In this reply source is only an App's code, and unreadable what was found now.
+  const boards = await Promise.all(design.boards.map(async ({ source: _source, unreadable: _unreadable, ...board }) => {
     try {
       const html = files[board.file];
+      if (board.mode === "component") {
+        const source = html ?? "";
+        if (blocked.has(board.file))
+          return { ...board, source, sourceRevision: sourceRevision(source), html: null, error: unreadable(board.file), unreadable: true };
+        return {
+          ...board,
+          source,
+          sourceRevision: sourceRevision(source),
+          html: null,
+          error: source ? ((await checkApp(source)).problem ?? null) : `${board.file} is missing or empty.`,
+        };
+      }
       if (!html) throw Error();
       if (html === placeholder) return { ...board, html: null, error: null };
       const ids = new Set<string>();
@@ -560,7 +626,7 @@ export async function preview(root: string, key: string, project = root) {
               : "Check " + board.file + " for missing or invalid HTML.",
       };
     }
-  });
+  }));
   return {
     kind: design.kind,
     planned: design.planned && design.planned > design.boards.length ? design.planned : undefined,
@@ -582,6 +648,31 @@ export async function preview(root: string, key: string, project = root) {
       ),
     ...(await available(project, root, design.artifactId, revision)),
   };
+}
+
+// What the studio runs for an App: the saved source or, when that doesn't compile, the last
+// version in History that does. `savedAt` marks the older one.
+export async function openApp(root: string, key: string, id: string, expected: string, project = root) {
+  const { design, files } = await checked(root, key);
+  const board = design.boards.find((b) => b.id === id);
+  if (board?.mode !== "component") throw new ChangedDesign();
+  const source = files[board.file] ?? "";
+  if (sourceRevision(source) !== expected) throw new ChangedDesign();
+  const { code } = await checkApp(source);
+  if (code !== undefined) return { code, revision: expected, savedAt: undefined };
+  const history = design.artifactId
+    ? await previewHistory(project, design.artifactId, sourceRevision(root))
+    : undefined;
+  const seen = new Set([source]);
+  for (const entry of history?.entries.toReversed() ?? []) {
+    const older = (await history!.files(entry.after))[board.file];
+    if (!older || seen.has(older)) continue;
+    seen.add(older);
+    const { code } = await checkApp(older);
+    if (code !== undefined)
+      return { code, revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
+  }
+  return { code: null, revision: undefined, savedAt: undefined };
 }
 
 type Receipt = {

@@ -86,7 +86,8 @@ export function ArchivePreview({
         boards={data.labels ?? []}
         index={board}
         onStep={select}
-        capture={data.capture ?? null}
+        // An App that never worked has a still without a picture.
+        capture={data.capture?.html ? data.capture : null}
         controls={data.controls}
         loading={preview.isPlaceholderData}
         message="No saved preview for this archived board."
@@ -123,7 +124,7 @@ export function ArchivePreview({
       <View
         style={{
           width: "100%",
-          aspectRatio: data.capture ? data.capture.width / data.capture.height : 1.6,
+          aspectRatio: data.capture?.html ? data.capture.width / data.capture.height : 1.6,
           maxHeight: 840,
           backgroundColor: c.surface1,
           justifyContent: "center",

@@ -444,7 +444,7 @@ test("a brief waiting behind another message counts as sent", async (t) => {
 test("a restart that removed the new artifact's folder starts another one on Retry", async (t) => {
   for (const format of formatSchema.options) {
     const h = await host(t);
-    const files = { design: h.designs, slides: h.designs, spreadsheet: h.sheets, document: undefined }[format];
+    const files = { design: h.designs, slides: h.designs, app: h.designs, spreadsheet: h.sheets, document: undefined }[format];
     const chat = h.talking();
     const create = () => h.open(key, { agentId: chat.id, format });
     h.faults.stopping = "reload";

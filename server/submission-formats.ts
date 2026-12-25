@@ -8,7 +8,7 @@ import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
 import { boardWarnings } from "./board-diagnostics";
 import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
 import { ChangedDesign, sourceRevision } from "./files";
-import { guidance, remembering, revisionGuide, slideGuide } from "./guidance";
+import { addApp, guidance, remembering, revisionGuide, slideGuide } from "./guidance";
 import { imageProblems, importName, pixelProblems } from "./images";
 import type { Need, Parts, Saw } from "./seen";
 import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
@@ -22,6 +22,9 @@ export const reject = (code: string, problem: string, fix: string, at: Partial<P
 
 const newScreen = {
   ...screenSchema.shape,
+  // An App is source, which these tools don't take. The tools of a brief or an Ask do.
+  mode: z.enum(["static", "interactive"]).optional()
+    .describe("Static by default. Only opt into interactive for an explicitly requested self-contained JavaScript prototype, or a page that must remember what a person enters."),
   width: screenSchema.shape.width.optional(),
   height: screenSchema.shape.height.optional(),
   notes: z.string().max(notesLimit).optional().describe("Speaker notes, for slides only"),
@@ -131,6 +134,8 @@ const rowOf = (part: string) => {
 };
 const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
 
+// What a screen's file holds: HTML, or an App's source, which stays readable when it can't run.
+const textOf = (board: Awaited<ReturnType<typeof preview>>["boards"][number]) => (board.mode === "component" && "source" in board && board.source) || board.html;
 const design: Adapter = {
   content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
   ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
@@ -160,7 +165,7 @@ const design: Adapter = {
     }),
   async describe({ root, project }, key) {
     const { kind, title, revision, boards, planned } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     const ids = saved.map(({ id }) => id);
     const warnings = saved.flatMap((board) =>
       [
@@ -184,16 +189,18 @@ const design: Adapter = {
   },
   async read({ root, project }, key, input) {
     const { title, revision, controls, boards, planned } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     if (input.screen === undefined) {
       if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
       const shown = saved.slice((input.start ?? 1) - 1, input.end);
       const result = {
         title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
         ...(shown.length < saved.length && { order: saved.map(({ id }) => id) }),
-        screens: shown.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
-          id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
-        })),
+        screens: shown.map((board) => {
+          const { id, title, width, height, mode, group, notes, error } = board;
+          const text = textOf(board);
+          return { id, title, width, height, mode, group, notes, ...(text && { bytes: Buffer.byteLength(text) }), ...(error && { error }) };
+        }),
       };
       if (JSON.stringify(result).length > readLimit) throw tooLong(`Read parts of its ${saved.length} screens with start and end.`);
       return {
@@ -207,9 +214,12 @@ const design: Adapter = {
     const board = saved.find(({ id }) => id === input.screen);
     if (!board)
       throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
-    const { id, html } = board;
+    const { id } = board;
+    const app = board.mode === "component";
+    const html = textOf(board);
     if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
     const part = { title, revision, screen: id };
+    if (app && input.element) throw reject("app-source", "An App has no HTML elements.", "Read it whole or with find.", { screen: id });
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);
       if (endOffset - startOffset > readLimit) throw tooLong("Read a smaller element, or use find.");
@@ -217,16 +227,20 @@ const design: Adapter = {
     }
     if (input.find) return { saw: [{ part: "screen " + id, content: html, ranges: excerptRanges(html, input.find) }], result: { ...part, ...excerpts(html, input.find) } };
     if (html.length > readLimit) throw tooLong("Read parts of it with element or find.");
-    return { saw: [{ part: "screen " + id, content: html }], result: { ...part, html } };
+    return { saw: [{ part: "screen " + id, content: html }], result: { ...part, ...(app ? { source: html, ...(board.error && { problem: board.error }) } : { html }) } };
   },
   async contents({ root, project }, key) {
     const { revision, boards } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     return {
       revision,
       parts: Object.fromEntries([
         ["order", JSON.stringify(saved.map(({ id }) => id))],
-        ...saved.flatMap(({ id, html, notes }) => [...(html ? [["screen " + id, html]] : []), ["notes " + id, notes ?? ""]]),
+        ...saved.flatMap((board) => {
+          const { id, notes } = board;
+          const text = textOf(board);
+          return [...(text ? [["screen " + id, text]] : []), ["notes " + id, notes ?? ""]];
+        }),
       ]),
     };
   },
@@ -418,8 +432,8 @@ export const adapters: Record<StoredFormat, Adapter> = { design, document, sprea
 
 const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
 const interactive = `Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts. ${remembering}`;
-export const guides: Record<Format, string> = {
-  design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. ${interactive}\n${guidance.design.replace(revisionGuide + "\n", "")}`,
+export const guides: Record<Exclude<Format, "app">, string> = {
+  design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. ${interactive}\n${guidance.design.replace(revisionGuide + "\n", "").replace(addApp, "")}`,
   slides: `Each slide is a screen of 1920×1080: ${page} ${interactive} Order the screens as the deck. One call takes about 100 KB. For a longer deck set planned to the full number of slides, send the first ones, then add the rest with ${reviseName} and op screen. The deck is unfinished until every planned slide is saved.\n${guidance.slides.replace(revisionGuide + " " + slideGuide + "\n", "").replace("On each new render include screen.notes", "On every slide include notes")}`,
   document: `Send complete plain Markdown. No front matter, wrapper fence or HTML.\n${guidance.document}`,
   spreadsheet: `Send every sheet with its rows from A1. Cells hold what a person would type in Excel: 14.5, "2027-05-01", "=SUM(D2:D9)". Start with a header row, keep one kind of value per column and give amounts a number format. A count of days between dates shows as a date unless you give its column the format "0". Use live formulas for totals, and refer to other sheets as Rates!B2. Later insert rows inside a total’s range so its formula expands. A saved workbook can still list formulaErrors. Fix those before you call it done.`,

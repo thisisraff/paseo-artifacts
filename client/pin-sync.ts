@@ -1,12 +1,24 @@
 import type { PluginComposer } from "@getpaseo/plugin/client";
 import type { PluginAttachmentItem } from "@getpaseo/plugin";
-import { newPins, source, type Pin } from "../shared/feedback";
+import { errorMark, newPins, source, type Pin } from "../shared/feedback";
 
 type Composer = Pick<PluginComposer, "attachments" | "addAttachment" | "removeAttachment">;
 
+const ofDesign = (key: string, url: string) => url.startsWith("paseo-artifacts://design/" + key + "/");
+
+// This design's pins or selection, never an App's error.
 export function attachedDesign(key: string, composer?: Composer) {
-  return composer?.attachments.find((a) =>
-    a.item.url.startsWith("paseo-artifacts://design/" + key + "/"),
+  return composer?.attachments.find(
+    (a) => ofDesign(key, a.item.url) && !a.item.url.includes(errorMark("")),
+  );
+}
+
+// An App's error from this design: of one App, or of any without a board.
+export function attachedError(key: string, composer?: Composer, board?: string) {
+  return composer?.attachments.find(
+    ({ item: { url } }) =>
+      ofDesign(key, url) &&
+      (board === undefined ? url.includes(errorMark("")) : url.endsWith(errorMark(board))),
   );
 }
 

@@ -4,7 +4,7 @@ import type { CanvasState } from "./workspace";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { Artboard } from "../shared/design";
 
-export type Page = Artboard & { sourceIds?: string[]; html: string | null; error: string | null };
+export type Page = Artboard & { sourceIds?: string[]; html: string | null; error: string | null; source?: string };
 export type Move = { id: string; x: number; y: number };
 export type PosterRef = import("../shared/poster").PosterAddress & { hostId: string };
 export type CanvasProps = {
@@ -31,6 +31,9 @@ export type CanvasProps = {
   initial?: CanvasState;
   remember: (state: CanvasState) => void;
   boards: Page[];
+  // The design's Apps, which its HTML screens can link to. They open outside the canvas.
+  apps?: Page[];
+  openApp?: (id: string) => void;
   theme: PluginTheme;
   revision: string;
   save: (move: Move, revision: string) => Promise<void>;

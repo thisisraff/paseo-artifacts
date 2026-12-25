@@ -8,10 +8,11 @@ function Illustration({ art }: { art: Illustration }) {
   const coast = art === "coast";
   const garden = art === "garden";
   const list = art === "list";
-  const backgroundColor = coast ? "#ffce92" : garden ? "#c7dfbe" : list ? "#cbdfee" : "#edb5a0";
+  const chart = art === "chart";
+  const backgroundColor = coast ? "#ffce92" : chart ? "#d5cfea" : garden ? "#c7dfbe" : list ? "#cbdfee" : "#edb5a0";
   return (
     <View style={{ height: 58, borderRadius: 8, overflow: "hidden", backgroundColor }}>
-      {/* The pictures are drawn 84 tall, then shrunk to fit a row of four. */}
+      {/* The pictures are drawn 84 tall, then shrunk to fit a row. */}
       <View
         style={{
           position: "absolute",
@@ -93,6 +94,23 @@ function Illustration({ art }: { art: Illustration }) {
               }}
             />
           </>
+        ) : chart ? (
+          <View
+            style={{
+              backgroundColor: "#fffbef",
+              height: 58,
+              width: 84,
+              top: 4,
+              padding: 9,
+              gap: 5,
+              flexDirection: "row",
+              alignItems: "flex-end",
+            }}
+          >
+            {[14, 24, 18, 32, 40].map((height, i) => (
+              <View key={i} style={{ flex: 1, height, backgroundColor: i === 4 ? "#e07a5f" : "#5b4b8a" }} />
+            ))}
+          </View>
         ) : (
           <View
             style={{
@@ -122,8 +140,8 @@ function Illustration({ art }: { art: Illustration }) {
   );
 }
 
-// Auto shows one example of each type, with the four pictures side by side.
-const mixed: Illustration[] = ["coast", "list", "garden", "letter"];
+// Auto shows one example of each type, each with its own picture.
+const mixed: Illustration[] = ["coast", "list", "garden", "letter", "chart"];
 
 export function Examples({
   theme,
@@ -154,7 +172,7 @@ export function Examples({
     >
       <Illustration art={art} />
       <Text
-        numberOfLines={1}
+        numberOfLines={2}
         style={{ color: c.foreground, fontWeight: "600", fontSize: sm, marginTop: 5 }}
       >
         {title}

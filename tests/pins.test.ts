@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askLabel, close, leave, listPins, pinStatus, summary, type Open } from "../client/pins";
 import { place, beside, overlaps, type Rect } from "../client/placement";
-import { attachment, newPins, type Pin } from "../shared/feedback";
+import { attachment, failureAttachment, newPins, type Pin } from "../shared/feedback";
 
 const pin = (n: number, extra: Partial<Pin> = {}): Pin => ({
   pin: n, board: "booking", element: "title", u: 0, v: 0, text: "Note " + n, generation: 0, ...extra,
@@ -68,6 +68,11 @@ test("an attachment knows whether pins were only added since", () => {
   const selection = attachment("1", "Booking", "booking", [], { board: "booking", element: "title" });
   assert.equal(newPins(selection.text, []), 0);
   assert.equal(newPins(selection.text, [pin(1)]), 1);
+});
+
+test("an App's error says what to do when its file is empty", () => {
+  const { text } = failureAttachment("1", "Booking", "booking", "sales.tsx", { board: "sales", sourceRevision: "1", message: "Failed" });
+  assert.match(text, /file is empty, there is nothing to patch.*paseo_artifacts_render.*source.*same screen\.id.*component.*sourceRevision as baseRevision/);
 });
 
 test("closing keeps typed words and drops an untouched comment, and one thing is open at a time", () => {

@@ -11,7 +11,7 @@ import { askDocument } from "../shared/document";
 import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 import type { AskProps } from "./document";
 
-function Choice({ id }: { id: string }) {
+export function ChatOption({ id }: { id: string }) {
   const name = useAgent(id, (a) => a.title || a.provider);
   return (
     <option value={id}>
@@ -176,7 +176,7 @@ export function Ask({
           >
             <option value="">Choose agent…</option>
             {agents.map((a) => (
-              <Choice key={a.id} id={a.id} />
+              <ChatOption key={a.id} id={a.id} />
             ))}
           </select>
           {!agents.length && <span>Start a chat in this workspace, then return to Ask.</span>}

@@ -1,9 +1,8 @@
 import { linkLimit, linkSchema, type Artboard } from "../shared/design";
 import { imageRef } from "../shared/images";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
-
-// Only these fixed diagnostics may cross the tool boundary.
-export class BoardValidationError extends Error {}
+import { BoardValidationError } from "./files";
+export { BoardValidationError };
 export type BoardProblem = {
   code: string;
   line?: number;
@@ -36,7 +35,7 @@ function inlineOnly(source: string, node: Element, report: Report) {
     report("external-asset", "Use inline styles and local SVG fragments only.", node, found);
 }
 
-// Each artboard is self-contained. The host frame also enforces its own CSP.
+// HTML only. server/app.ts checks Apps. Each artboard is self-contained. The host frame also enforces its own CSP.
 export function validateBoard(
   html: string,
   ids = new Set<string>(),

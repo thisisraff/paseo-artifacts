@@ -819,6 +819,26 @@ test("the revision from an overview isn't enough to replace an edited screen or 
   assert.equal((await c.change(revision, whole("two"))).status, "saved");
 });
 
+test("a page whose manifest has a source field of its own is still read, guarded and drawn as a page", async (t) => {
+  const c = await edited(t);
+  const manifest = join(c.directory, "artifacts/designs", key(c.artifact), "design.json");
+  const saved = JSON.parse(await readFile(manifest, "utf8"));
+  saved.boards[0].source = "imported from a site";
+  await writeFile(manifest, JSON.stringify(saved));
+  const first = await c.look({ screen: "one" });
+  assert.deepEqual([first.html, first.source], [await c.html("one"), undefined]);
+  assert.match((await c.look({ screen: "one", element: "title" })).outerHTML, /<h1/);
+  await c.person("one");
+  const { revision } = await c.look();
+  assert.deepEqual(codes(await c.change(revision, whole("one"))), ["read-first"]);
+  assert.match(await c.html("one"), /Mine/);
+  const before = process.env.CHROME_PATH;
+  process.env.CHROME_PATH = join(home, "no-browser");
+  t.after(() => { if (before === undefined) delete process.env.CHROME_PATH; else process.env.CHROME_PATH = before; });
+  const checked = await c.call(check, { artifact: c.artifact, revision, screens: ["one"] });
+  assert.match(checked.preview, /^preview unavailable: Chrome/);
+});
+
 test("saving one screen doesn't unlock another that was edited", async (t) => {
   const c = await edited(t);
   await c.person("two");
@@ -1014,6 +1034,15 @@ for (const kind of [format, "slides"] as const)
     assert.match(guide, /No [^.]*browser storage/);
     assert.match(guide, /Show an error if saving fails/);
   });
+
+test("the guides of tools that can't make an App don't ask for one", async (t) => {
+  const c = await chat(t);
+  for (const kind of [format, "slides"]) {
+    const { guide } = await c.call(inspect, { guide: kind });
+    assert.doesNotMatch(guide, /\bApps?\b|mode component|recharts/);
+    assert.match(guide, /set mode interactive/);
+  }
+});
 
 const readSheet = "paseo_artifacts_read_spreadsheet";
 const editSheet = "paseo_artifacts_edit_spreadsheet";

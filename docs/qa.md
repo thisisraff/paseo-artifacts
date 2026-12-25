@@ -10,6 +10,12 @@ Open **Artifacts** in the sidebar and choose a design or Markdown document in th
 
 The board menu and arrows step through one board at a time. Boards fit the pane width. Swipe vertically to read long pages. Interactive boards show only a saved still. If one is missing, open that version on desktop or web to capture it, then tap **Retry** on Android. A version archived without a still may have no preview. Creation, editing, feedback and export remain on desktop and web.
 
+## Make an App with a real agent
+
+Start `npm run qa -- --agent`, open the printed URL in a private window and choose **New artifact**. Leave the type on **Auto** and describe something that works, such as “a loan calculator with a payoff chart”. The type reads **Auto · App**. Click **Create**. The App opens running in the studio beside the chat, and its Library card says **App**.
+
+`scripts/qa-app.mjs` checks running, failing and repairing Apps without an agent. See [Errors](architecture.md#errors) for how to run it.
+
 ## Run the Lisbon interactive preview
 
 Use `npm ci` and `npm run qa -- --lisbon`. Open the printed loopback URL in a private window. Allow Artifacts, then choose **Artifacts → Travel / Studio → Lisbon workspace**. The itinerary starts automatically on first open. If you return to a saved still in **Inspect**, choose **Run** to make it live. The workspace and its chat inside the frame are a simulation with synthetic data.

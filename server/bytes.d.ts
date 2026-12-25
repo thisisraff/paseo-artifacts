@@ -3,6 +3,10 @@ declare module "*.wasm" {
   const bytes: Uint8Array;
   export default bytes;
 }
+declare module "*.gz" {
+  const bytes: Uint8Array;
+  export default bytes;
+}
 declare module "mermaid/dist/mermaid.min.js" {
   const bytes: Uint8Array;
   export default bytes;

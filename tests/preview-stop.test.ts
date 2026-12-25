@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { build } from "esbuild";
+import { attachment, failureAttachment, type Pin } from "../shared/feedback";
 
 type Props = Record<string, any>;
 type Element = { type: unknown; props: Props; key?: string };
@@ -78,7 +79,10 @@ function renderer(draw: () => Element) {
     }
   }
   return {
-    react: { useState, useMemo: memo, useEffect, useLayoutEffect: useEffect, useRef, useCallback: (f: unknown, deps: unknown[]) => memo(() => f, deps), useReducer: (_: unknown, first: unknown) => useState(first) },
+    react: { useState, useMemo: memo, useEffect, useLayoutEffect: useEffect, useRef, useCallback: (f: unknown, deps: unknown[]) => memo(() => f, deps), useReducer: (_: unknown, first: unknown) => useState(first),
+      // JSX with a key after a spread.
+      createElement: (type: unknown, { key, ...props }: Props, ...children: unknown[]) =>
+        jsx(type, children.length ? { ...props, children } : props, key) },
     jsx: { jsx, jsxs: jsx, Fragment: ({ children }: Props) => children },
     act(run: () => void) {
       run();
@@ -96,29 +100,54 @@ const focus = { inside: true, taken: 0 };
 const element = () => ({
   clientWidth: 1000,
   clientHeight: 800,
+  offsetWidth: 200,
+  offsetHeight: 800,
+  scrollHeight: 800,
   getClientRects: () => [1],
   focus: () => focus.taken++,
   closest: () => ({ contains: () => focus.inside }),
   contains: () => focus.inside,
   addEventListener() {},
   removeEventListener() {},
+  postMessage() {},
 });
 
 const { outputFiles } = await build({
-  entryPoints: ["client/canvas.web.tsx"],
+  stdin: { contents: 'export { Apps } from "./client/app.web"; export { Canvas } from "./client/canvas.web"; export { Running } from "./client/interactive.web"; export { useFeedback } from "./client/feedback.web";', resolveDir: process.cwd() },
   bundle: true, write: false, format: "cjs", platform: "browser", jsx: "automatic",
   plugins: [{
     name: "stubs",
     setup: (b) =>
-      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client\/ui|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
+      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client(\/ui)?|@tanstack\/react-query|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
   }],
 });
 
+// The chat box of the artifact's only chat.
+function chatBox(...items: Props[]) {
+  const box = {
+    items,
+    running: false,
+    client: {
+      useAgents: () => [{ id: "chat" }],
+      useAgent: (_: string, pick: (agent: Props) => unknown) => pick({ status: box.running ? "running" : "idle" }),
+      useComposers: () => [{
+        attachments: box.items.map((item) => ({ sourceId: "artifact-feedback", item })),
+        addAttachment: ({ item }: Props) => void (box.items = [...box.items, item]),
+        removeAttachment: ({ itemId }: Props) => void (box.items = box.items.filter((i) => i.id !== itemId)),
+        focus: async () => {},
+      }],
+    },
+  };
+  return box;
+}
+const appError = (board: string) =>
+  failureAttachment("e", "Plan", "k", board + ".tsx", { board, sourceRevision: "1", message: "rows.sum is not a function" });
+
 // The real Canvas and playback, showing one running board in full Preview. `settle` ends the wait
-// for the change that board just made.
-function preview(t: TestContext, history = ["week"]) {
+// for the change that board just made. With `mixed` screens, the design holds Apps too.
+function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: ReturnType<typeof chatBox>) {
   const board = (id: string) => ({ id, title: id, mode: "interactive", x: 0, y: 0, width: 800, height: 600, html: `<p>${id}</p>`, error: null, sourceRevision: "1" });
-  let boards = [board("week"), board("month")];
+  let boards: Props[] = mixed?.map((b) => ({ ...board(b.id), ...b })) ?? [board("week"), board("month")];
   const waits: (() => void)[] = [];
   const keys = new Set<(event: unknown) => void>();
   let show: (entries: unknown) => void = () => {};
@@ -126,15 +155,17 @@ function preview(t: TestContext, history = ["week"]) {
     hostId: "h", workspaceId: "w", fileKey: "k", revision: "1", controls: null, remember() {}, files: { options: [], theme: { colors: {} } },
     initial: { history }, theme: { colors: {} },
   };
-  const module = { exports: {} as { Canvas: unknown } };
-  const tree = renderer(() => ({ type: module.exports.Canvas, props: { ...props, boards } }));
+  const module = { exports: {} as { Apps: unknown; Canvas: unknown } };
+  const tree = renderer(() => ({ type: mixed ? module.exports.Apps : module.exports.Canvas, props: { ...props, boards } }));
   const through = ({ children }: Props) => children;
   const modules: Props = {
     react: tree.react,
     "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client": { useRpc: () => async () => {}, useAgent() {}, useComposers: () => [], useWorkspaceLayout() {}, usePaseo() {}, useAgents: () => [], ...chat?.client },
     "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame", Icon: "Icon" },
+    "@tanstack/react-query": { useQuery: () => ({}) },
     "./images": { useImages: (html: string) => html },
-    "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }) },
+    "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }), StillImage: "img" },
     "./recovery.web": { FrameGate: through, LiveSlot: through, HoldLoad: ({ children }: Props) => children(() => {}) },
     "./editing.web": { useEditing: () => ({ state: {}, deselect() {}, forget() {} }) },
     "./live-board.web": {
@@ -159,12 +190,13 @@ function preview(t: TestContext, history = ["week"]) {
   );
   t.after(tree.close);
   const frame = () => tree.find((h) => h.props.testID === "interactive-preview");
+  const select = (label: string) => tree.find((h) => h.type === "select" && h.props["aria-label"] === label);
   const button = (label: string) => tree.find((h) => h.type === "button" && h.props["aria-label"] === label)!;
   const act = tree.act;
   const visible = (isIntersecting: boolean) => act(() => show([{ isIntersecting }]));
   tree.redraw();
   visible(true);
-  act(() => frame()!.onLoad());
+  if (!mixed) act(() => frame()!.onLoad());
   Object.assign(focus, { inside: true, taken: 0 });
   return {
     showing: () => /p>(week|month)/.exec(frame()?.html ?? "")?.[1],
@@ -188,6 +220,17 @@ function preview(t: TestContext, history = ["week"]) {
     back: () => act(() => button("Back").onClick()),
     pick: (value: string) => act(() => tree.find((h) => h.type === "select")!.onChange({ target: { value } })),
     hide: () => visible(false),
+    // The App on screen, or "" for the canvas.
+    screen: () => select("Screen")!.value,
+    open: (id: string) => act(() => select("Screen")!.onChange({ target: { value: id } })),
+    // The HTML screen in Preview.
+    previewed: () => select("Preview screen")?.value,
+    press: (element: string) => act(() => tree.find((h) => h.type === "HtmlFrame")!.onMessage({ type: "navigate", board: "home", element })),
+    fix: () => tree.find((h) => h.type === "button" && /agent|press Send|Fixing/.test(h.props.children))!,
+    says: (text: string) => !!tree.find((h) => h.props.role === "status" && JSON.stringify(h.props.children).includes(text)),
+    act,
+    redraw: tree.redraw,
+    alert: () => JSON.stringify(tree.find((h) => h.props.role === "alert")?.children),
   };
 }
 const ways = ["Stop", "Canvas", "Escape", "Escape in the page"] as const;
@@ -282,4 +325,210 @@ test("the end of the wait doesn't take focus from another part of the app", asyn
     assert.equal(view.showing(), undefined);
     assert.equal(focus.taken, inside ? 1 : 0);
   }
+});
+
+test("a link in an HTML screen opens the App it names, also a broken one", (t) => {
+  const links = ["plan", "sales", "costs", "gone", "torn"].map((to) => ({ element: "to-" + to, to }));
+  const app = { mode: "component", html: null, links: [] };
+  const view = preview(t, ["home"], [
+    { id: "home", mode: undefined, links },
+    { id: "plan", mode: undefined, links: [] },
+    { id: "torn", mode: undefined, html: null, error: "Missing file", links: [] },
+    { ...app, id: "stock" },
+    { ...app, id: "sales" },
+    { ...app, id: "costs", error: "Syntax error at line 3" },
+  ]);
+  for (const id of ["sales", "costs"]) {
+    view.open("");
+    assert.equal(view.previewed(), "home");
+    view.press("to-" + id);
+    assert.equal(view.screen(), id);
+  }
+  view.open("");
+  for (const id of ["gone", "torn"]) {
+    view.press("to-" + id);
+    assert.deepEqual([view.screen(), view.previewed()], ["", "home"], id);
+    assert.match(view.alert(), /This screen is missing or broken/, id);
+  }
+  view.press("to-plan");
+  assert.deepEqual([view.screen(), view.previewed()], ["", "plan"]);
+});
+
+// The real Running, as an App or an interactive board, before its imported pictures have arrived.
+function starting(t: TestContext, app: boolean) {
+  let now = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => now);
+  let pictures = false;
+  let phase = "";
+  const module = { exports: {} as { Running: unknown } };
+  const tree = renderer(() => ({ type: Host, props: {} }));
+  const reports = { message() {}, script() {}, hung() {} };
+  function Host() {
+    const [current, set] = tree.react.useState("starting");
+    phase = current;
+    return tree.jsx.jsx(module.exports.Running, {
+      page: { html: "<p>week</p>" }, address: {}, theme: { colors: {} }, phase, set, ready() {}, app: app ? reports : undefined,
+    });
+  }
+  const modules: Props = {
+    react: tree.react,
+    "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame" },
+    "./images": { useImages: (html: string) => (pictures ? html : undefined) },
+    "./live-board.web": { dataBridge: "", useLiveBoard: () => () => ({ instance: "i", receive() {} }) },
+  };
+  new Function("module", "require", outputFiles[0]!.text)(module, (name: string) => modules[name] ?? {});
+  t.after(tree.close);
+  tree.redraw();
+  const frame = () => tree.find((h) => h.type === "HtmlFrame");
+  return {
+    phase: () => phase,
+    frame,
+    wait: (ms: number) => tree.act(() => { now += ms; t.mock.timers.tick(ms); }),
+    // This page is held up itself, so its timers are late.
+    freeze: (ms: number) => void (now += ms),
+    arrive() {
+      pictures = true;
+      tree.redraw();
+    },
+    started: () => tree.act(() => (app ? frame()!.onMessage({ type: "app-started" }) : frame()!.onLoad())),
+  };
+}
+
+for (const [name, app] of [["an App", true], ["an interactive board", false]] as const) {
+  test(`${name} has its whole start limit after slow pictures arrive`, (t) => {
+    const view = starting(t, app);
+    view.wait(20_000);
+    assert.equal(view.phase(), "starting", "loading pictures isn't a slow start");
+    assert.equal(view.frame(), undefined);
+    view.arrive();
+    view.wait(5999);
+    assert.equal(view.phase(), "starting");
+    view.started();
+    assert.equal(view.phase(), "running");
+  });
+  test(`${name} that doesn't start within the limit is still stopped`, (t) => {
+    const view = starting(t, app);
+    view.wait(3000);
+    view.arrive();
+    view.wait(5999);
+    assert.equal(view.phase(), "starting");
+    view.wait(1);
+    assert.equal(view.phase(), "timeout");
+  });
+  test(`${name} that reports its start after the limit is stopped, also when the timer is late`, (t) => {
+    const view = starting(t, app);
+    view.wait(3000);
+    view.arrive();
+    view.freeze(6000);
+    view.started();
+    assert.equal(view.phase(), "timeout");
+  });
+}
+
+test("Fix with agent says Attached and Fixing only for this App's own error", (t) => {
+  const app = { mode: "component", html: null, links: [], error: "Syntax error at line 3" };
+  const label = (item: Props) => {
+    const chat = chatBox(item);
+    const view = preview(t, [], [{ ...app, id: "sales" }, { ...app, id: "sales 2" }], chat);
+    const attached = view.fix().children;
+    if (!view.fix().disabled) {
+      view.act(() => void view.fix().onClick());
+      assert.ok(view.says("already holds an artifact"));
+    }
+    Object.assign(chat, { items: [], running: true });
+    view.redraw();
+    return [attached, view.fix().children];
+  };
+  assert.deepEqual(label(appError("sales")), ["Attached · press Send", "Fixing…"]);
+  const pin: Pin = { pin: 1, board: "home", element: "title", u: 0, v: 0, text: "Shorter", generation: 0 };
+  for (const other of [attachment("p", "Plan", "k", [pin]), appError("sales 2")])
+    assert.deepEqual(label(other), ["Fix with agent", "Fix with agent"], other.title);
+});
+
+// The real pins and Ask of a canvas, with one unsent pin, over a chat box.
+function pinning(t: TestContext, chat: ReturnType<typeof chatBox>, open: Props, comment?: Props) {
+  let pins: Props[] = [{ pin: 1, board: "home", element: "title", u: 0, v: 0, text: "Shorter", generation: 0, missing: true }];
+  const asked: Props[] = [];
+  const module = { exports: {} as { useFeedback: (props: Props, view: Props) => Props } };
+  const tree = renderer(() => ({ type: Host, props: {} }));
+  const nothing = () => {};
+  const rpcs: Props = {
+    "artifacts.feedback": async ({ action }: Props) => {
+      pins = action.kind === "delete" ? [] : [...pins, { ...action, pin: 2, generation: 0 }];
+    },
+    "artifacts.ask": async (input: Props) => (asked.push(input), attachment("p" + asked.length, "Plan", "k", pins as Pin[])),
+  };
+  function Host() {
+    const [state, update] = tree.react.useState({ comment });
+    const [shown, show] = tree.react.useState(open);
+    const { ask, popups } = module.exports.useFeedback(
+      {
+        owner: "chat", workspaceId: "w", fileKey: "k", revision: "1", theme: { colors: {} }, pins,
+        boards: [{ id: "home", html: "<p>home</p>", error: null }], refresh: async () => "2",
+      },
+      {
+        view: { x: 0, y: 0, zoom: 1 }, placed: [], geometry: {}, state, update, saved: nothing, open: shown, show,
+        pane: { width: 480, height: 640 }, reveal: nothing, refocus: nothing,
+      },
+    );
+    return [ask, popups(false)];
+  }
+  const modules: Props = {
+    react: tree.react,
+    "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client": {
+      ...chat.client, usePaseo() {}, useRpc: ({ name }: Props) => rpcs[name], useWorkspaceLayout: () => ({ get: () => ({ panes: [], tabs: [] }) }),
+    },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+    "@tanstack/react-query": { useQuery: () => ({}) },
+  };
+  new Function("module", "require", "document", outputFiles[0]!.text)(module, (name: string) => modules[name] ?? {}, { activeElement: {} });
+  t.after(tree.close);
+  tree.redraw();
+  return {
+    asked,
+    pins: () => pins.map((p) => p.text),
+    async press(label: string) {
+      tree.act(() => tree.find((h) => h.type === "button" && [h.props["aria-label"], h.props.children].includes(label))!.onClick());
+      for (let i = 0; i < 5; i++) {
+        await new Promise((done) => setImmediate(done));
+        tree.redraw();
+      }
+    },
+    alert: () => JSON.stringify(tree.find((h) => h.props.role === "alert")?.children),
+  };
+}
+const added = { board: "home", element: "fare", u: 0, v: 0, text: "Add tax" };
+
+test("pins and Ask leave an unsent App error in the chat box", async (t) => {
+  const error = appError("sales");
+  const adding = chatBox(error);
+  const add = pinning(t, adding, { kind: "write" }, added);
+  await add.press("Add pin");
+  assert.deepEqual([add.pins(), add.asked, adding.items], [["Shorter", "Add tax"], [], [error]]);
+
+  const deleting = chatBox(error);
+  const remove = pinning(t, deleting, { kind: "pin", pin: 1 });
+  await remove.press("Delete pin");
+  assert.deepEqual([remove.pins(), remove.asked, deleting.items], [[], [], [error]]);
+
+  const asking = chatBox(error);
+  const ask = pinning(t, asking, { kind: "list" });
+  await ask.press("Ask · 1");
+  // The chat remembers one request, so preparing another would cancel the error's.
+  assert.deepEqual([ask.asked, asking.items], [[], [error]]);
+  assert.match(ask.alert(), /holds an App’s error.*Send it or remove it there, then Ask again/);
+});
+
+test("pins still update and leave with their own attachment", async (t) => {
+  const pin: Pin = { pin: 1, board: "home", element: "title", u: 0, v: 0, text: "Shorter", generation: 0 };
+  const held = attachment("p", "Plan", "k", [pin]);
+  const adding = chatBox(held);
+  await pinning(t, adding, { kind: "write" }, added).press("Add pin");
+  assert.deepEqual(adding.items.map((i) => i.title), ["Plan · 2 pins"]);
+  const deleting = chatBox(held);
+  await pinning(t, deleting, { kind: "pin", pin: 1 }).press("Delete pin");
+  assert.deepEqual(deleting.items, []);
 });

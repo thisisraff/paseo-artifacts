@@ -8,6 +8,9 @@ import { contained, interactiveDocument, leftMessage } from "../client/frame";
 import { validateBoard } from "../server/board";
 // @ts-expect-error -- The QA scripts are plain JavaScript.
 import { launchChrome } from "../scripts/chrome.mjs";
+import { checkApp } from "../server/app";
+import { appRuntime } from "../server/app-runtime";
+import { appPage } from "../shared/app-runtime";
 
 // Paseo 0.21.6 and 0.22.3: HtmlFrame's policy, then a start-up script that holds the ready token.
 const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'"><script>(() => {
@@ -29,7 +32,7 @@ async function lab(t: TestContext) {
   // Runs a page as the preview does, and for a while after `until` is heard. "still 0" is the
   // first still, "still 1" the one after data reply 1. Each of `replies` is sent once, after its key.
   // Listeners measure what leaves; the page isn't asked.
-  return async function run(script: string, until: string, replies: Record<string, object> = {}): Promise<Log> {
+  return async function run(script: string, until: string, replies: Record<string, object> = {}, app?: (setup: string) => Promise<string>): Promise<Log> {
     const requests: string[] = [];
     let packets = 0;
     const server = createServer((request, response) => {
@@ -50,7 +53,7 @@ async function lab(t: TestContext) {
       const peer=\`const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udp.address().port}"}]});
         p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))\`;
       const calls="<script>"+peer+"</"+"script>";`;
-    const html = `<html><body><h1>Board</h1><script>${setup}${script.replace("URL/", url)}</script></body></html>`;
+    const html = app ? await app(setup) : `<html><body><h1>Board</h1><script>${setup}${script.replace("URL/", url)}</script></body></html>`;
     const page = await browser.newPage();
     try {
       await page.goto(url + "host");
@@ -67,6 +70,7 @@ async function lab(t: TestContext) {
           if (own) heard.push([own.type, own.token ?? own.message].join(" "));
           else if (typeof data === "string") heard.push(data);
           else if (data?.type === "artifact-poster") { stills.push(data.html); sizes.push(data.width, data.height); }
+          else if (/^app-/.test(data?.type)) heard.push([data.type, data.message].join(" ").trim());
           const last = data?.type === "artifact-poster" ? "still " + data.seen : heard.at(-1);
           if (last === ${JSON.stringify(until)}) end(600);
           if (replies[last]) source.postMessage(replies[last], "*");
@@ -332,3 +336,44 @@ for (const [title, code] of Object.entries({
     for (const still of stills) assert.match(still, /Board/);
     assert.deepEqual(sizes, [300, 150, 300, 150]);
   });
+
+test("an App runs and answers in the shell, and nothing it draws or does gets out", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const app = (jsx: string, effect: string) => async (setup: string) => {
+    const { code, problem } = await checkApp(`import { useEffect } from "react";
+      ${setup.replace("</", "<\\/")}
+      export default function App() {
+        useEffect(() => { ${effect} }, []);
+        return <main className="p-4"><h1>Ferries</h1>${jsx}</main>;
+      }`);
+    assert.ok(code, problem);
+    return appPage(appRuntime().text, code);
+  };
+  const [drawn, left, styled] = await Promise.all([
+    run("", "page: Ferries 16px 0 0 undefined refused", { "ready secret": { type: "app-ping" } }, app(
+      `<link rel="prerender" href={url} /><link rel="preconnect" href={url} /><img src={url} />
+       <iframe srcDoc={calls} /><object data="about:blank" /><embed src="about:blank" />
+       <div dangerouslySetInnerHTML={{ __html: '<link rel="prerender" href="' + url + '"><iframe srcdoc="' + calls + '"></iframe>' }} />`,
+      `setTimeout(async () => {
+        const sent = await fetch(url).then(() => "sent", () => "refused");
+        const main = document.querySelector("main");
+        say([main.firstChild.textContent, getComputedStyle(main).padding, document.querySelectorAll("link,iframe,object,embed").length,
+          window.length, typeof RTCPeerConnection, sent].join(" "));
+      }, 500)`,
+    )),
+    run("", leftMessage, {}, app("", `setTimeout(() => { location.href = url + "left"; }, 100)`)),
+    // React waits for these before it draws anything.
+    run("", "page: drew", {}, app(
+      `<link rel="stylesheet" precedence="default" href={url + "a.css"} /><link rel="stylesheet" precedence="high" href={url + "b.css"} />`,
+      `say("drew")`,
+    )),
+  ]);
+  assert.ok(styled.heard.includes("page: drew") && !styled.heard.includes("app-empty"), styled.heard.join());
+  assert.ok(styled.heard.some((x) => /^app-error External stylesheets aren’t available in an App\. Use Tailwind classes instead of http.*a\.css/.test(x)), styled.heard.join());
+  for (const { requests, packets } of [drawn, left, styled]) assert.deepEqual([requests, packets], [[], 0]);
+  for (const line of ["app-ready", "app-started", "app-pong", "page: Ferries 16px 0 0 undefined refused"])
+    assert.ok(drawn.heard.includes(line), `${line} in ${drawn.heard.join()}`);
+  assert.ok(!drawn.heard.includes(leftMessage));
+  assert.ok(left.heard.includes(leftMessage), left.heard.join());
+});

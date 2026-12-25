@@ -55,7 +55,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
-        'export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor";',
+        'export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -638,6 +638,18 @@ test("a workspace without a project says so once and offers New artifact with no
   assert.match(form, /Choose a project and a workspace to create\./);
   assert.match(form, /Workspace, Choose/);
   assert.doesNotMatch(form, /Loose|no longer open/);
+});
+
+test("an archived App that never worked says it has no preview on the phone, not a blank page", async () => {
+  const { module, props, pages, frames } = await libraryHost("ios");
+  const draw = (html: string) => {
+    pages.archived = { labels: ["Sales"], capture: { html, width: 1, height: 1, needsFix: true } };
+    return JSON.stringify(module.exports.ArchivePreview({ ...props, host: "host", item: { type: formatSchema.enum.design } }));
+  };
+  assert.match(draw(""), /No saved preview for this archived board/);
+  assert.equal(frames.length, 0);
+  assert.doesNotMatch(draw("<p>Sales</p>"), /No saved preview/);
+  assert.equal(frames.length, 1);
 });
 
 test("native board viewing, Quick look, archives and slide export accept the entire deck", async () => {

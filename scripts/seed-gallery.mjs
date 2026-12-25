@@ -1,5 +1,5 @@
 // With npm run qa -- --review running, pass the printed Review fixture directory:
-// node --import tsx scripts/seed-gallery.mjs <Review directory>
+// node --import tsx --import ./tests/bytes.mjs scripts/seed-gallery.mjs <Review directory>
 // Then use the QA launcher's archive command and open Artifacts.
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
