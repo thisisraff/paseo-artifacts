@@ -43,7 +43,43 @@ function characters(font) {
   return found;
 }
 
+const main = characters(fonts[0]);
 const covered = new Set(fonts.flatMap((font) => [...characters(font)]));
+
+const entry = (view, tag) => {
+  for (let at = 12; ; at += 16) if (view.getUint32(at) === tag) return at;
+};
+// The characters of the symbol or emoji font with their glyphs, from its table of format 12.
+function mapped(view) {
+  const cmap = view.getUint32(entry(view, 0x636d6170) + 8);
+  let k = 0;
+  while (view.getUint16(cmap + view.getUint32(cmap + 8 + 8 * k)) !== 12) k++;
+  const table = cmap + view.getUint32(cmap + 8 + 8 * k);
+  const found = [];
+  for (let at = table + 16; at < table + view.getUint32(table + 4); at += 12)
+    for (let from = view.getUint32(at), code = from; code <= view.getUint32(at + 4); code++) found.push([code, view.getUint32(at + 8) + code - from]);
+  return found;
+}
+
+// The renderer draws a whole label in the first other font that has all its characters. So the symbol and
+// emoji fonts keep only what the main one lacks, and the space it needs to hide characters without a width.
+// more: other groups of characters with their glyphs, after all of these.
+function without(font, more = []) {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const groups = [...mapped(view).filter(([code]) => code === 0x20 || !main.has(code)).flatMap(([code, glyph]) => [code, code, glyph]), ...more];
+  // A table with one format 12 list, after everything else.
+  const end = Math.ceil(font.length / 4) * 4;
+  const size = 16 + 4 * groups.length;
+  const table = [1, 0x3000a, 12, 0xc0000, size, 0, groups.length / 3, ...groups];
+  const result = new Uint8Array(end + 4 * table.length);
+  result.set(font);
+  const out = new DataView(result.buffer);
+  table.forEach((n, i) => out.setUint32(end + 4 * i, n));
+  const record = entry(view, 0x636d6170);
+  out.setUint32(record + 8, end);
+  out.setUint32(record + 12, 4 * table.length);
+  return result;
+}
 
 // The renderer draws a sequence such as a flag or keycap next to other text as its separate characters.
 // So here every glyph of the emoji font, which is the last one, gets a private character of its own.
@@ -54,22 +90,9 @@ const joined = new Map();
   const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
   const u16 = (at) => view.getUint16(at);
   const u32 = (at) => view.getUint32(at);
-  const entry = (tag) => {
-    for (let at = 12; ; at += 16) if (u32(at) === tag) return at;
-  };
-  const cmap = entry(0x636d6170);
-  let table = u32(cmap + 8);
-  for (let at = table + 4; ; at += 8)
-    if (u16(u32(cmap + 8) + u32(at + 4)) === 12) {
-      table += u32(at + 4);
-      break;
-    }
-  const letters = new Map();
-  const groups = u32(table + 12);
-  for (let at = table + 16; at < table + 16 + 12 * groups; at += 12)
-    for (let code = u32(at); code <= u32(at + 4); code++) letters.set(u32(at + 8) + code - u32(at), code);
+  const letters = new Map(mapped(view).map(([code, glyph]) => [glyph, code]));
   // The ligatures: lookups of type 4, by the glyph they start with.
-  const gsub = u32(entry(0x47535542) + 8);
+  const gsub = u32(entry(view, 0x47535542) + 8);
   const list = gsub + u16(gsub + 8);
   for (let i = 0; i < u16(list); i++) {
     const lookup = list + u16(list + 2 + 2 * i);
@@ -92,16 +115,7 @@ const joined = new Map();
       });
     }
   }
-  // The same table with one more group, at the end of the font.
-  const old = u32(table + 4);
-  const start = Math.ceil(font.length / 4) * 4;
-  const named = new Uint8Array(start + 12 + old + 12);
-  named.set(font);
-  named.set(font.subarray(table, table + old), start + 12);
-  const write = new DataView(named.buffer);
-  [[cmap + 8, start], [cmap + 12, 24 + old], [start, 1], [start + 4, 0x3000a], [start + 8, 12], [start + 16, old + 12], [start + 24, groups + 1],
-    [start + 12 + old, glyphs], [start + 16 + old, glyphs + u16(u32(entry(0x6d617870) + 8) + 4) - 1]].forEach(([at, value]) => write.setUint32(at, value));
-  fonts.push(named);
+  fonts.push(without(fonts.pop()), without(font, [glyphs, glyphs + u16(u32(entry(view, 0x6d617870) + 8) + 4) - 1, 0]));
 }
 // Flags, keycaps, and people with a skin tone or joined with others.
 const sequence = /\p{RI}{1,2}|[\d#*]\uFE0F?\u20E3|\p{ExtPict}\uFE0F?\p{EMod}?(?:[\u{E0020}-\u{E007F}]+|(?:\u200D\p{ExtPict}\uFE0F?\p{EMod}?)+)?/gu;
@@ -167,7 +181,7 @@ const colours = words(
 
 // Values it reads past.
 const ignored = {
-  "vector-effect": /^non-/i, "font-variant": /^(?!normal|[a-z]+-nums$)/i, "font-weight": /^lighter/i,
+  "vector-effect": /^non-/i, "font-variant": /^(?!normal|(?:[a-z]+-nums\s*)+$)/i, "font-weight": /^lighter/i,
   "text-decoration": /^(?!(?:none|underline|overline|line-through|\s)+$)/i,
   "paint-order": /^inherit/i, direction: /^rtl/i, fr: /[1-9]/, display: /^contents/i, "mix-blend-mode": /^plus-l/i, "color-interpolation": /^linear/i,
   "letter-spacing": /%/, "word-spacing": /%/, "stroke-width": /^-/, "font-size": /^-/, "stroke-dasharray": /,\s*,|;|[\s,][a-z]/i,
@@ -260,7 +274,7 @@ function effects(list) {
 }
 
 const hex = (n) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, "0");
-// rgb() and hsl() in any notation, as #rrggbbaa.
+// rgb() and hsl() with numbers, % or deg, as #rrggbbaa.
 function colour(name, inside) {
   const parts = inside.trim().split(/\s*[,/]\s*|\s+/).map((part) => /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%|deg)?$/i.exec(part));
   if (parts.length < 3 || parts.length > 4 || parts.some((part) => !part)) return;
@@ -605,6 +619,50 @@ function tighter(given) {
   return { d, mid, lone, single };
 }
 
+// Words of an animation that name no keyframes.
+const timing = /^(?:none|ease(?:-in|-out|-in-out)?|linear|step-start|step-end|steps|cubic-bezier|infinite|normal|reverse|alternate(?:-reverse)?|forwards|backwards|both|running|paused|[-+]?[\d.]+(?:e[-+]?\d+)?(?:m?s)?)$/i;
+const motions = {
+  "fill-mode": /^(?:forwards|both|backwards)$/i, "iteration-count": /^(?:infinite|[-+]?[\d.]+(?:e[-+]?\d+)?)$/i,
+  direction: /^(?:reverse|alternate|alternate-reverse)$/i, "play-state": /^paused$/i,
+};
+const property = ({ text = "" }) => text.slice(0, Math.max(0, text.indexOf(":"))).trim().toLowerCase();
+// The animation properties in these declarations that say how a picture ends, with the shorthand as its parts.
+function motion(items) {
+  return items.flatMap(({ text }) => {
+    const [, kind, given, important = ""] = /^\s*(?:-webkit-)?animation(?:-([\w-]+))?\s*:([^]*?)(!\s*important\s*)?$/i.exec(text) ?? [];
+    if (given === undefined) return [];
+    const list = given.replace(/\([^()]*\)/g, "").split(",").map((one) => one.trim().split(/[\s"']+/).filter(Boolean));
+    const add = (name, pick) => ["animation-" + name, list.map(pick).join() + important];
+    if (kind) return kind.toLowerCase() === "name" || Object.hasOwn(motions, kind.toLowerCase()) ? [add(kind.toLowerCase(), (one) => one.join(" "))] : [];
+    return [add("name", (one) => one.filter((word) => !timing.test(word)).join(" ") || "none"),
+      ...Object.entries(motions).map(([name, pattern]) => add(name, (one) => one.find((word) => pattern.test(word)) ?? ""))];
+  });
+}
+// When in an animation these keyframes are, from 0 to 1. A browser skips them all if one is none of these.
+function moments(start) {
+  const all = start.split(",").map((one) => {
+    const [, word, share] = /^\s*(?:(from|to)|([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?)%)\s*$/i.exec(one) ?? [];
+    return word ? +/to/i.test(word) : share / 100;
+  });
+  return all.every((one) => one >= 0 && one <= 1) ? all : [];
+}
+// Splits a selector, but not inside brackets or quotes.
+function apart(selector, between) {
+  const parts = [""];
+  let deep = 0;
+  for (const token of selector.match(/\\(?:[\da-f]{1,6}\s?|[^])|"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|[\s>+~]+|[^]/gi) ?? []) {
+    deep += /^[([]/.test(token) - /^[)\]]/.test(token);
+    if (deep || !between.test(token)) parts[parts.length - 1] += token;
+    else parts.push(token, "");
+  }
+  return parts.filter(Boolean);
+}
+const pieces = (selector) => apart(selector, /^[\s>+~]/);
+// What may hide or show a shape, and a value that keeps it from being seen.
+const maybe = /opacity$|^visibility$/;
+const hides = (name, given) =>
+  name === "visibility" ? /^(?:hidden|collapse)/i.test(given) : name === "stroke-dashoffset" ? !!parseFloat(given) : maybe.test(name) && parseFloat(given) === 0;
+
 // The attribute selectors it reads: [a], [a=b], [a~=b] and [a|=b].
 const reading = /\[([\w-]+)(?:([~|]?=)("[^"\\]*"|'[^'\\]*'|-?[a-z_][\w-]*))?\]/gi;
 
@@ -785,7 +843,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       for (const kind of kinds(element, within)) index.get(key).add(kind);
     }
   function chosen(selector) {
-    const last = selector.trim().replace(/(\[[\w-]+)[^\]]*\]|\[[^\]]*\]|:[^\s>+]*/g, "$1").split(/[\s>+]+/).at(-1);
+    const last = (pieces(selector.trim()).at(-1) ?? "").replace(/(\[[\w-]+)[^\]]*\]|\[[^\]]*\]|:[^]*/g, "$1");
     const sets = (last.match(/[.#[]?[^.#[]+/g) ?? ["*"]).map((key) => index.get(key) ?? new Set());
     return [...sets[0]].filter((kind) => sets.every((set) => set.has(kind)));
   }
@@ -894,7 +952,7 @@ function supported(Resvg, svg, handwritten, size, root) {
 
   function font(given) {
     const [, text, important = ""] = /^([^]*?)\s*(!\s*important)?$/i.exec(given);
-    const size = "(?:[\\d.]+(?:px|pt|pc|em|ex|in|cm|mm|%)|(?:xx?-)?(?:small|large)|medium|smaller|larger)";
+    const size = "(?:[\\d.]+(?:px|pt|pc|em|ex|in|cm|mm|%)|(?:x{1,3}-)?(?:small|large)|medium|smaller|larger)";
     const parts = new RegExp("^((?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|[1-9]00)\\s+)*)(" + size + ")(?:\\s*/\\s*[\\w.%]+)?\\s+(\\S[^]*)$", "i").exec(text);
     if (!parts) return refuse("font: " + text.slice(0, 40)), "";
     const pick = (words) => parts[1].match(words)?.[0] ?? "normal";
@@ -1004,17 +1062,19 @@ function supported(Resvg, svg, handwritten, size, root) {
   const percent = (kinds, name, given) => {
     if (outlined.test(name) && given.includes("%") && kinds.includes("with symbol")) refuse(`${name} in % around a <symbol>`);
   };
-  // Commas inside :is() and [] don't end a selector.
-  const listed = (selectors) => selectors.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? [];
+  const listed = (selectors) => apart(selectors, /^,/).filter((one) => one !== ",");
   // How specific a selector without parts around it is, plus one, or 0 if it isn't for this element. It may hold more
   // than a name, classes and an ID, and this is undefined if only a browser can tell.
   function weigh(selector, found) {
     const element = found === top ? outermost : found;
+    // One with parts around it, inside :is() or :not(). Nothing is around the picture or next to it.
+    const parts = /[\s>+~]/.test(selector) ? pieces(selector) : [];
+    if (parts.length > 1) return found === top || weigh(parts.at(-1), found) === 0 ? 0 : undefined;
     let [weight, sure] = [1, true];
-    for (const part of selector.match(/\[[^\]]*\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[.#]?(?:[\w-]|[^\0-\x7f]|\\[^])+|[^]/g) ?? []) {
+    for (const part of selector.match(/\[[^\]]*\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[.#]?(?:[\w-]|[^\0-\x7f]|\\[\da-f]{1,6}\s?|\\[^])+|[^]/gi) ?? []) {
       const rest = part.slice(1).replace(/\\([^\da-f])/gi, "$1");
       let fits;
-      // Nothing is around the picture or next to it, and rule() reads these for the rest.
+      // rule() reads these.
       if (/^[\s>+~]/.test(part)) fits = false;
       else if (part === "*") fits = true;
       else if (/^:(?:root|first-child)$/i.test(part)) fits = /t$/i.test(part) ? found === top : !previous.get(found);
@@ -1043,6 +1103,8 @@ function supported(Resvg, svg, handwritten, size, root) {
     const weight = weigh(parts[at] ?? ">", element);
     if (!weight || !at) return weight;
     const how = parts[at - 1].trim();
+    // Only a browser can tell.
+    if (how === "~") return;
     for (let near = (how === "+" ? previous : parents).get(element); near; near = how ? undefined : parents.get(near)) {
       const more = rule(parts, near, at - 2);
       if (more) return weight + more - 1;
@@ -1053,7 +1115,9 @@ function supported(Resvg, svg, handwritten, size, root) {
   const [ruled, tagged] = [new Map(), new Map()];
   const listing = (css) => css.split(";").map((one) => [one.slice(0, one.indexOf(":")), one.slice(one.indexOf(":") + 1)]);
   // What an element has of a property itself, or without the style sheets.
-  function said(name, element, alone) {
+  const said = (name, element, alone) => strength(name, element, alone)[0];
+  const important = (name, element) => strength(name, element)[1] >= 2 * inline;
+  function strength(name, element, alone) {
     let [found, most] = [tagged.get(element)[name], 0];
     const add = (given, weight) => {
       const [plain, important] = given.split(/\s*!/);
@@ -1065,7 +1129,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       if (weight) add(given, weight);
     }
     for (const [key, given] of listing(tagged.get(element).style ?? "")) if (key === name) add(given, inline);
-    return found;
+    return [found, most];
   }
   // Whether it is also drawn where it is written, and not only by <use>.
   function shown(element) {
@@ -1093,14 +1157,29 @@ function supported(Resvg, svg, handwritten, size, root) {
     return [...new Set([...(used.length && !shown(element) ? [] : [parents.get(element)]), ...used].flatMap((one) => values(name, one)))];
   }
 
-  function rules(items) {
+  // By name: the properties the keyframes of an animation change, and the declarations of its first and last ones.
+  const keyframes = new Map();
+  // The animation properties under selectors that only a browser can tell.
+  const unclear = [];
+  function rules(items, nested) {
     let css = "";
     for (const { start, items: inner, text } of items) {
       if (text !== undefined) continue;
       if (start[0] === "@") {
         const [, name, query] = /^@([\w-]*)\s*([^]*)$/.exec(start);
+        const called = handwritten && /^(?:-\w+-)?keyframes$/i.test(name) && /^["']?([\w-]+)/.exec(query)?.[1];
+        // One in @media isn't read, so that name says nothing any more.
+        if (called && nested) keyframes.delete(called);
+        else if (called) {
+          // A browser reads past !important here.
+          const parts = inner.map(({ start: at = "", items: set = [] }) => ({ at: moments(at), set: set.filter(({ text = "" }) => text && !/!\s*important$/i.test(text)) }));
+          keyframes.set(called, {
+            ends: [0, 1].map((end) => parts.filter(({ at }) => at.includes(end)).flatMap(({ set }) => set.map(({ text }) => text))),
+            changes: parts.flatMap(({ set }) => set.map(property)),
+          });
+        }
         if (/^(?:font-face|property|page|(?:-\w+-)?keyframes)/i.test(name)) continue;
-        if (/^media$/i.test(name) && /^(?:screen|all|\(\s*prefers-(?:color-scheme\s*:\s*light|reduced-motion\s*:\s*no-preference)\s*\))$/i.test(query)) css += rules(inner);
+        if (/^media$/i.test(name) && /^(?:screen|all|\(\s*prefers-(?:color-scheme\s*:\s*light|reduced-motion\s*:\s*no-preference)\s*\))$/i.test(query)) css += rules(inner, true);
         else if (!/^media$/i.test(name) || !/^(?:print|\(\s*prefers-(?:color-scheme\s*:\s*dark|reduced-motion(?:\s*:\s*reduce)?|contrast\s*:\s*more)\s*\))$/i.test(query))
           refuse("@" + name);
         continue;
@@ -1114,16 +1193,19 @@ function supported(Resvg, svg, handwritten, size, root) {
         const weight = weigh(one, top);
         const kinds = weight !== 0 && /:root\b/i.test(one) ? ["root"] : chosen(one).filter((kind) => kind !== "root" || weight !== 0);
         const kept = declarations(inner, weight, kinds, one);
-        if (!kept) continue;
-        if (handwritten) {
-          const odd = one.replace(reading, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
-          if (odd) refuse("the selector " + one.slice(0, 40));
-          if (listing(kept).some(([name, given]) => presentation.has(name) && given.includes("!important"))) refuse("!important");
-        }
-        const parts = one.match(/(?:\[[^\]]*\]|[^\s>+[])+|[\s>+]+/g) ?? [];
-        for (const [name, given] of listing(kept)) {
+        const moving = handwritten ? motion(inner) : [];
+        if (!kept && !moving.length) continue;
+        const parts = pieces(one);
+        const odd = one.replace(reading, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
+        if (odd && moving.length) unclear.push({ one, parts, moving });
+        for (const [name, given] of [...moving, ...listing(kept)]) {
           if (!ruled.has(name)) ruled.set(name, []);
           ruled.get(name).push([parts, given]);
+        }
+        if (!kept) continue;
+        if (handwritten) {
+          if (odd) refuse("the selector " + one.slice(0, 40));
+          if (listing(kept).some(([name, given]) => presentation.has(name) && given.includes("!important"))) refuse("!important");
         }
         css += asWritten(one) + "{" + kept + "}";
       }
@@ -1149,23 +1231,90 @@ function supported(Resvg, svg, handwritten, size, root) {
     if (!(w && h)) refuse("% in a <symbol> without a viewBox");
     return String((parseFloat(part) / 100) * (/^(?:d?x|x\d|cx|rx|width)$/.test(key) ? w : /^(?:d?y|y\d|cy|ry|height)$/.test(key) ? h : Math.hypot(w, h) / Math.SQRT2));
   });
-  let result = svg.replace(tags,
-    (tag, type, css, name, attributes) => {
-      if (css !== undefined) {
-        // The renderer reads only the type. A browser also leaves out CSS for another medium.
-        if (/\stype\s*=\s*["'](?!text\/css["']|["'])/i.test(type)) return "<style></style>";
-        const medium = /\smedia\s*=\s*["']([^"']*)/i.exec(type)?.[1].trim();
-        if (medium && !/^(?:all|screen)$/i.test(medium)) return refuse("media=" + medium.slice(0, 40)), "";
-        const plain = css.split(/<!\[CDATA\[([^]*?)\]\]>/).map((part, i) => (i % 2 ? part : decode(part))).join("");
-        return "<style>" + encode(rules(parse(plain))) + "</style>";
+  // Every style sheet comes first, because one can follow the shapes it animates.
+  let result = svg.replace(tags, (tag, type, css) => {
+    if (css === undefined) return tag;
+    // The renderer reads only the type. A browser also leaves out CSS for another medium.
+    if (/\stype\s*=\s*["'](?!text\/css["']|["'])/i.test(type)) return "<style></style>";
+    const medium = /\smedia\s*=\s*["']([^"']*)/i.exec(type)?.[1].trim();
+    if (medium && !/^(?:all|screen)$/i.test(medium)) return refuse("media=" + medium.slice(0, 40)), "";
+    const plain = css.split(/<!\[CDATA\[([^]*?)\]\]>/).map((part, i) => (i % 2 ? part : decode(part))).join("");
+    return "<style>" + encode(rules(parse(plain))) + "</style>";
+  });
+
+  // The properties an animation may still change on an element, where how it ends can't be told.
+  const unsure = new Map();
+  const doubtful = (element, names) => element && unsure.set(element, new Set([...(unsure.get(element) ?? []), ...names]));
+  for (const [element] of elements)
+    if (/^(?:animate|set)$/.test(element.name) && (element.fill === "freeze" || maybe.test(element.attributeName)))
+      doubtful((element.href ?? element["xlink:href"]) ? target(element) : parents.get(element), [element.attributeName]);
+  // The declarations of the keyframes it stops on, which count for more than a style attribute.
+  function ending(element) {
+    const list = (kind) => (said("animation-" + kind, element) ?? "").split(",");
+    const named = (names) => names.filter((words) => words && words !== "none").map((words) => keyframes.get(words.split(" ").find((word) => keyframes.has(word))));
+    // Without its keyframes it may still show the shape.
+    const shows = (frame) => frame?.changes.filter((name) => maybe.test(name)) ?? ["opacity", "visibility"];
+    const [names, fills] = [list("name"), list("fill-mode")];
+    for (const { one, parts, moving } of unclear) {
+      if (rule(parts, element) || weigh(parts.at(-1) ?? "", element) === 0) continue;
+      const own = (kind) => moving.find(([name]) => name === "animation-" + kind)?.[1] ?? "";
+      const all = named([...names, ...own("name").replace(/!.*/, "").split(",")]);
+      if (all.length && /forwards|both/i.test(fills + own("fill-mode"))) refuse("the selector " + one.slice(0, 40));
+      else doubtful(element, all.flatMap(shows));
+    }
+    const found = named(names);
+    if (!found.length) return [];
+    // An important animation, or an important value an animation changes, wins in ways that aren't worked out here.
+    if (["name", ...Object.keys(motions)].map((kind) => "animation-" + kind).concat("opacity", "visibility", "stroke-dashoffset", "transform", ...found.map((frame) => frame?.changes ?? []))
+      .some((name) => important(name, element))) refuse("!important on an animated shape");
+    const [counts, directions, states] = ["iteration-count", "direction", "play-state"].map(list);
+    return names.flatMap((words, i) => {
+      const [frame] = named([words]);
+      if (!words || words === "none") return [];
+      const pick = (all) => all[i % all.length].trim();
+      const [fill, given, direction] = [fills, counts, directions].map(pick);
+      const count = given ? Number(given) : 1;
+      // Whether it ends, and stays as the keyframes it stops on have it.
+      if (frame && /^(?:forwards|both|var|env|inherit)$/i.test(fill) && !/^infinite$/i.test(given) && !/^paused$/i.test(pick(states))) {
+        if (frame.changes.every((name) => idle.test(name))) return [];
+        if (/^(?:var|env|inherit)$/i.test(fill)) refuse("animation-fill-mode: " + fill);
+        else if (!/^\d+$/.test(count)) refuse("animation-iteration-count: " + given.slice(0, 20));
+        else if (/^(?:var|env|inherit)$/i.test(direction)) refuse("animation-direction: " + direction);
+        // Every other round of an alternate one runs the other way. Without any round it stays where it starts.
+        const turned = /reverse$/i.test(direction) !== (/^alternate/i.test(direction) && count > 0 && count % 2 === 0);
+        return frame.ends[+(turned !== count > 0)];
       }
+      doubtful(element, shows(frame));
+      return [];
+    });
+  }
+  if (handwritten && /animation/i.test(svg)) {
+    for (const [element] of elements) {
+      const items = parse(element.style ?? "").filter(({ text }) => text);
+      tagged.set(element, { style: [...motion(items), ...items.map((item) => [property(item), item.text.slice(item.text.indexOf(":") + 1)])].map((pair) => pair.join(":")).join(";") });
+    }
+    for (const entry of elements) {
+      const css = ending(entry[0]).join(";");
+      if (!css) continue;
+      // An animated one has the colour of the element itself, also for what inherits it.
+      if (coloured && /(?:fill|stroke)\s*:[^;]*currentcolor/i.test(css) && (entry[0].name === "use" || children.get(entry[0]).length)) refuse("an animation to currentColor around other shapes");
+      entry.push(css);
+      entry[0].style = [entry[0].style, css].filter(Boolean).join(";");
+      links.get(entry[0]).push(...linked(css));
+    }
+  }
+
+  result = result.replace(tags,
+    (tag, type, css, name, attributes) => {
+      if (css !== undefined) return tag;
       if (!name) {
         if (/^<\/(?:symbol|svg)\s*>/.test(tag)) boxes.pop();
         if (!boxes.at(-1)) loose = false;
         return tag;
       }
       const root = !at;
-      const [element, within] = elements[at++];
+      const [element, within, , last] = elements[at++];
+      if (last) attributes = styled(attributes, encode(last));
       const is = kinds(element, within);
       // Animations are left out, and their fill isn't a colour.
       if (/^(?:animate\w*|set)$/.test(name)) return tag;
@@ -1333,6 +1482,9 @@ function supported(Resvg, svg, handwritten, size, root) {
   result = result.replace(tags, (tag, type, css, name) => {
     if (!name) return tag;
     const [element, within, attributes] = elements[at++];
+    for (const key of unsure.get(element) ?? [])
+      for (const given of /^(?:visibility|(?:fill|stroke)-opacity|stroke-dashoffset)$/.test(key) ? values(key, element) : [said(key, element)])
+        if (hides(key, given)) refuse(`an animation from ${key}: ${given.slice(0, 20)}`);
     const signs = marks.size ? had(element === top ? outermost : read(name, attributes)) : "";
     const ends = marked && /^(?:path|line|polyline|polygon)$/.test(name) ? ["start", "mid", "end"].filter((at) => values("marker-" + at, element).some((given) => given.includes("url("))) : [];
     const middle = ends.includes("mid");
@@ -1686,19 +1838,30 @@ function cropped(Resvg, drawing) {
   return shown;
 }
 
+// The renderer takes a label's symbols from another font only if both make as many glyphs of it. A letter
+// with its accent apart, or a note that an emoji is one, would change that. Either can be written as
+// a code, except in CDATA. The codes of XML's own characters stay.
+const composed = (svg) => svg
+  .replace(/<!\[CDATA\[[^]*?(?:\]\]>|$)|&#(?:x([\da-f]{2,6})|(\d{3,7}));/gi, (part, x, d) => {
+    const code = x ? parseInt(x, 16) : +d;
+    return code > 127 && code <= 0x10ffff ? String.fromCodePoint(code) : part;
+  })
+  .replaceAll("\ufe0f", "").normalize();
+
 const largest = 3_000_000;
 // The pixels of the largest layer. A picture may need a few, at 4 bytes each.
 const largestLayer = 40_000_000;
-function picture({ Resvg }, { svg: source, width, handwritten, size, unread, css: used, root }) {
+function picture({ Resvg }, { svg: given, width, handwritten, size, unread, css: used, root }) {
   const font = {
     fontBuffers: fonts, defaultFontFamily: "Arimo", defaultFontSize: 16, sansSerifFamily: "Arimo", serifFamily: "Arimo",
     monospaceFamily: "Arimo", cursiveFamily: "Arimo", fantasyFamily: "Arimo",
   };
   // Only valid XML gets past this, which is what the checks read.
-  new Resvg(source, { font }).free();
+  new Resvg(given, { font }).free();
+  const source = composed(given);
   const missing = unknown(source);
   if (missing.length) return { missing: missing.slice(0, 5).join(" ") };
-  const { svg: flat, background, sized, css, turn, functions, whole, top, missing: unsupported } = supported(Resvg, source, handwritten, size, root);
+  const { svg: flat, background, sized, css, turn, functions, whole, top, missing: unsupported } = supported(Resvg, source, handwritten, size, composed(root));
   // The server lays it out again with these.
   if (!used && Object.keys(css).length) return { css };
   if (unsupported || unread) return { unsupported: unsupported || unread };

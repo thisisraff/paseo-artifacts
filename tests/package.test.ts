@@ -101,6 +101,9 @@ test("the picture renderer and its fonts ship with their whole licences", () => 
   for (const crate of crates) assert.match(engine, new RegExp("^For .*\\b" + crate.replaceAll(".", "\\.") + "[,:]", "m"));
   assert.match(engine, /For alloc-no-stdlib[^]*?Redistributions in binary form/);
   assert.match(engine, /For tiny-skia 0\.10\.0[^]*?Redistributions in binary form/);
+  // Its own notice only names its licence files.
+  assert.match(engine, /For siphasher[^]*?Used here under the Apache License, whose full text is under @ironcalc\/wasm-xlsx above\./);
+  assert.match(section("@ironcalc/wasm-xlsx"), /Apache License\s+Version 2\.0, January 2004[^]*?END OF TERMS AND CONDITIONS/);
   assert.match(engine, /For Unicode data[^]*?UNICODE, INC\. LICENSE AGREEMENT/);
   assert.match(engine, /zimond\/resvg\/tree\/3495d870/);
   for (const font of ["arimo", "noto-emoji", "noto-sans-symbols-2"]) {
