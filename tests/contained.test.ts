@@ -214,6 +214,33 @@ test("a live board that navigates itself is stopped before a request or a call l
   }
 });
 
+for (const [name, code] of Object.entries({
+  location: `location.href=page`,
+  link: `const a=document.createElement("a");a.href=page;document.body.append(a);a.click()`,
+  "window.open": `open(page,"_self")`,
+}))
+  test(`a live board can't replace its guarded document through a javascript: URL: ${name}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { heard } = await run(`
+      const page="javascript:'replaced'";
+      addEventListener("load",()=>setTimeout(()=>{
+        setTimeout(()=>say(document.querySelector("h1")?.textContent+" "+document.body.textContent.startsWith("replaced")),300);
+        say("leaving");${code}},50))`, "page: leaving");
+    assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: leaving", "page: Board false"]);
+  });
+
+test("inline event handlers still work in a live board", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard } = await run(`
+    document.body.insertAdjacentHTML("beforeend",'<button onclick="say(\\'markup\\')"></button>');
+    const b=document.querySelector("button");b.click();
+    b.setAttribute("onclick","say('attribute')");b.click();
+    say("done")`, "page: done");
+  assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: markup", "page: attribute", "page: done"]);
+});
+
 test("a blocked link says it failed once it is in the page, as in a browser", async (t) => {
   const run = await lab(t);
   if (!run) return;
