@@ -110,6 +110,18 @@ test("an App whose first version can't compile needs a fix, without a still", as
   assert.deepEqual(await readStill(root, key, "sales"), neverWorked);
 });
 
+test("Quick look says an App that never worked needs a fix", async () => {
+  const { root, key, file } = await studio(app("One"));
+  const { artifactId } = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8"));
+  const source = { root, project: root, key, type: formatSchema.enum.design, artifactId, workspaceId: "studio" };
+  const capture = async () => (await quickLook(source as never, false)).capture;
+  assert.equal(await capture(), null, "it never ran");
+  await crashPoster(root, key, "sales", sourceRevision(app("One")));
+  assert.deepEqual(await capture(), neverWorked, "it crashed");
+  await writeFile(file, "export default () => <p>");
+  assert.deepEqual(await capture(), neverWorked, "it doesn't compile");
+});
+
 test("an App without a single data-art-id gets a still too", async () => {
   const { root, key } = await studio("export default function App() { return <p>bare</p>; }");
   const revision = sourceRevision("export default function App() { return <p>bare</p>; }");
@@ -147,4 +159,13 @@ test("an App's still leaves out what only works while it runs", async () => {
   // Anything that could still load or run is refused, as on boards.
   await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body><script>1</script></body></html>" }), /scripts/);
   await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body style='background:url(https://a.b)'></body></html>" }), /inline styles/);
+});
+
+test("an App's still keeps its imported pictures", async () => {
+  const { root, key, board } = await studio(app("Trip"));
+  const picture = `<img src="artifact-image:${"a".repeat(64)}.png" alt="Pier">`;
+  const html = `<html><body>${picture}<img src="artifact-image:nope" alt="Bad"></body></html>`;
+  await storePoster(root, key, "sales", (await board()).sourceRevision!, { ...shot(""), html });
+  const still = (await loadPoster(root, key, "sales"))!.html;
+  assert.ok(still.includes(picture + '<img alt="Bad">'), still);
 });

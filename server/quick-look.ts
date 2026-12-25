@@ -6,7 +6,7 @@ import { ChangedDesign, folder, sourceRevision } from "./files";
 import { keptState, readState } from "./board-data";
 import { workingFiles, type Source } from "./library";
 import { recover, previewHistory, version, type Files } from "./revisions";
-import { appPoster, cachedPoster, staticRevisionPoster } from "./posters";
+import { appPoster, cachedPoster, neverWorked, staticRevisionPoster } from "./posters";
 import { changeSummary } from "./change-summary";
 import { documentSnapshot } from "./restore-document";
 import { spreadsheetMarkdown } from "./spreadsheet";
@@ -80,7 +80,7 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   if (root && key && html) {
     result.capture =
       selected.mode === "component" && !previous
-        ? await appPoster(root, key, selected.id, html)
+        ? ((await appPoster(root, key, selected.id, html)) ?? (await neverWorked(root, key, selected.id, html)))
         : runs(selected.mode)
         ? await cachedPoster(root, key, selected.id, html, previous ? undefined : data)
         : await staticRevisionPoster(root, key, selected.id, {

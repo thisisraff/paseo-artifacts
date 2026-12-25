@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { realpath } from "node:fs/promises";
 import { parse, serialize as toHtml, type DefaultTreeAdapterTypes } from "parse5";
 import { usesData } from "../shared/board-data";
+import { imageRef } from "../shared/images";
 import { snapshot, type Poster, type Snapshot } from "../shared/poster";
 import { checkApp } from "./app";
 import { validateBoard } from "./board";
@@ -30,7 +31,8 @@ function inert(html: string) {
       node.attrs = node.attrs.filter(({ name, value }) => {
         if (name === "data-art-id") return value.trim() && value.length <= 120 && !ids.has(value) && ids.add(value);
         if (name === "href") return value.startsWith("#");
-        if (name === "src") return value.startsWith("data:image/");
+        if (name === "src")
+          return value.startsWith("data:image/") || (node.tagName === "img" && imageRef.safeParse(value).success);
         return !/^(on.*|srcdoc|srcset|action|formaction|ping|poster|background|target|data-art-to)$/i.test(name);
       });
     }
@@ -126,9 +128,14 @@ export async function readStill(root: string, key: string, id: string): Promise<
   const still = await loadPoster(root, key, id);
   const { path, file, app } = await boardSource(root, key, id, true);
   if (still || !app) return still;
-  const source = await read(join(path, file));
-  const { dir, name } = await location(root, key, id, false).catch(() => ({ dir: "", name: "" }));
-  const crashed = await stills(dir, name).then((saved) => saved.crashed, () => undefined);
+  return neverWorked(sourceRevision(await realpath(root)), key, id, await read(join(path, file)));
+}
+// For an App without a still: says so if its current version crashed or doesn't compile.
+export async function neverWorked(workspace: string, key: string, board: string, source: string): Promise<Poster | null> {
+  const name = sourceRevision(JSON.stringify([key, board])) + ".json";
+  const crashed = await posterDirectory(workspace, false)
+    .then((dir) => stills(dir, name))
+    .then((saved) => saved.crashed, () => undefined);
   return crashed === sourceRevision(source) || (await checkApp(source)).problem
     ? { html: "", width: 1, height: 1, needsFix: true }
     : null;
