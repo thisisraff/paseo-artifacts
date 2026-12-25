@@ -15,6 +15,19 @@ const folder = ".previews";
 const kept = 12; // for each artifact, or every one of the checked revision
 export const mostScreens = 6; // in one call
 
+// The viewer answers `boardData` from the design's saved data. A check starts empty and keeps nothing,
+// so it never changes that data or puts it in a picture.
+const emptyData = `<script>(() => {
+  const {JSON,Map}=globalThis, saved=new Map();
+  globalThis.boardData=Object.freeze({
+    get:async key=>saved.has(key)?JSON.parse(saved.get(key)):null,
+    set:async(key,value)=>{saved.set(key,JSON.stringify(value));return null;},
+    delete:async key=>{saved.delete(key);return null;},
+    list:async()=>[...saved.keys()]
+  });
+  document.currentScript.remove();
+})()</script>`;
+
 type Board = Awaited<ReturnType<typeof preview>>["boards"][number];
 export type Checked = {
   screen: string;
@@ -85,7 +98,7 @@ export async function drawScreens(
       const live = mode === "interactive";
       const page = await embedImages(html!);
       // The viewer's frame puts a doctype first too. Without it the guard, or a page that has none, means quirks mode.
-      return { html: "<!doctype html>" + (live ? guard : "") + page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
+      return { html: "<!doctype html>" + (live ? guard + emptyData : "") + page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
     }),
   );
   let drawn;
