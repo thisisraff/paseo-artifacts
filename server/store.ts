@@ -569,7 +569,8 @@ export async function edit(
 export async function preview(root: string, key: string, project = root) {
   const { design, revision, files } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  const boards = await Promise.all(design.boards.map(async (board) => {
+  // A manifest may hold a source field of its own. In this reply source is only an App's code.
+  const boards = await Promise.all(design.boards.map(async ({ source: _source, ...board }) => {
     try {
       const html = files[board.file];
       if (board.mode === "component") {

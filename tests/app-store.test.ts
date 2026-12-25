@@ -5,6 +5,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { readDesign } from "../shared/creation";
 import { manifestSchema } from "../shared/design";
 import { displayFormat, formatSchema } from "../shared/library";
 import { newerMessage } from "../shared/storage";
@@ -90,6 +91,33 @@ test("version 2 without an App is still a newer Artifacts", async () => {
   data.boards = [{ id: "sales", file: "sales.html", width: 1000, height: 700 }];
   await writeFile(manifest, JSON.stringify(data));
   await assert.rejects(preview(root, key), NewerArtifacts);
+});
+
+test("an HTML screen's own source field stays in the manifest and out of the studio's reply", async () => {
+  const { root, key, dir, manifest } = await saved();
+  await publish(root, key, page, undefined, { ...screen, id: "html", mode: undefined });
+  await publish(root, key, page, undefined, { ...screen, id: "broken", mode: undefined });
+  await writeFile(join(dir, "broken.html"), "");
+  const waiting = await initialize(root, "Waiting");
+  const empty = join(root, "artifacts/designs", waiting, "design.json");
+  for (const source of [{ provider: "import" }, "import"]) {
+    for (const file of [manifest, empty]) {
+      const data = await json(file);
+      for (const board of data.boards) if (board.mode !== "component") board.source = source;
+      await writeFile(file, JSON.stringify(data));
+    }
+    const before = await readFile(manifest, "utf8");
+    const reply = async (design: string) =>
+      readDesign.output.shape.boards.parseAsync(JSON.parse(JSON.stringify((await preview(root, design)).boards)));
+    const boards = await reply(key);
+    assert.deepEqual(boards.map((board) => [board.id, board.source, !!board.html, !!board.error]), [
+      ["sales", app("First"), false, false],
+      ["html", undefined, true, false],
+      ["broken", undefined, false, true],
+    ]);
+    assert.deepEqual((await reply(waiting)).map((board) => [board.source, board.html, board.error]), [[undefined, null, null]]);
+    assert.equal(await readFile(manifest, "utf8"), before);
+  }
 });
 
 const refusals: [string, string, RegExp][] = [
