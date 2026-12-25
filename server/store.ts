@@ -215,8 +215,11 @@ export function reviseDesign(
       const board = boards.find((item) => item.id === id)!;
       if (board.mode === "component" && !failed.has(id)) {
         const { problem } = await checkApp(html);
-        if (problem) problems.push({ code: "app", change, screen: id, problem, fix: "Correct the source and send the change again." });
-        else {
+        const found = problem
+          ? [{ code: "app", problem, fix: "Correct the source and send the change again." }]
+          : await imageProblems(html);
+        problems.push(...found.map((item) => ({ ...item, change, screen: id })));
+        if (!found.length) {
           board.sourceRevision = sourceRevision(html);
           patch[board.file] = html;
         }
@@ -421,11 +424,9 @@ export function publish(
     const ids = new Set<string>();
     if (app) await requireApp(html);
     const links = app ? [] : validateBoard(html, ids, undefined, mode);
-    if (!app) {
-      const others = design.boards.filter((item) => item !== previous);
-      const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
-      if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
-    }
+    const others = design.boards.filter((item) => item !== previous);
+    const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
+    if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
     const extension = app ? ".tsx" : ".html";
     const candidate = details.id + extension;
     const file = previous?.file.endsWith(extension)
@@ -461,7 +462,11 @@ export function publish(
       { [file]: html },
       batch,
     );
-    if (unused) await unlink(join(state.dir, unused));
+    if (unused) {
+      // The App is saved by now. Keep a file somebody edited meanwhile, and never report a failed cleanup as a failed save.
+      const path = join(state.dir, unused);
+      if ((await read(path).catch(() => null)) === placeholder) await unlink(path).catch(() => {});
+    }
     return {
       title: design.title,
       revision,

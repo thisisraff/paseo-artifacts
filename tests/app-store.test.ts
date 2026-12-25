@@ -1,5 +1,7 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,9 +15,9 @@ import { listDesigns } from "../server/designs";
 import { browse } from "../server/gallery-marks";
 import { searchWorkspace } from "../server/gallery-search";
 import { continueIn, readArchive } from "../server/library";
-import { archive, archived } from "../server/revisions";
+import { archive, archived, imageDirectory } from "../server/revisions";
 import { storedFile, NewerArtifacts } from "../server/storage-format";
-import { edit, initialize, preview, publish, sourceRevision } from "../server/store";
+import { edit, initialize, InvalidChanges, preview, publish, reviseDesign, sourceRevision } from "../server/store";
 
 const app = (title: string) => `import { useState } from "react";
 import { Bar, BarChart } from "recharts";
@@ -183,4 +185,72 @@ test("archive, search, Continue and Delete handle an App without showing its sou
   const ticket = await prepareDelete({ root, project: root, type: formatSchema.enum.design, key, artifactId });
   await confirmDelete(ticket, true, async () => false);
   await assert.rejects(readdir(dir), { code: "ENOENT" });
+});
+
+// Puts a picture in the store as an import does. `seed` gives it a name of its own.
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==", "base64");
+async function picture(seed: number, { width = 2, height = 1, padding = 1 } = {}) {
+  const bytes = Buffer.concat([png, Buffer.alloc(padding, seed)]);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  const file = createHash("sha256").update(bytes).digest("hex") + ".png";
+  await writeFile(join(await imageDirectory(true), file), bytes);
+  return "artifact-image:" + file;
+}
+const showing = (refs: string[]) =>
+  `export default function App() { return <main>First${refs.map((ref) => `<img src="${ref}" />`).join("")}</main>; }`;
+
+test("an App's pictures have to be imported and stay within a page's 10 MB", async () => {
+  const { root, key, dir } = await saved(showing([await picture(1)]));
+  const source = await readFile(join(dir, "sales.tsx"), "utf8");
+  const heavy = await Promise.all([1, 2, 3].map((seed) => picture(seed, { padding: 4_000_000 })));
+  const cases: [string[], string, RegExp][] = [
+    [["artifact-image:" + "0".repeat(64) + ".png"], "missing-image", /no imported picture/],
+    [heavy, "images-too-large", /12\.0 MB/],
+  ];
+  const { revision } = await preview(root, key);
+  for (const [refs, code, message] of cases) {
+    await assert.rejects(publish(root, key, showing(refs), undefined, screen, sourceRevision(source)), message);
+    await assert.rejects(publish(root, key, showing(refs), undefined, { ...screen, id: "new" }), message);
+    await assert.rejects(
+      reviseDesign(root, key, root, revision, [{ op: "replace", screen: "sales", find: source, replace: showing(refs) }], { batch: "turn" }),
+      (error) => error instanceof InvalidChanges && error.problems.map((problem) => problem.code).join() === code,
+    );
+  }
+  assert.equal((await preview(root, key)).revision, revision);
+});
+
+test("an App's pictures count toward the design's 100 megapixels", async () => {
+  const large = await Promise.all([1, 2, 3, 4, 5].map((seed) => picture(seed, { width: 6000, height: 4000 })));
+  const { root, key } = await saved(showing(large.slice(0, 3)));
+  const { revision } = await preview(root, key);
+  await assert.rejects(publish(root, key, showing(large.slice(3)), undefined, { ...screen, id: "new" }), /120 megapixels/);
+  assert.equal((await preview(root, key)).revision, revision);
+});
+
+// Runs `meanwhile` after the render has read the design: that's when it first looks at the screen's title.
+async function renderDuring(meanwhile: (placeholder: string) => void) {
+  const root = await mkdtemp(join(home, "waiting-"));
+  const key = await initialize(root, "Sales");
+  const dir = join(root, "artifacts/designs", key);
+  let ran = false;
+  await publish(root, key, app("First"), "Sales", {
+    ...screen,
+    get title() {
+      if (!ran) meanwhile(join(dir, "first.html"));
+      ran = true;
+      return "Sales";
+    },
+  });
+  assert.ok(ran);
+  assert.equal(await readFile(join(dir, "sales.tsx"), "utf8"), app("First"));
+  return dir;
+}
+test("the first App render keeps a placeholder that was edited meanwhile", async () => {
+  const dir = await renderDuring((file) => writeFileSync(file, page));
+  assert.equal(await readFile(join(dir, "first.html"), "utf8"), page);
+});
+
+test("a placeholder that can't be cleaned up doesn't fail the saved App", async () => {
+  await renderDuring((file) => rmSync(file));
 });
