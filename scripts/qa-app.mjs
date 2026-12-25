@@ -5,7 +5,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { allow, checks, openHosts, until } from "./hosts.mjs";
-import { publish, initialize } from "../server/store.ts";
+import { publish, updatePins, initialize } from "../server/store.ts";
 
 const shots = ".qa/app";
 await mkdir(shots, { recursive: true });
@@ -228,6 +228,11 @@ try {
   await save("Loop app", budget("Before the loop"));
   await save("Working app", worker);
   await save("Pinned app", pinned());
+  // An App that reacts to touch and holds on to Tab, beside an HTML screen.
+  await save("Mixed app", pinned().replace("onPointerDown=", 'onTouchStart={() => setN((x) => x + 1)} onKeyDown={(e) => { if (e.key === "Tab") e.preventDefault(); }} onPointerDown='));
+  await publish(studio, saved["Mixed app"].key, '<!doctype html><html><body><h1 data-art-id="title">Opening hours</h1></body></html>', "Mixed app", { id: "hours", title: "Hours", width: 800, height: 500 }, undefined, project);
+  for (const [board, element, text] of [["app", "source", "Name the source"], ["hours", "title", "Add Sunday"]])
+    await updatePins(studio, saved["Mixed app"].key, project, { kind: "pin", board, element, u: 0, v: 0, text });
   // Forged as the studio, inside the frame and by way of the shell, and as the shell to the studio.
   await save("Forging app", freezer("", `setInterval(() => {
     const off = { type: "app-inspect", commenting: false };
@@ -829,6 +834,48 @@ try {
     assert.deepEqual(await pins(), [...before, "Only once"]);
     await other.close();
     return `${calls} calls, one pin`;
+  });
+  await check("touch and Tab reach parts, not the App, and a pin of another screen opens there", async () => {
+    const other = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1280, height: 900 } });
+    await other.goto(url);
+    await allow(other, 1);
+    const named = (name) => other.getByRole("button", { name, exact: true });
+    await named("Artifacts").first().click();
+    await other.getByRole("button", { name: /Mixed app/ }).first().click();
+    const app = other.frameLocator('[data-testid="interactive-preview"]').frameLocator("iframe");
+    const writing = other.getByRole("dialog", { name: /^New pin/ });
+    await named("Comment").click();
+    await other.getByText("Click a part to pin it.").waitFor();
+    await app.locator('[data-art-id="kpi-sales"][tabindex]').tap();
+    await writing.waitFor();
+    await other.keyboard.press("Escape");
+    await writing.waitFor({ state: "detached" });
+    await app.locator('[data-art-id="kpi-sales"]').focus();
+    await other.keyboard.press("Tab");
+    await other.keyboard.press("Enter");
+    await writing.waitFor();
+    await other.getByLabel("Pin comment").fill("By keyboard");
+    await other.keyboard.press("Enter");
+    await until("the third pin", async () => (await named("Pins, 3").count()) === 1);
+    const { pins } = JSON.parse(await readFile(join(saved["Mixed app"].file, "../design.json"), "utf8"));
+    assert.equal(pins.at(-1).element, "kpi-orders");
+    await app.getByText("Presses: 0", { exact: true }).waitFor();
+    // To the canvas, and back to a part far down in the App.
+    await named("Pins, 3").click();
+    await other.getByRole("button", { name: /Add Sunday/ }).last().click();
+    await other.getByRole("dialog", { name: "Pin 2" }).waitFor();
+    await other.locator('[data-art-pin="2"]').waitFor();
+    assert.equal(await other.getByLabel("Screen").inputValue(), "");
+    await other.screenshot({ path: `${shots}/pin-to-canvas.png` });
+    await other.keyboard.press("Escape");
+    await other.getByRole("button", { name: /^Pins/ }).click();
+    await other.getByRole("button", { name: /Name the source/ }).last().click();
+    await other.getByRole("dialog", { name: "Pin 1" }).waitFor();
+    await other.locator('[data-art-pin="1"]').waitFor();
+    await until("the part in view", async () => (await app.locator(":root").evaluate(() => scrollY)) > 100);
+    await other.screenshot({ path: `${shots}/pin-to-app.png` });
+    await other.close();
+    return "a tap and Tab with Enter pinned, the App counted nothing, and both ways led to the pin";
   });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {
