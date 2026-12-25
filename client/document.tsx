@@ -1,11 +1,11 @@
 import { storageMessage } from "../shared/storage";
 import { useAgents, useRpc, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { exportDocument, readDocument, saveDocument, reconcileDocument, wordPath } from "../shared/document";
 import { diffLines } from "../shared/document-diff";
+import { DocumentMarkdown } from "./document-markdown";
 import { useCopyPath } from "./copy-path";
 import { Loader } from "./loader";
 import { afterSave, documentStatus, editsDocument, type DocumentView, type DocumentPatch } from "./workspace";
@@ -600,7 +600,7 @@ function Page({
       }}
     >
       {view.mode === "preview" ? (
-        <Markdown>{markdown}</Markdown>
+        <DocumentMarkdown theme={theme}>{markdown}</DocumentMarkdown>
       ) : (
         <Text
           selectable

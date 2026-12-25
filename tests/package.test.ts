@@ -82,6 +82,34 @@ test("distribution includes the Canvas notice and credits all locked runtime pac
   }
 });
 
+test("the picture renderer and its fonts ship with their whole licences", () => {
+  // The notices leave out spaces at the ends of lines.
+  const text = (path: string) => read(path).replace(/[ \t]+$/gm, "").trim();
+  const notices = text("THIRD-PARTY-NOTICES.txt");
+  // Each package's section ends at the next rule.
+  const section = (name: string) =>
+    notices.split("\n" + "=".repeat(72) + "\n").find((part) => part.trimStart().startsWith(name + "@")) ?? "";
+  const { version } = JSON.parse(read("node_modules/@resvg/resvg-wasm/package.json"));
+  const engine = section("@resvg/resvg-wasm");
+  assert.ok(engine.includes(`source form is available at https://github.com/yisibl/resvg-js/tree/v${version}.`));
+  assert.ok(engine.includes(text("scripts/licenses/MPL-2.0.txt")));
+  assert.match(engine, /Mozilla Public License Version 2\.0[^]*10\. Versions of the License[^]*Exhibit B/);
+  // Upstream publishes no list of what it compiled in, but the file names most of it.
+  const wasm = readFileSync("node_modules/@resvg/resvg-wasm/index_bg.wasm", "latin1");
+  const crates = new Set([...wasm.matchAll(/index\.crates\.io-[\da-f]+\/([\w-]+?)-(\d+\.\d+\.\d+)\//g)].map((m) => m[1] + " " + m[2]));
+  assert.ok(crates.size > 30);
+  for (const crate of crates) assert.match(engine, new RegExp("^For .*\\b" + crate.replaceAll(".", "\\.") + "[,:]", "m"));
+  assert.match(engine, /For alloc-no-stdlib[^]*?Redistributions in binary form/);
+  assert.match(engine, /For tiny-skia 0\.10\.0[^]*?Redistributions in binary form/);
+  assert.match(engine, /For Unicode data[^]*?UNICODE, INC\. LICENSE AGREEMENT/);
+  assert.match(engine, /zimond\/resvg\/tree\/3495d870/);
+  for (const font of ["arimo", "noto-emoji", "noto-sans-symbols-2"]) {
+    const own = section("@expo-google-fonts/" + font);
+    assert.ok(own.includes(text(`node_modules/@expo-google-fonts/${font}/LICENSE_FONT`)), font);
+    assert.match(own, /SIL OPEN FONT LICENSE[^]*OTHER DEALINGS IN THE FONT SOFTWARE/, font);
+  }
+});
+
 test("Git installs prepare locked dependencies for the existing plugin id", () => {
   const manifest = JSON.parse(read("paseo-plugin.json"));
   const pkg = JSON.parse(read("package.json"));

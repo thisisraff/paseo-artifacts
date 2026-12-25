@@ -1,4 +1,4 @@
-import { documentText } from "./gallery-text";
+import { documentExcerpt } from "./gallery-text";
 import { changeSummary } from "./change-summary";
 import { matchesSheetFile, packSheet, SheetHistoryError, unpackSheet } from "./sheet-history";
 import { documentPrefix, inventory, problem, rememberFailure } from "./archive-health";
@@ -598,7 +598,7 @@ async function snapshotDetails(objects: string, index: unknown, id: string) {
   if (document) {
     const title = raw.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)?.[1].trim().slice(0, 180) ||
       name.slice(0, -3).trim() || name;
-    return { type: "document", title, excerpt: documentText(raw).slice(0, 300) } as const;
+    return { type: "document", title, excerpt: documentExcerpt(raw) } as const;
   }
   const design = designFile.read(raw);
   if (design.artifactId === id)
