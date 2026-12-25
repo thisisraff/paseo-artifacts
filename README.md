@@ -107,7 +107,7 @@ Each workspace stores designs and decks in `artifacts/designs/`, Markdown files 
 - You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each computer. The Library lists artifacts from every connected computer, and each one opens on its own computer. Large files may be slow, and exports are saved on the computer running the daemon.
 - Word, Excel and PowerPoint exports require desktop or web. PowerPoint slides are images, so edit the source deck in Artifacts.
 - The Paseo phone app is [view-only and experimental](docs/qa.md#read-on-android). It shows designs, slides and documents from one computer at a time. Spreadsheets, creating, editing and feedback need desktop or web.
-- Only open interactive designs you trust. A board without a saved still may run immediately, and [page navigation can send a network request](docs/qa.md#run-the-lisbon-interactive-preview).
+- Only open interactive designs you trust. A board without a saved still may run immediately. The preview [blocks network requests, WebRTC and opening other pages](docs/qa.md#run-the-lisbon-interactive-preview), but a board can still send data out in DNS lookups and connection attempts to host names it makes up. We tested this only in Chrome.
 
 See [current storage and preview limits](docs/architecture.md#current-limitations) for details on archives, file sizes and temporary changes.
 

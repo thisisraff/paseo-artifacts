@@ -7,18 +7,18 @@ import {
   type ReactNode,
   type CSSProperties,
 } from "react";
-import { HtmlFrame, Icon } from "@getpaseo/plugin/client/ui";
-import { useRpc } from "@getpaseo/plugin/client";
-import { savePoster } from "../shared/poster";
-import { LiveSlot } from "./recovery.web";
+import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
+import { dataBridge, useLiveBoard } from "./live-board.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
 import { useImages } from "./images";
 import {
+  contained,
   interactiveDocument,
+  leftMessage,
   playbackPhase,
   phaseAfterCheck,
   startupMessage,
-  takeSnapshot,
 } from "./frame";
 import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
@@ -35,6 +35,7 @@ type Phase =
   | "checking"
   | "starting"
   | "running"
+  | "stopping"
   | "stopped"
   | "timeout"
   | "script"
@@ -43,7 +44,7 @@ type Phase =
   | "csp";
 const reasons = {
   script: "A script failed. Check the saved source.",
-  navigation: "Navigation detected. A request may have left the preview.",
+  navigation: "Navigation detected. The board tried to open another page, so it was stopped.",
   load: "Preview failed to load.",
   csp: "Preview blocked by the frame policy.",
 };
@@ -102,11 +103,32 @@ export function usePlayback(
       showInfo(false);
     }
 
+    leaving.current = undefined;
     set("starting");
     restart((n) => (stopped || next ? 0 : n + 1));
   };
-  const playing = phase === "starting" || phase === "running";
-  const stop = useCallback(() => set("stopped"), []);
+  const playing = phase === "starting" || phase === "running" || phase === "stopping";
+  // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
+  const stop = useCallback(
+    (press = true) =>
+      set((old) => (old === "running" || (old === "stopping" && !press) ? "stopping" : "stopped")),
+    [],
+  );
+  // The same wait on the way out of Preview. A second press leaves at once.
+  const leaving = useRef<() => void>(undefined);
+  const leave = (go: () => void, press = true) => {
+    const wait = preview && (phase === "running" || (phase === "stopping" && !press));
+    leaving.current = wait ? go : undefined;
+    if (wait) set("stopping");
+    else go();
+  };
+  // Also leave when the page fails or is updated during the wait.
+  useLayoutEffect(() => {
+    if (phase === "stopping") return;
+    const go = leaving.current;
+    leaving.current = undefined;
+    go?.();
+  }, [phase]);
   const button: CSSProperties = {
     background: c.surface2,
     color: c.foreground,
@@ -121,7 +143,7 @@ export function usePlayback(
     cursor: "pointer",
   };
   if (!page || !page.html || !revision || page.error)
-    return { start, stop, stopped, playing: false };
+    return { start, stop, leave, stopped, playing: false };
   const small = compact && playing;
   const actionStyle = small
     ? { ...button, display: "grid", placeItems: "center", minWidth: 26, minHeight: 26, padding: 4 }
@@ -156,7 +178,7 @@ export function usePlayback(
         </button>
       )}
       {playing ? (
-        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? stop}>
+        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? (() => stop())}>
           {small ? <Icon name="Square" size={14} color={c.foreground} /> : "Stop"}
         </button>
       ) : (
@@ -199,9 +221,10 @@ export function usePlayback(
       )}
       {info && (
         <div style={{ padding: "8px 12px", lineHeight: 1.5, background: c.surface1 }}>
-          Use trusted code and sample data only. Self-navigation via location.* or a script-added
-          meta refresh can send one GET before Paseo reports it. The public SDK has no known way to
-          block it. Switching boards or updating the running source discards in-preview changes.
+          Use trusted code and sample data only. The preview blocks network requests, WebRTC and
+          opening another page. Trying to open one can still make the browser look up and connect
+          to that address, without sending a request. Switching boards or updating the running
+          source discards changes the page hasn’t saved.
         </div>
       )}
       {!playing && !stopped && (
@@ -227,11 +250,15 @@ export function usePlayback(
       }}
     >
       <LiveSlot zoom={zoom} stop={set} key={JSON.stringify([id, revision, attempt, preview])}>
-        <Running page={page} address={ref} phase={phase} set={set} theme={theme} exit={exit} />
+        <HoldLoad>
+          {(ready) => (
+            <Running {...{ page, address: ref, phase, set, theme, exit, ready }} />
+          )}
+        </HoldLoad>
       </LiveSlot>
     </div>
   );
-  return { start, stop, checked, playing, content, toolbar, inline };
+  return { start, stop, leave, checked, playing, content, toolbar, inline };
 }
 
 function Running({
@@ -241,13 +268,18 @@ function Running({
   theme,
   phase,
   set,
-}: PreviewProps & { phase: Phase; set: React.Dispatch<React.SetStateAction<Phase>> }) {
+  ready,
+}: PreviewProps & {
+  phase: Phase;
+  set: React.Dispatch<React.SetStateAction<Phase>>;
+  ready: () => void;
+}) {
   const c = theme.colors;
   const [started] = useState(() => performance.now());
-  const [instance] = useState(() => crypto.randomUUID());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
-  const [receive] = useState(() => takeSnapshot(instance));
-  const save = useRpc(savePoster);
+  const open = useLiveBoard(address);
+  const [live] = useState(() => open(page));
+  const frame = useRef<HtmlFrameHandle>(null);
   const html = useImages(page.html!);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -264,6 +296,10 @@ function Running({
       startLimit,
     );
     return () => clearTimeout(timer);
+  }, [phase]);
+  useLayoutEffect(() => {
+    if (phase !== "stopping") return;
+    void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
   return (
@@ -283,37 +319,36 @@ function Running({
           Starting preview…
         </div>
       )}
+      {phase === "stopping" && <div style={{ position: "absolute", inset: 0, zIndex: 1 }} />}
 
       {html !== undefined && <HtmlFrame
+        ref={frame}
         testID="interactive-preview"
-        html={interactiveDocument(html, instance, exitKey)}
+        html={contained(interactiveDocument(dataBridge + html, live.instance, exitKey))}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
-          const data = receive(message, mounted.current && phase === "running");
-          if (!data) return;
-          const { workspaceId, key, board } = address;
-          // Invalid or late captures leave the last valid still in place.
-          void save({
-            workspaceId,
-            key,
-            board,
-            sourceRevision: page.sourceRevision!,
-            ...data,
-          }).catch(() => {});
+          if (!mounted.current) return;
+          if (message === leftMessage) return set("navigation");
+          live.receive(message, phase === "running" || phase === "stopping", (reply) =>
+            frame.current?.postMessage(reply),
+          );
         }}
         csp={closed}
         fill
-        onLoad={() =>
+        onLoad={() => {
+          ready();
           set((current) =>
             current !== "starting"
               ? current
               : performance.now() - started >= startLimit
                 ? "timeout"
                 : "running",
-          )
-        }
+          );
+        }}
         onError={({ type }) => {
-          if (mounted.current && type !== "message") set(type);
+          if (!mounted.current || type === "message") return;
+          // The page can't navigate this frame. Paseo also says so when a page starts too slowly.
+          set(type === "navigation" ? "timeout" : type);
         }}
       />}
     </>

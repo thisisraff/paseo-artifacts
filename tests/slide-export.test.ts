@@ -15,6 +15,7 @@ import { gallery } from "../server/gallery";
 import contribute from "../index.server";
 
 import { storePoster } from "../server/posters";
+import { dataRevision } from "../server/board-data";
 
 function chunk(name: string, content: Buffer) {
   const length = Buffer.alloc(4);
@@ -292,6 +293,63 @@ test("interactive slides require the validated still for the current source", as
   await publish(f.root, f.key, source.replace("Bay", "Port"), undefined, screen, hash);
   assert.equal((await begin()).status, "failed");
   assert.deepEqual(await readdir(f.dir), [f.key]);
+});
+
+test("an export whose saved data changed midway is refused, unless no slide uses that data", async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const state = join(f.dir, f.key, "state.json");
+  const save = async (total: number) => {
+    const raw = JSON.stringify({ version: 1, data: { total } });
+    await writeFile(state, raw);
+    return dataRevision(raw);
+  };
+  const image = picture().toString("base64");
+  const begin = async () => {
+    const { revision } = await preview(f.root, f.key);
+    const started = await f.send({ action: "start", workspaceId: "qa", key: f.key, revision });
+    assert.equal(started.status, "ready", JSON.stringify(started));
+    return started.ticket;
+  };
+  const upload = async (ticket: string, index: number) =>
+    assert.equal(
+      (await f.send({ action: "part", ticket, data: image, offset: 0, index, last: true })).status,
+      "ok",
+    );
+
+  const plain = await begin();
+  await upload(plain, 0);
+  await save(1);
+  assert.equal((await f.finish(plain)).status, "exported");
+  await unlink(f.path);
+
+  const source =
+    '<html><body><main data-art-id="stage"></main><script>boardData.get("total")</script></body></html>';
+  const ids = ["first", "second"];
+  for (const id of ids)
+    await publish(f.root, f.key, source, undefined, { id, width: 320, height: 180, title: id, mode: "interactive" });
+  const capture = async (total: number) => {
+    const taken = await save(total);
+    const { boards } = await preview(f.root, f.key);
+    for (const { id, sourceRevision } of boards.filter((board) => ids.includes(board.id))) {
+      const html = `<html><body><p data-art-id="stage">${total}</p></body></html>`;
+      await storePoster(f.root, f.key, id, sourceRevision!, { html, width: 320, height: 180 }, taken);
+    }
+  };
+  await capture(1);
+  const mixed = await begin();
+  await upload(mixed, 0);
+  await upload(mixed, 1);
+  await capture(2);
+  await upload(mixed, 2);
+  const refused = await f.finish(mixed);
+  assert.equal(refused.status, "failed", JSON.stringify(refused));
+  assert.match(refused.message, /changed.*retry Export/);
+  assert.deepEqual(await readdir(f.dir), [f.key]);
+
+  const retry = await begin();
+  for (const index of [0, 1, 2]) await upload(retry, index);
+  assert.equal((await f.finish(retry)).status, "exported");
 });
 
 test("unrepresentable notes are flagged instead of publishing invalid XML", async (t) => {

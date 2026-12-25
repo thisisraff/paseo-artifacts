@@ -19,7 +19,8 @@ import {
 } from "../shared/document";
 import { operations } from "./formats";
 import { exportWord } from "./export";
-import { DocumentError, serialize } from "./files";
+import { DocumentError, folder, serialize } from "./files";
+import { dataRevision, readState } from "./board-data";
 import { guarded, noteCreated, noteRead, readFirst } from "./guarded";
 import type { Saw } from "./seen";
 import { excerptRanges, type Change } from "./submission-formats";
@@ -119,14 +120,15 @@ const requestSchema = binding.extend({
 const delivered = "paseo-artifacts.delivered";
 const deliveredSchema = z.array(binding.extend({ id: z.string() })).catch([]);
 // Briefs sent to this chat from New artifact. A repeated one finds its artifact here. A copy also
-// names the one it made and its content, so a failure removes only that and never someone's edits.
+// names the one it made, its content and its saved board data, so a failure removes only that and never
+// someone's edits.
 const briefs = "paseo-artifacts.briefs";
 const briefsSchema = z
   .array(
     z.object({
       id: z.string(),
       key: z.string(),
-      copy: z.object({ id: z.string(), revision: z.string() }).optional(),
+      copy: z.object({ id: z.string(), revision: z.string(), data: z.string().optional() }).optional(),
     }),
   )
   .catch([]);
@@ -142,7 +144,7 @@ const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Adds only to the design this chat’s brief or Ask attached. For a separate new design use paseo_artifacts_create. Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
 Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every screen.
-Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. No dependencies, links, navigation, frames, storage, network or messaging. If denied or unavailable stop.`;
+Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. A request to remember, save or track what a person enters counts as an interactive prototype. A static page can’t remember anything, so never say it does. No dependencies, links, navigation, frames, browser storage, network or messaging. To remember what a person enters, use the built-in boardData, which returns promises and stores JSON: const done = (await boardData.get("done")) ?? []; await boardData.set("done", done). It also has delete(key) and list(). Show an error if saving fails. If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
 // Paseo can hang while it opens a chat whose agent died, and then never pauses the brief.
@@ -458,9 +460,9 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
   });
   server.handle(
     savePoster,
-    async ({ workspaceId, key, board, sourceRevision, ...data }, { paseo }) => {
+    async ({ workspaceId, key, board, sourceRevision, state, ...data }, { paseo }) => {
       const { root } = await resolveWorkspace(paseo, workspaceId);
-      return storePoster(root, key, board, sourceRevision, data);
+      return storePoster(root, key, board, sourceRevision, data, state);
     },
   );
   server.handle(listModels, async (input, { paseo }) => {
@@ -1623,6 +1625,9 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       const sentAs = (key: string) => createHash("sha256").update(messageId + key).digest("hex");
       const copied = async (key: string, artifactId: string) =>
         version(await workingFiles({ root: place.root, project: place.project, type: storedFormat(format), key, artifactId }));
+      // Saved board data isn't part of the revision. Only designs have it.
+      const copiedData = async (key: string) =>
+        storedFormat(format) === "design" ? dataRevision(await readState(await folder(place.root, key))) : undefined;
       const intact = async ({ key, copy }: NonNullable<typeof begun>) => {
         try {
           if (scope?.start.mode === "copy") return !!copy && !!(await copied(key, copy.id));
@@ -1715,7 +1720,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         ? await forkSource(paseo, scope, { root, project })
         : await operation.initialize(root, title, project, agent.id, format === "slides" ? "deck" : undefined));
       if (scope && begun?.copy) scope.copyId = begun.copy.id;
-      const copy = begun?.copy ?? (scope?.copyId ? { id: scope.copyId, revision: await copied(key, scope.copyId) } : undefined);
+      const copy = begun?.copy ?? (scope?.copyId ? { id: scope.copyId, revision: await copied(key, scope.copyId), data: await copiedData(key) } : undefined);
       const target = { format: storedFormat(format), agentId: agent.id, workspaceId, key, rootId: rootId(root) };
       const job = startJob(target, false);
       job.delivering = job.unsent = true;
@@ -1767,11 +1772,14 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         if (left === "unknown") return { status: "failed" as const, reason };
         // The brief never arrived: remove only what this request made and relink the chat.
         if (copy) {
-          const revision = await copied(key, copy.id).catch(() => undefined);
-          if (revision === copy.revision)
-            await prepareDelete({ root, project, type: target.format, key, artifactId: copy.id })
-              .then((ticket) => confirmDelete(ticket, true, async () => true))
-              .catch(() => {});
+          // A brief stored without its data's hash counts as having had none, so any data stays.
+          const data = copy.data ?? (target.format === "design" ? dataRevision(null) : undefined);
+          try {
+            // The ticket comes first, so it refuses anything saved after these checks.
+            const ticket = await prepareDelete({ root, project, type: target.format, key, artifactId: copy.id });
+            if ((await copied(key, copy.id)) === copy.revision && (await copiedData(key)) === data)
+              await confirmDelete(ticket, true, async () => true);
+          } catch {} // Whatever can't be checked or removed stays.
         } else if (target.format === "design")
           await discardInitialized(root, key, project, agent.id).catch(() => false);
         else if (format === "spreadsheet") await discardSpreadsheet(root, key, project).catch(() => false);

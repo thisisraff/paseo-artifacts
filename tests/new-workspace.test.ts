@@ -591,7 +591,12 @@ for (const format of [formatSchema.enum.design, formatSchema.enum.document])
       if (format === "document") {
         await writeFile(join(await documentRoot(h.root, true), "route.md"), "# Route\n");
         await inspectDocument(h.root, "prj", "route.md");
-      } else await publish(h.root, await initialize(h.root, "Harbor", "prj"), board, "Harbor", undefined, undefined, "prj");
+      } else {
+        const key = await initialize(h.root, "Harbor", "prj");
+        await publish(h.root, key, board, "Harbor", undefined, undefined, "prj");
+        const screen = { id: "tally", title: "Tally", width: 800, height: 600, mode: "interactive" as const };
+        await publish(h.root, key, board, "Harbor", screen, undefined, "prj");
+      }
       const [source] = await gallery(h.root, "prj");
       const talking = where === "existing chat" ? h.talking() : undefined;
       const start = { source: { workspaceId: "studio", type: format, key: source.key, artifactId: source.artifactId }, mode: "copy" };
@@ -622,6 +627,40 @@ for (const format of [formatSchema.enum.design, formatSchema.enum.document])
       h.faults.held = undefined;
       await rm(format === "document" ? file : join(file, ".."), { recursive: true });
 
+      if (format === formatSchema.enum.design) {
+        const count = async (key: string, value: string) => {
+          const request = { op: "set", key: "count", value };
+          const reply = await h.handlers["artifacts.board.data"]({ source: { workspaceId: "studio", key }, board: "tally", request });
+          assert.ok(!reply.error, reply.error);
+        };
+        // A brief stored before copies recorded their data.
+        const forget = () => {
+          for (const { metadata } of h.chats.values())
+            for (const { copy } of (metadata["paseo-artifacts.briefs"] ?? []) as { copy?: { data?: string } }[]) delete copy?.data;
+        };
+        const fail = async (change?: (key: string) => unknown) => {
+          const [copy] = await interrupt();
+          await change?.(copy);
+          h.faults.held = true;
+          assert.equal((await create()).status, "failed");
+          h.faults.held = undefined;
+          return copy;
+        };
+        await fail(forget);
+        assert.deepEqual(await copies(), [], "an old brief's copy without data");
+        await count(source.key, "1");
+        await fail();
+        assert.deepEqual(await copies(), [], "an untouched copy with its source's data");
+        // Data saved in a waiting copy is the user's too. So may be any data an old brief can't tell apart.
+        for (const [change, value] of [[(key: string) => count(key, "2"), 2], [forget, 1]] as const) {
+          const copy = await fail(change);
+          assert.deepEqual(await copies(), [copy], "a copy with data that may be the user's");
+          const dir = join(h.root, "artifacts/designs", copy);
+          assert.equal(JSON.parse(await readFile(join(dir, "state.json"), "utf8")).data.count, value);
+          await rm(dir, { recursive: true });
+        }
+      }
+
       const [kept] = await interrupt();
       const done = await create();
       assert.deepEqual([done.status, await copies()], ["created", [done.key]]);
@@ -637,9 +676,9 @@ for (const format of [formatSchema.enum.design, formatSchema.enum.document])
         await use("write_document", { request, base, markdown: "# Pier\n" });
       } else {
         const { sourceRevision: baseRevision } = JSON.parse(await use("read", { id: "first" }));
-        await use("render", { baseRevision, html: board.replace("Harbor", "Pier") });
-        const screen = { id: "extra", title: "Extra", width: 800, height: 600 };
-        await use("render", { screen, html: board });
+        const screen = { id: "first", title: "Harbor", width: 800, height: 600 };
+        await use("render", { screen, baseRevision, html: board.replace("Harbor", "Pier") });
+        await use("render", { screen: { ...screen, id: "extra", title: "Extra" }, html: board });
       }
       assert.deepEqual(await copies(), [done.key]);
     });

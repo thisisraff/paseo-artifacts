@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { HtmlFrame, Icon, Select } from "@getpaseo/plugin/client/ui";
+import { HtmlFrame, Icon, Select, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useState, useLayoutEffect, useRef, useMemo, type ComponentType } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard } from "./fit-board";
 import { useImages } from "./images";
+import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
@@ -76,11 +77,17 @@ function BoardPicker({ boards, index, onStep, loading, theme }: BoardViewProps) 
   );
 }
 
+export type SlideStatus = "loading" | "ready" | "failed" | "closed";
+
 // Web supplies the inert image component or a sandbox session, never both.
 // Native readers only accept a validated capture from the read-only RPC.
 type Slide = { slide: Snapshot } & (
   | { still: ComponentType<{ capture: Snapshot; height: string }> }
-  | { onMessage: (message: unknown) => void }
+  | {
+      onMessage: (message: unknown, reply: (value: unknown) => void) => void;
+      onReady: () => void;
+      onStatus: (status: SlideStatus) => void;
+    }
 );
 
 export function BoardView(props: BoardViewProps | Slide) {
@@ -89,6 +96,8 @@ export function BoardView(props: BoardViewProps | Slide) {
   const slide = "slide" in props ? props.slide : undefined;
   const Still = "still" in props ? props.still : undefined;
   const onMessage = "onMessage" in props ? props.onMessage : undefined;
+  const onReady = "onReady" in props ? props.onReady : undefined;
+  const onStatus = "onStatus" in props ? props.onStatus : undefined;
   const c = reader?.theme.colors;
   const scroll = useRef<ScrollView>(null);
   const [width, measure] = useState(0);
@@ -100,6 +109,7 @@ export function BoardView(props: BoardViewProps | Slide) {
   );
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
+  const live = useRef<HtmlFrameHandle>(null);
   useLayoutEffect(() => {
     if (!html) return;
     mounted.current = true;
@@ -114,10 +124,15 @@ export function BoardView(props: BoardViewProps | Slide) {
       clearTimeout(timer);
     };
   }, [html, attempt, onMessage]);
+  useLayoutEffect(() => {
+    onStatus?.(status);
+    return () => onStatus?.("closed");
+  }, [status, onStatus]);
   const failed = status === "failed" && !!html;
   const frame = html && (
     <HtmlFrame
       key={attempt}
+      ref={live}
       testID={onMessage && "present-interactive"}
       html={html}
       csp={closed}
@@ -127,10 +142,15 @@ export function BoardView(props: BoardViewProps | Slide) {
       onMessage={
         onMessage &&
         ((message) => {
-          if (mounted.current) onMessage(message);
+          if (!mounted.current) return;
+          if (message === leftMessage) return setStatus("failed");
+          onMessage(message, (value) => live.current?.postMessage(value));
         })
       }
-      onLoad={() => setStatus("ready")}
+      onLoad={() => {
+        onReady?.();
+        setStatus("ready");
+      }}
       onError={({ type }) => {
         if (!onMessage || type !== "message") setStatus("failed");
       }}
@@ -156,9 +176,6 @@ export function BoardView(props: BoardViewProps | Slide) {
           >
             {frame}
           </View>
-        )}
-        {slide && failed && (
-          <Text accessibilityRole="alert">Slide stopped. Go back and return to retry.</Text>
         )}
         {fitted && (
           <ScrollView ref={scroll} style={{ flex: 1 }}>

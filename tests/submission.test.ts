@@ -459,7 +459,7 @@ test("every remote address in a page’s styles is listed at once", async (t) =>
   assert.deepEqual(await found("Repeated", styled(`h1{background:${photo}}p{background:${photo}}a{fill:url(#ink)}`)), [asset(photo)]);
   const set = "image-set(url(https://f.test/1.png) 1x, url(https://f.test/2.png) 2x)";
   assert.deepEqual(await found("Set", styled(`h1{background:${set}}p{background:${photo}}`)), [asset(set), asset(photo)]);
-  assert.deepEqual(await found("Escape", styled(`h1::before{content:"\\201C"}p{background:${photo}}`)), [["css-escape", "a CSS backslash escape"], asset(photo)]);
+  assert.deepEqual(await found("Escape", styled(`h1::before{content:"\\201C"}p{background:${photo}}`)), [asset(photo)]);
   assert.deepEqual(
     (await found("Mixed", styled(`h1{background:${photo}}`, `<p data-art-id="p" style="background:url(https://f.test/d.png)" onclick="x()">Q</p>`))).map(([code]: string[]) => code),
     ["external-asset", "external-asset", "event-handler"],

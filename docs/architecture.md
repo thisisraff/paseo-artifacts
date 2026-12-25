@@ -46,6 +46,7 @@ artifacts/
   designs/
     travel-planner/
       design.json
+      state.json
       trips.html
       itinerary-list.html
       itinerary-map.html
@@ -82,12 +83,13 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 The workspace is the editable copy. The daemon owns the plugin’s writes to the workspace and history. Keep the plugin ID `paseo-artifacts` stable across releases and installations. The `location` constant in `server/revisions.ts` selects `$PASEO_HOME/plugin-data/paseo-artifacts/` for the active daemon profile. Tests and QA set an isolated home.
 
-The five durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
+The six durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
 
 | File | Contents | Reader |
 | --- | --- | --- |
 | Workspace `design.json` | Design or deck metadata, board filenames and artifact ID | `designFile` |
 | Workspace `spreadsheet.json` | Workbook metadata, sheet filenames and artifact ID | `spreadsheetFile` |
+| Workspace `state.json` beside `design.json` | [Data saved by interactive boards](#board-data) | `stateFile` in `server/board-data.ts` |
 | `<project hash>/<artifact UUID>/log.json` | Revision entries, per-workspace heads and snapshot references | `logFile` in `server/revisions.ts` |
 | `<project hash>/archived/<workspace hash>` | Archive marker with project, workspace hash, display name and optional per-copy snapshot, key and ownership record | `markerFile` in `server/revisions.ts` |
 | `personal.json` | `{version, records}` with stars, seen revisions and opening times per artifact | `personalFile` in `server/personal.ts` |
@@ -113,11 +115,35 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 ### Current limitations
 
 - History is local to the daemon. Git can share the working files. There is no global storage limit.
-- The archived listing shows artifacts Artifacts has saved at least once; a design or sheet never changed through Artifacts doesn't appear after its workspace is archived.
+- The archived listing shows artifacts Artifacts has saved at least once; a design or sheet never changed through Artifacts doesn't appear after its workspace is archived. Saving board data counts as a change.
 - Archived snapshots can miss external changes made after the last save. Deleting a worktree outside Paseo leaves no archive marker. Copies that diverge remain independent.
 - Each sheet is limited to 2 MB. The row count depends on the data.
 - Markdown stays plain. History is keyed by workspace and filename. Renaming a document can detach its history.
-- Changes made inside a running interactive preview are temporary.
+- Changes made inside a running interactive preview are temporary unless the page saves them as [board data](#board-data).
+
+## Board data
+
+A running interactive board can remember what someone enters. Before the page’s scripts run, Artifacts defines `boardData`:
+
+```js
+const done = (await boardData.get("done")) ?? [];
+await boardData.set("done", [...done, "water"]);
+await boardData.delete("done");
+const keys = await boardData.list();
+```
+
+Every call returns a promise. Values are JSON, and a missing key reads as `null`. A refused or failed call rejects with a message the page can show. Inspect removes page scripts, so `boardData` exists only while a board runs in the studio, **Preview** or **Present**.
+
+- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive.
+- **Storage:** all boards of a design share `state.json`, stored as `{"version": 1, "data": {…}}` with one line per key. Writes use the design’s lock and the last write to a key wins. A file that can’t be read is left alone and its error reaches the page. Git sees this file, so ignore it if the data shouldn’t be committed.
+- **Limits:** 128 characters per key, 1,000 keys and 256 KB for the file. A refused write changes nothing. The page’s own script refuses a key or value that is too large, because Paseo drops messages over 4 MB without an answer.
+- **Other windows:** a page reads when it asks. Nothing is pushed to a board that is already open.
+- **History:** saved data has no revisions and Undo never changes it. The plugin store keeps the latest copy per workspace under `state/<project hash>/`, updated on each request, so **Continue in…** can bring it back after archiving. If the workspace has no history for the design, the first save also records a snapshot of its files, which isn’t an undo step. Changes made to `state.json` outside a board, including removing it, reach that copy the next time a board asks for data. If the workspace folder was removed and recreated at the same path, the first request or **Continue in…** puts the stored copy back, or removes `state.json` if the copy records that it was removed. It replaces or removes an existing `state.json` only if Git has the same file from before the copy was saved. Otherwise the board uses the existing file, and the older copy stays in the store until **Delete**. A folder that was never removed always uses its own `state.json`.
+- **Read-only:** the server lets an archived copy read its data and refuses writes. The archived viewer and the phone show stills and run no page scripts.
+- **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run saves no still once it has missed a change from another window, or a write or a valid read has failed, including a write the page’s own `boardData` refused. It also skips a still when it can’t find out which data is current. Inline **Stop**, leaving a slide in Present and every way out of full **Preview** (**Stop**, **Canvas**, **Back**, Escape, switching screens or hiding the tab) wait up to two seconds for a change that was just made, and for a pending request, because a board can save what it just read. Otherwise, leaving before a board has changed any data doesn’t wait. In Present, only one move waits at a time: another press replaces it instead of adding a slide, and Escape or **Exit** always wins. Everywhere else, a second press leaves at once. Stills leave out typed text.
+- **Delete** removes `state.json` and every stored copy for that workspace with the design.
+
+A page can’t send requests, but it can still send saved data out in DNS lookups and connection attempts to host names it makes up. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
@@ -145,6 +171,6 @@ The internal registry pairs server operations and client editors by format key. 
 
 Resolve and validate all artifact paths on the daemon, including symlinks and nested asset references. Reject escapes, including a redirected artifact root. Verify the target workspace before writing or sending feedback.
 
-The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. Network access is restricted, but a running page can still send a request by navigating itself. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
+The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. A live page never goes into `HtmlFrame` directly. Pass it through `interactiveDocument`, which adds the guard scripts, and then `contained`, which puts it one frame deeper, where Paseo’s `frame-src 'none'` stops it from navigating. Treat the shell’s `leftMessage` as the page having tried to leave. The page can still make the browser look up and connect to an address, without a request. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
 
 This release supports local workspaces. Keep absolute filesystem paths on the daemon.

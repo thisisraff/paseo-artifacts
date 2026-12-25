@@ -86,6 +86,9 @@ export function imageDirectory(create: boolean) {
 export function posterDirectory(workspace: string, create: boolean) {
   return storage(["posters", digest.parse(workspace)], create);
 }
+export function stateDirectory(project: string, create: boolean) {
+  return storage(["state", hash(project)], create);
+}
 async function directory(project: string, id: string, create: boolean) {
   return storage([hash(project), z.string().uuid().parse(id)], create);
 }
@@ -177,9 +180,11 @@ export async function filesAt(project: string, id: string, revision: string) {
 // Publish the smaller log before sweeping, so a crash can only leave extra blobs.
 const limit = 100;
 function retain(log: Log) {
-  const recent = log.entries.slice(-limit);
+  // A first snapshot of existing files isn't a change, so it must not push one out.
+  const changes = log.entries.filter((e) => e.kind !== "create" || e.before !== e.after);
+  const recent = changes.slice(-limit);
   const latest = new Map(log.entries.map((e) => [e.workspace, e]));
-  if (recent[0]?.batch && log.entries.at(-limit - 1)?.batch === recent[0].batch) {
+  if (recent[0]?.batch && changes.at(-limit - 1)?.batch === recent[0].batch) {
     const cut = recent[0].batch;
     while (recent[0]?.batch === cut) recent.shift();
   }
@@ -282,7 +287,8 @@ export async function commit(
   before: Files,
   next: Files,
   batch?: string,
-  document?: { owner?: string; previous?: Files; copiedFrom?: string },
+  // observed: record the files as they are, without rewriting them or marking them as seen.
+  document?: { owner?: string; previous?: Files; copiedFrom?: string; observed?: boolean },
   importedFrom?: Log["importedFrom"],
 ) {
   const path = await directory(project, id, true);
@@ -348,7 +354,7 @@ export async function commit(
       (log.posterRoots ??= {})[workspace] = location;
       const names = new Set(log.posterFiles?.[location]);
       const { parsed: design, raw: stamped } = designFile.forWrite(next["design.json"]);
-      next["design.json"] = stamped;
+      if (!document?.observed) next["design.json"] = stamped;
       owner = design.owner;
       for (const board of design.boards) names.add(hash(JSON.stringify([key, board.id])));
       (log.posterFiles ??= {})[location] = [...names];
@@ -429,7 +435,7 @@ export async function commit(
       await atomic(path, "log.json", logFile.write(log), raw);
       submission?.complete();
       // Personal state cannot roll back an already durable edit.
-      await saved(kind, id, root, dir, next, version(next)).catch(() => {});
+      if (!document?.observed) await saved(kind, id, root, dir, next, version(next)).catch(() => {});
     } catch (error) {
       // Only roll back bytes we still own. Leave an intervening external write alone.
       for (const name of applied.reverse()) {
@@ -780,7 +786,7 @@ export async function recover(project: string, item: ArchiveItem) {
   return files;
 }
 
-async function removeFile(path: string) {
+export async function removeFile(path: string) {
   await unlink(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   });

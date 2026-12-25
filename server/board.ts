@@ -17,9 +17,18 @@ const refuse: Report = (_, fix) => {
   throw new BoardValidationError(fix);
 };
 
-function inlineOnly(css: string, node: Element, report: Report) {
-  if (css.includes("\\"))
-    report("css-escape", "Use literal CSS rules without backslash escapes.", node, "a CSS backslash escape");
+// Spell out CSS escapes, as in Tailwind's .py-2\.5, so the checks read what a browser reads.
+// An escaped quote, # or space is only text to a browser, so it must not pass for syntax here:
+// url(\"#x) loads a file named "#x. Those become a character no check accepts.
+const unescaped = (css: string) =>
+  css.replace(/\\(?:([\da-f]{1,6})(?:\r\n|\s)?|([^]))/gi, (_, hex?: string, literal?: string) => {
+    const code = hex ? parseInt(hex, 16) : 0;
+    const char = literal ?? (code <= 0x10ffff ? String.fromCodePoint(code) : "");
+    return /^[\w@(-]$/.test(char) ? char : "\ufffd";
+  });
+
+function inlineOnly(source: string, node: Element, report: Report) {
+  const css = unescaped(source);
   // Each match takes in the whole address, so an @import or image-set isn't listed again for its url().
   const external =
     /@import\b(?:\s*(?:url\([^)]*\)?|"[^"]*"|'[^']*'))?|image-set\s*\((?:[^()]|\([^()]*\))*\)?|url\((?!\s*["']?#)[^)]*\)?/gi;
@@ -128,8 +137,8 @@ function check(
       }
       if (node.tagName === "script") onScript?.(node);
       if (node.tagName === "style") {
-        for (const child of node.childNodes)
-          if (child.nodeName === "#text" && "value" in child) inlineOnly(child.value, node, report);
+        // The browser joins text split by comments (e.g. inside SVG), so check it joined.
+        inlineOnly(node.childNodes.map((child) => ("value" in child ? child.value : "")).join(""), node, report);
       }
       const target = node.attrs.find((a) => a.name === "data-art-to");
       if (target) {

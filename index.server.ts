@@ -8,6 +8,7 @@ import { imagePart } from "./server/images";
 import { readImage } from "./shared/images";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
+import { registerBoardData } from "./server/board-data";
 import { registerCreation, type Job, type Jobs } from "./server/creation";
 import { withSubmissionTools } from "./server/submission";
 import { consent } from "./server/consent";
@@ -48,6 +49,7 @@ export default function contribute(server: PluginServerContext) {
       throw Error("Workspace unavailable.");
     return readBoard(workspace.directory, key, index);
   });
+  registerBoardData(server);
   const active = new Map<string, Job>();
   const jobs: Jobs = new Map();
   const permission = consent(server.registerSettings(creating));

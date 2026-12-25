@@ -12,7 +12,8 @@ import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
 import { BoardValidationError, boardProblems, validateBoard } from "./board";
-import { loadPoster, storePoster } from "./posters";
+import { dataRevision, readState } from "./board-data";
+import { keepPoster, loadPoster } from "./posters";
 import { applyOps, type BoardPatch } from "./board-patch";
 import { imageProblems, pixelProblems } from "./images";
 import { followHeading, patchPage } from "./html-patch";
@@ -456,7 +457,7 @@ export async function edit(
   project = root,
   agent?: { design: string; batch: string },
 ) {
-  const { title, revision, updatedStill } = await serialize(root, key, async () => {
+  return serialize(root, key, async () => {
     const action = editSchema.parse(input);
     const state = await checked(root, key);
     const title = state.design.title;
@@ -494,7 +495,6 @@ export async function edit(
       return { title, revision: await save(root, project, state, agent ? "revision" : "layout", {}, agent?.batch) };
     }
     const patch: Files = {};
-    let still;
     if (action.kind === "controls") state.design.controls = action.values;
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
@@ -505,15 +505,16 @@ export async function edit(
       if (board.mode === "interactive") {
         // Only carry a valid still over an exact, source-backed hand edit.
         // A generated target cannot pass patchPage on the original source.
+        // Read the data first. If it changes meanwhile, the carried still doesn't count as current.
+        const data = dataRevision(await readState(await folder(root, key)).catch(() => null));
         const before = await loadPoster(root, key, board.id);
         if (before) {
           const next = patchPage(before.html, action);
           validateBoard(next);
-          still = {
-            board: board.id,
-            revision: sourceRevision(updated),
-            data: { ...before, html: next },
-          };
+          const revision = sourceRevision(updated);
+          await keepPoster(root, key, board.id, revision, { ...before, html: next }, data, true).catch(
+            () => {},
+          );
         }
       }
       board.sourceRevision = sourceRevision(updated);
@@ -521,18 +522,8 @@ export async function edit(
         board.title = followHeading(board.title, html, updated);
       patch[board.file] = updated;
     }
-    return { title, revision: await save(root, project, state, action.kind, patch), updatedStill: still };
+    return { title, revision: await save(root, project, state, action.kind, patch) };
   });
-  if (updatedStill)
-    await storePoster(
-      root,
-      key,
-      updatedStill.board,
-      updatedStill.revision,
-      updatedStill.data,
-      true,
-    ).catch(() => {});
-  return { title, revision };
 }
 
 export async function preview(root: string, key: string, project = root) {
