@@ -672,6 +672,62 @@ test("data removed from a recreated workspace stays gone, also after archiving a
   assert.deepEqual(await t.ask(get("water")), { value: "null" });
 });
 
+// Removed outside a board, noticed by a request, then recreated with the older committed file.
+async function removedThenRecreated() {
+  const t = await worktree(1);
+  assert.deepEqual(await t.ask(get("water")), { value: "1" });
+  await rm(t.file);
+  assert.deepEqual(await t.ask(get("water")), { value: "null" });
+  await t.remove();
+  t.add();
+  assert.match(await readFile(t.file, "utf8"), /"water":1/);
+  return t;
+}
+
+test("an older committed state.json doesn't bring removed data back in a recreated workspace", async () => {
+  const cases = [
+    { request: get("water"), reply: "null" },
+    { request: { op: "list" as const }, reply: "[]" },
+    { request: set("walk", 2), reply: "null", walk: "2" },
+    // Stopped after removing the file, before taking over the record.
+    { request: get("water"), reply: "null", stopped: true },
+  ];
+  for (const { request, reply, walk = "null", stopped } of cases) {
+    const t = await removedThenRecreated();
+    if (stopped) await rm(t.file);
+    assert.deepEqual(await t.ask(request), { value: reply });
+    if (walk === "null") await assert.rejects(readFile(t.file), { code: "ENOENT" });
+    await t.remove();
+    assert.deepEqual([await t.continued("water"), await t.continued("walk")], ["null", walk]);
+    t.add();
+    assert.deepEqual([await t.ask(get("water")), await t.ask(get("walk"))], [{ value: "null" }, { value: walk }]);
+  }
+
+  const t = await removedThenRecreated();
+  const dest = { root: await workspace(), project };
+  const { key } = await continueIn(t.source, dest, async () => true);
+  assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "null" });
+});
+
+test("a recorded removal never removes a state.json that Git doesn't have or that is newer", async () => {
+  const t = await removedThenRecreated();
+  const mine = '{"version":1,"data":{"water":9}}';
+  await writeFile(t.file, mine);
+  assert.deepEqual(await t.ask(get("water")), { value: "9" });
+  assert.equal(await readFile(t.file, "utf8"), mine);
+  await t.remove();
+  assert.equal(await t.continued("water"), "9");
+
+  // Committed after the removal was recorded.
+  const newer = await removedThenRecreated();
+  for (const name of await copies())
+    if (!(await readFile(join(store, name), "utf8"))) await utimes(join(store, name), 1, 1);
+  assert.deepEqual(await newer.ask(get("water")), { value: "1" });
+  assert.match(await readFile(newer.file, "utf8"), /"water":1/);
+  await newer.remove();
+  assert.equal(await newer.continued("water"), "1");
+});
+
 test("a workspace whose folder stayed keeps its own state.json, or none, after archiving", async () => {
   const { root, file, ask } = await tracker();
   await ask(set("water", 3));

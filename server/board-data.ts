@@ -7,7 +7,7 @@ import { z } from "zod";
 import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
 import type { ArchiveItem } from "../shared/library";
 import type { Live, Source } from "./library";
-import { atomic, folder, read, serialize, sourceRevision } from "./files";
+import { atomic, ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
 import { archivedSnapshot, removeFile, stateDirectory } from "./revisions";
 import { designFile, NewerArtifacts, storedFile } from "./storage-format";
 
@@ -116,7 +116,7 @@ async function committedBefore(dir: string, raw: string, time: number) {
   }
 }
 
-// A recreated folder first takes over the data stored for the removed one.
+// A recreated folder first takes over the data stored for the removed one, or its removal.
 async function openState(dir: string, project: string, root: string, id: string | undefined) {
   const raw = await readState(dir);
   if (!id) return { raw, keep: async () => {} };
@@ -127,12 +127,15 @@ async function openState(dir: string, project: string, root: string, id: string 
   const keep = (next: string | null) => keepState(project, root, id, next, own);
   const [last] = copies;
   if (!last || copies.some(({ name }) => name === own)) return { raw, keep };
-  const stored = await read(join(last.dir, last.name));
-  if (!stored) return { raw, keep };
+  const stored = (await read(join(last.dir, last.name))) || null;
   if (stored !== raw) {
-    // Only Git's older bytes may be replaced. Any other file may exist nowhere else, so keep both.
+    // Only Git's older bytes may be replaced or removed. Any other file may exist nowhere else, so keep both.
     if (raw !== null && !(await committedBefore(dir, raw, last.time))) return { raw, keep };
-    await atomic(dir, stateName, stored, raw);
+    if (stored !== null) await atomic(dir, stateName, stored, raw);
+    else {
+      if ((await readState(dir)) !== raw) throw new ChangedDesign();
+      await removeFile(join(dir, stateName));
+    }
   }
   await rename(join(last.dir, last.name), join(last.dir, own));
   return { raw: stored, keep };
