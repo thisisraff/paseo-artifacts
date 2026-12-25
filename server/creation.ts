@@ -19,7 +19,8 @@ import {
 } from "../shared/document";
 import { operations } from "./formats";
 import { exportWord } from "./export";
-import { DocumentError, serialize } from "./files";
+import { DocumentError, folder, serialize } from "./files";
+import { dataRevision, readState } from "./board-data";
 import { spreadsheetBrief, stopWorking, touch } from "./spreadsheet-tools";
 import { discardSpreadsheet } from "./spreadsheet";
 import { confirmDelete, prepareDelete } from "./delete";
@@ -107,14 +108,15 @@ const requestSchema = binding.extend({
 const delivered = "paseo-artifacts.delivered";
 const deliveredSchema = z.array(binding.extend({ id: z.string() })).catch([]);
 // Briefs sent to this chat from New artifact. A repeated one finds its artifact here. A copy also
-// names the one it made and its content, so a failure removes only that and never someone's edits.
+// names the one it made, its content and its saved board data, so a failure removes only that and never
+// someone's edits.
 const briefs = "paseo-artifacts.briefs";
 const briefsSchema = z
   .array(
     z.object({
       id: z.string(),
       key: z.string(),
-      copy: z.object({ id: z.string(), revision: z.string() }).optional(),
+      copy: z.object({ id: z.string(), revision: z.string(), data: z.string().optional() }).optional(),
     }),
   )
   .catch([]);
@@ -1540,6 +1542,9 @@ export function registerCreation(server: PluginServerContext) {
       const sentAs = (key: string) => createHash("sha256").update(messageId + key).digest("hex");
       const copied = async (key: string, artifactId: string) =>
         version(await workingFiles({ root: place.root, project: place.project, type: storedFormat(format), key, artifactId }));
+      // Saved board data isn't part of the revision. Only designs have it.
+      const copiedData = async (key: string) =>
+        storedFormat(format) === "design" ? dataRevision(await readState(await folder(place.root, key))) : undefined;
       const intact = async ({ key, copy }: NonNullable<typeof begun>) => {
         try {
           if (scope?.start.mode === "copy") return !!copy && !!(await copied(key, copy.id));
@@ -1631,7 +1636,7 @@ export function registerCreation(server: PluginServerContext) {
         ? await forkSource(paseo, scope, { root, project })
         : await operation.initialize(root, title, project, agent.id, format === "slides" ? "deck" : undefined));
       if (scope && begun?.copy) scope.copyId = begun.copy.id;
-      const copy = begun?.copy ?? (scope?.copyId ? { id: scope.copyId, revision: await copied(key, scope.copyId) } : undefined);
+      const copy = begun?.copy ?? (scope?.copyId ? { id: scope.copyId, revision: await copied(key, scope.copyId), data: await copiedData(key) } : undefined);
       const target = { format: storedFormat(format), agentId: agent.id, workspaceId, key, rootId: rootId(root) };
       const job = startJob(target, false);
       job.delivering = job.unsent = true;
@@ -1682,11 +1687,14 @@ export function registerCreation(server: PluginServerContext) {
         if (left === "unknown") return { status: "failed" as const, reason };
         // The brief never arrived: remove only what this request made and relink the chat.
         if (copy) {
-          const revision = await copied(key, copy.id).catch(() => undefined);
-          if (revision === copy.revision)
-            await prepareDelete({ root, project, type: target.format, key, artifactId: copy.id })
-              .then((ticket) => confirmDelete(ticket, true, async () => true))
-              .catch(() => {});
+          // A brief stored without its data's hash counts as having had none, so any data stays.
+          const data = copy.data ?? (target.format === "design" ? dataRevision(null) : undefined);
+          try {
+            // The ticket comes first, so it refuses anything saved after these checks.
+            const ticket = await prepareDelete({ root, project, type: target.format, key, artifactId: copy.id });
+            if ((await copied(key, copy.id)) === copy.revision && (await copiedData(key)) === data)
+              await confirmDelete(ticket, true, async () => true);
+          } catch {} // Whatever can't be checked or removed stays.
         } else if (target.format === "design")
           await discardInitialized(root, key, project, agent.id).catch(() => false);
         else if (format === "spreadsheet") await discardSpreadsheet(root, key, project).catch(() => false);
