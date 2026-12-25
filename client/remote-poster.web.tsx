@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { readImage } from "../shared/images";
 import { snapshot } from "../shared/poster";
 import type { Shown } from "../shared/one-library";
+import { copies } from "./copies";
 import { StillImage } from "./poster.web";
 
 // Another computer's saved still, read through its own copy and checked here.
@@ -14,5 +16,10 @@ export function RemotePoster({ item, height, children }: { item: Shown; height: 
     retry: false,
     refetchOnWindowFocus: false,
   });
-  return data ? <StillImage height={height} capture={data}>{children}</StillImage> : children;
+  const image = copies().get(computer.id)?.image;
+  const images = {
+    computer: computer.id,
+    read: image && (async (input: Parameters<typeof image>[0]) => readImage.output.parse(await image(input))),
+  };
+  return data ? <StillImage height={height} capture={data} images={images}>{children}</StillImage> : children;
 }

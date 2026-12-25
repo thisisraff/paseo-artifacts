@@ -43,7 +43,8 @@ test("client bundle loads, registers and disposes on native without DOM globals"
     assert.ok(registered.has("addChatFooterItem"));
     assert.ok(registered.has("addAction"));
     assert.ok(registered.has("addKeybinding"));
-    assert.equal(registered.size, 6);
+    assert.ok(registered.has("addSettingsScreen"));
+    assert.equal(registered.size, 7);
     dispose();
     assert.equal(registered.size, 0);
   }

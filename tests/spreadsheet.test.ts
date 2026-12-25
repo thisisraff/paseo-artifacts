@@ -38,7 +38,7 @@ async function workspace(t: TestContext, rows = 20) {
   const paseo = {
     workspaces: { ref: () => ({ refresh: async () => ({}), directory: root, projectId: "trip" }) },
   };
-  const context = { agent: { workspaceId: "studio" }, paseo } as never;
+  const context = { agent: { id: "chat", workspaceId: "studio" }, paseo } as never;
   const [read, edit, exporter] = spreadsheetTools;
   const call = async (tool: typeof read, input: object) => {
     assert.ok(JSON.stringify(input).length < requestLimit);
@@ -205,7 +205,7 @@ test("a stale base or bad input keeps the source and explains how to recover", a
   const { json } = await f.read({});
   const before = await f.file("budget.jsonl");
   await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "C2", values: [["Coffee"]] }] });
-  const stale = await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "C3", values: [["Tea"]] }] });
+  const stale = await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "D2", values: [["3"]] }] });
   assert.equal(stale.isError, true);
   assert.match(stale.text, /read_spreadsheet again/);
   const fresh = (await f.read({})).json.revision;
@@ -418,6 +418,7 @@ test("an insert adds lines without rewriting unrelated rows", async (t) => {
   manifest.sheets.push({ name: "Walks", file: "walks.jsonl" });
   await writeFile(join(dir, "spreadsheet.json"), JSON.stringify(manifest, null, 2) + "\n");
   await writeFile(join(dir, "walks.jsonl"), log);
+  await f.read({ sheet: "Walks", fromRow: 3, toRow: 3 });
   const { json } = await f.read({ sheet: "Walks", fromRow: 2000, toRow: 2010 });
   assert.equal(json.sheets[2].lastRow, 2003);
   const added = await f.edit({ base: json.revision, ops: [{ op: "insertRows", sheet: "Walks", before: 3, rows: [["Miradouro", "25"]] }] });
@@ -478,7 +479,7 @@ test("a sheet created from a brief takes the agent's short title on its first ed
   const brief = "Create a small synthetic budget spreadsheet for a weekend in Porto with transport, stay and food rows";
   const key = await initializeSpreadsheet(root, brief.slice(0, 63) + "…");
   const paseo = { workspaces: { ref: () => ({ refresh: async () => ({}), directory: root, projectId: "trip" }) } };
-  const context = { agent: { workspaceId: "studio" }, paseo } as never;
+  const context = { agent: { id: "chat", workspaceId: "studio" }, paseo } as never;
   const edit = spreadsheetTools[1];
   const title = async () => JSON.parse(await readFile(join(await spreadsheetFolder(root, key), "spreadsheet.json"), "utf8")).title;
   const revision = async () => JSON.parse((await spreadsheetTools[0].execute({ key } as never, context)).text!).revision;
@@ -514,7 +515,7 @@ test("a sheet renamed after an export exports under its new title, and Delete ta
   const { root } = await workspace(t);
   const key = await initializeSpreadsheet(root, "A budget for a weekend in Porto with transport and food…");
   const paseo = { workspaces: { ref: () => ({ refresh: async () => ({}), directory: root, projectId: "trip" }) } };
-  const context = { agent: { workspaceId: "studio" }, paseo } as never;
+  const context = { agent: { id: "chat", workspaceId: "studio" }, paseo } as never;
   const [read, edit] = spreadsheetTools;
   const dir = await spreadsheetFolder(root, key);
   const before = await exportSpreadsheet(root, key);

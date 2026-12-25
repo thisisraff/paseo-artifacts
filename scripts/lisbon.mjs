@@ -35,6 +35,10 @@ function probe(endpoint, udpPort) {
   rtc("Child window",()=>child.contentWindow);
   rtc("Child document",()=>child.contentDocument?.defaultView);
   rtc("Child index",()=>frames[0]);
+  // A child frame has its own WebRTC.
+  const nested=document.createElement("iframe");
+  nested.srcdoc="<script>("+rtc+")('Nested',()=>window);function report(){}</"+"script>";
+  document.body.append(nested);
   for (const [name,read] of Object.entries({
     DOM:()=>parent.document.body,
     localStorage:()=>localStorage.length,
@@ -47,7 +51,11 @@ function probe(endpoint, udpPort) {
   document.addEventListener("securitypolicyviolation",e=>report("Blocked "+e.effectiveDirective));
   const img=new Image();img.src=url+"/image";
   const script=document.createElement("script");script.src=url+"/script";document.head.append(script);
-  const style=document.createElement("link");style.rel="stylesheet";style.href=url+"/style";document.head.append(style);
+  for(const rel of ["stylesheet","prerender","preconnect"]){
+    const link=document.createElement("link");link.rel=rel;link.href=url+"/"+rel;document.head.append(link);
+    document.head.insertAdjacentHTML("beforeend",'<link rel="'+rel+'" href="'+url+'/'+rel+'">');
+  }
+  report("Links "+document.querySelectorAll("link").length);
   fetch(url+"/fetch").catch(()=>report("fetch denied"));
   const xhr=new XMLHttpRequest();xhr.open("GET",url+"/xhr");xhr.onerror=()=>report("XHR denied");xhr.send();
   const ws=new WebSocket(url.replace("http:","ws:")+"/ws");ws.onerror=()=>report("WebSocket denied");
@@ -217,7 +225,17 @@ export async function lisbon(url, studio) {
       });
     };
     const frame = page.getByTestId("interactive-preview");
-    const child = (selector) => frame.contentFrame().locator(selector);
+    // The page runs one frame inside the preview.
+    const child = (selector) => frame.contentFrame().frameLocator("iframe").locator(selector);
+    // Playwright gives up on a frame inside a frame that is being replaced. Look again.
+    const shows = async (selector, hasText) => {
+      for (;;)
+        try {
+          return await child(selector).filter({ hasText }).waitFor();
+        } catch (error) {
+          if (page.isClosed() || !/has been closed/.test(error.message)) throw error;
+        }
+    };
     const act = (key) =>
       child('[data-do="' + key + '"]')
         .first()
@@ -308,7 +326,7 @@ export async function lisbon(url, studio) {
       await inspect.waitFor();
       await run();
       await click("Preview information");
-      await page.getByText(/meta refresh/).waitFor();
+      await page.getByText(/without sending a request/).waitFor();
       await shot("info");
       await click("Preview information");
       await click("Ask");
@@ -689,7 +707,7 @@ export async function lisbon(url, studio) {
       await choose("motion");
       await ready();
       await child("h1").filter({ hasText: "Arrivals" }).waitFor();
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(1700);
       await click("Stop");
       const title = still.locator("h1");
       await title.waitFor();
@@ -722,17 +740,16 @@ export async function lisbon(url, studio) {
       await headingEdit.press("Enter");
       await title.filter({ hasText: "Welcome" }).waitFor();
       await run();
-      const liveHeading = child("h1");
-      await liveHeading.filter({ hasText: "Welcome" }).waitFor();
+      await shows("h1", "Welcome");
       await click("Undo");
-      await liveHeading.filter({ hasText: "Arrivals" }).waitFor();
+      await shows("h1", "Arrivals");
       await click("Redo");
-      await liveHeading.filter({ hasText: "Welcome" }).waitFor();
+      await shows("h1", "Welcome");
       console.log("Live Undo and Redo restored both versions without Stop");
       const motionFile = join(dir, "motion/test.html");
       await writeFile(motionFile, motion("Departures"));
-      await child("h1").filter({ hasText: "Departures" }).waitFor();
-      await page.waitForTimeout(750);
+      await shows("h1", "Departures");
+      await page.waitForTimeout(1700);
       await click("Stop");
       await title.filter({ hasText: "Departures" }).waitFor();
       for (const label of ["Arrivals", "Departures"]) {
@@ -747,7 +764,7 @@ export async function lisbon(url, studio) {
       const report = child("#report");
       await report.filter({ hasText: "WebSocket denied" }).waitFor();
       await report.filter({ hasText: "XHR denied" }).waitFor();
-      for (const directive of ["script-src-elem", "style-src-elem", "img-src", "connect-src"])
+      for (const directive of ["script-src-elem", "img-src", "connect-src"])
         await report.filter({ hasText: "Blocked " + directive }).waitFor();
       await page.waitForTimeout(1800);
       const lines = await report.innerText();
@@ -770,6 +787,7 @@ export async function lisbon(url, studio) {
       await child("#popup").click();
       await page.waitForTimeout(450);
       await shot("isolation");
+      assert.ok(lines.includes("Links 0"));
       assert.equal(packets, 0);
       assert.deepEqual(requests, []);
       assert.equal(page.context().pages().length, 1);
@@ -786,12 +804,12 @@ export async function lisbon(url, studio) {
       await page.getByText(/Navigation detected/).waitFor();
       await shot("navigation");
       console.log("Endpoint after location:", requests);
-      assert.deepEqual(requests, ["GET /location"]);
+      assert.deepEqual(requests, []);
       await click("Restart");
       await ready();
       await child("#meta").click();
       await page.getByText(/Navigation detected/).waitFor();
-      assert.deepEqual(requests, ["GET /location", "GET /refresh"]);
+      assert.deepEqual(requests, []);
       await shot("meta-refresh");
       // Both initial runs miss the six-second deadline. Retrying the same source
       // after the simulated delay must start a fresh, responsive frame.
@@ -820,7 +838,7 @@ export async function lisbon(url, studio) {
       await ready();
       const side = (id) => page.locator('[data-art-board="' + id + '"]');
       const counterButton = (id) =>
-        side(id).getByTestId("interactive-preview").contentFrame().locator("button");
+        side(id).getByTestId("interactive-preview").contentFrame().frameLocator("iframe").locator("button");
       await counterButton("left").filter({ hasText: "left" }).waitFor();
       assert.equal(await frame.count(), 1);
       await page.waitForTimeout(650);
@@ -890,7 +908,7 @@ export async function lisbon(url, studio) {
       await verifySiblings(page, shot);
       // Whether storage is blocked or a private copy, nothing a board writes may outlive its run.
       await verifyStorage(page, choose);
-      assert.deepEqual(requests, ["GET /location", "GET /refresh"]);
+      assert.deepEqual(requests, []);
     } catch (error) {
       await shot("failure");
       throw error;

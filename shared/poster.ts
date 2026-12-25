@@ -12,6 +12,9 @@ export type Snapshot = z.infer<typeof snapshot>;
 export const captureMessage = snapshot.extend({
   type: z.literal("artifact-poster"),
   instance: z.string().min(1).max(64),
+  // The last data reply the page had when it was captured. Empty HTML means it was too large.
+  seen: z.number(),
+  html: z.string().max(posterLimit),
 });
 const address = z.strictObject({
   workspaceId: z.string().min(1),
@@ -39,6 +42,8 @@ export const savePoster = defineRpc({
   input: address.extend({
     ...snapshot.shape,
     sourceRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    // The saved data a boardData page showed.
+    state: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   }),
   output: z.boolean(),
 });

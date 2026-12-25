@@ -53,6 +53,12 @@ To move a Git install to a later release, replace `<tag>` in `paseo plugin updat
 
 To work in an existing chat, use its **Artifact** button. To open an artifact you already have next to a chat, choose **+ → Artifacts** above the chat. Briefs and any context you send through **Ask** go to your chosen agent provider.
 
+You can also just ask in any workspace chat. When you clearly want something to look at or share, such as a plan, mockup, budget or deck, the agent makes it as an artifact, and it can make several of any format in one chat. Ask it to change one and it revises the artifact you name. The agent can’t replace a screen, slide, row or passage that you changed until it has read your version. Its changes can be undone, but adding a screen or slide starts a new undo history. To be asked before anything is made, open **Settings → Plugins → Artifacts** and turn off **Create artifacts automatically when a chat clearly asks for one**. Your choice applies to every chat on that host.
+
+The agent can put a picture from the workspace in a design or slide. With Chrome, Chromium or Edge on the computer running the daemon, it can also look at a design it saved. That browser runs without a window, with its own temporary profile and no network. Without one, the agent is told that it hasn’t seen the result.
+
+Chats that were open before you installed or updated Artifacts get this the next time they’re opened.
+
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |
@@ -93,7 +99,7 @@ Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for s
 
 ## Where your files live
 
-Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. The daemon keeps revision history, archived copies and stars in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately. With more than one computer in Paseo, the titles, workspace names and edit times of the other computers’ artifacts stay in this app’s storage on this device until you remove that computer from Paseo and next open the Library.
+Each workspace stores designs and decks in `artifacts/designs/`, Markdown files in `artifacts/documents/` and workbooks in `artifacts/spreadsheets/`. Pictures of saved designs that an agent looked at are in `artifacts/.previews/`, which Git ignores. The daemon keeps revision history, archived copies, stars and the pictures used in designs in `$PASEO_HOME/plugin-data/paseo-artifacts/`. Moving a project folder detaches its history but leaves your files intact. Back up the [revision store](docs/qa.md#revision-history-and-removal) separately. With more than one computer in Paseo, the titles, workspace names and edit times of the other computers’ artifacts stay in this app’s storage on this device until you remove that computer from Paseo and next open the Library.
 
 ## Known limitations
 
@@ -101,7 +107,7 @@ Each workspace stores designs and decks in `artifacts/designs/`, Markdown files 
 - You can create and edit on another computer connected to Paseo, which we tried over SSH. Install Artifacts on each computer. The Library lists artifacts from every connected computer, and each one opens on its own computer. Large files may be slow, and exports are saved on the computer running the daemon.
 - Word, Excel and PowerPoint exports require desktop or web. PowerPoint slides are images, so edit the source deck in Artifacts.
 - The Paseo phone app is [view-only and experimental](docs/qa.md#read-on-android). It shows designs, slides and documents from one computer at a time. Spreadsheets, creating, editing and feedback need desktop or web.
-- Only open interactive designs you trust. A board without a saved still may run immediately, and [page navigation can send a network request](docs/qa.md#run-the-lisbon-interactive-preview).
+- Only open interactive designs you trust. A board without a saved still may run immediately. The preview [blocks network requests, WebRTC and opening other pages](docs/qa.md#run-the-lisbon-interactive-preview), but a board can still send data out in DNS lookups and connection attempts to host names it makes up. We tested this only in Chrome.
 
 See [current storage and preview limits](docs/architecture.md#current-limitations) for details on archives, file sizes and temporary changes.
 

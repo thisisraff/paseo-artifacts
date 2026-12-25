@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, useSyncExternalStore, useRef, type ReactNode } from "react";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { probeReply } from "./frame";
+import { holdLoad } from "./hold-load";
 
 // All Artifacts HtmlFrames may share a renderer, even across panels. Check
 // after each teardown and on first use (including reload during recovery).
@@ -148,4 +149,29 @@ export function LiveSlot({
     };
   }, [stop]);
   return ready ? <FrameGate zoom={zoom}>{children}</FrameGate> : null;
+}
+
+// Load events don't bubble, but an ancestor sees them on the way down, before Paseo does.
+export function HoldLoad({ children }: { children: (ready: () => void) => ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const hold = useRef<ReturnType<typeof holdLoad>>(undefined);
+  useLayoutEffect(() => {
+    const element = root.current!;
+    const current = (hold.current = holdLoad());
+    const load = (event: Event) => {
+      const frame = event.target!;
+      if (current.load(() => frame.dispatchEvent(new Event("load"))))
+        event.stopImmediatePropagation();
+    };
+    element.addEventListener("load", load, true);
+    return () => {
+      element.removeEventListener("load", load, true);
+      current.stop();
+    };
+  }, []);
+  return (
+    <div ref={root} style={{ display: "contents" }}>
+      {children(() => hold.current?.ready())}
+    </div>
+  );
 }

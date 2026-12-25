@@ -1,8 +1,12 @@
 export const targetGuide =
   "If the user names a different design than the attached one, do not patch the attached one. Call paseo_artifacts_read with design set to the exact name the user gave for instructions on how to open it. Never infer a design from matching board text. A rename of this same artifact is not a different design: if the user refers to its previous name and read succeeds, continue the requested edit using the returned key.";
+export const tellRemoved = "When a change drops a line, name or fact that was there, even to shorten it, end your reply with what you left out. The user may have added it.";
+// How an interactive page works and keeps what a person enters, for every tool that takes one.
+export const remembering =
+  'A request to remember, save or track what a person enters counts as an interactive prototype. A static page can’t remember anything, so never say it does. No dependencies, links, navigation, frames, browser storage, network or messaging. To remember what a person enters, use the built-in boardData, which returns promises and stores JSON: const done = (await boardData.get("done")) ?? []; await boardData.set("done", done). It also has delete(key) and list(). Show an error if saving fails.';
 export const slideGuide =
   'For a deck read id with summary:true. For speaker notes or order, patch design and id with deckRevision (not sourceRevision) as baseRevision and a single op {op:"notes",text:"plain text up to 2000 characters"} or {op:"moveSlide",to:1} (one-based position).';
-const revisionGuide =
+export const revisionGuide =
   "These tools only access the attached design. For any named design, first call paseo_artifacts_read with design set to the user's exact name, omitting id. " +
   targetGuide +
   " After saving, tell the user which design and workspace you changed. For EVERY edit to an existing board first use paseo_artifacts_read with id and summary:true, element (a source data-art-id), or find (visible text). For HTML use paseo_artifacts_patch with design (the user’s exact requested name, or the attached key when unnamed), id, sourceRevision as baseRevision, and ops. Do not resend the board. Preserve every pinned data-art-id. Use render only for new boards or complete rewrites that fit. Never send over 101376 UTF-8 bytes of JSON arguments including escapes.";

@@ -16,6 +16,27 @@ Register the editor with `addWorkspacePanel`. Use one stable panel identity per 
 
 For **Ask**, resolve the intended agent’s native composer by ID with `useComposers`. Add removable selection context and focus that composer. Preserve its existing draft. Keep the agent tab as the sole conversation UI.
 
+## From an ordinary chat
+
+Paseo attaches tools only when a chat opens, so every interactive workspace chat gets `paseo_artifacts_create`, `paseo_artifacts_revise` and `paseo_artifacts_inspect` then. No brief, Ask or reload is needed. `server/submission.ts` holds the shared lifecycle and `server/submission-formats.ts` the part each format owns. Both use the same validation, storage and history as the editors. The other spreadsheet tools stay available.
+
+- **Create** sends a complete artifact with a request ID chosen by the agent. The chat ID and request ID decide the end of its name. Repeating a request finds that artifact again, including after a restart, and never writes over later edits.
+- **Revise** needs an artifact ID and the revision its changes are based on. All changes in a call are saved together or not at all. Nothing falls back to the latest artifact.
+- The tools that briefs and Asks name (`render`, `patch`, `write_document` and `edit_spreadsheet`, with their readers) stay. They go through the same record of what a chat has read (`server/guarded.ts`), so every tool an agent has follows that rule. Other chats are pointed to **Inspect** and **Revise**, which find an artifact by its title.
+- **Inspect** lists artifacts, 100 at a time, or reads one, whole or in part. A read that’s too long is refused with a way to read less.
+- The chat shows a card for what it made (`card` in `paseo-artifacts.latest`). That card is never an edit target. `paseo_artifacts_render` and `paseo_artifacts_read` fall back only to `paseo-artifacts.attached`, the design of the last brief or read Ask, and `render` refuses another design’s title.
+- A **rejected** call saved nothing. It lists up to 40 problems, each with a code, its place, an explanation and a fix, and says when there are more. `board.ts` holds one set of HTML rules. Editing stops at the first broken rule, while create and revise collect them.
+- A **conflict** means the artifact changed after the given revision. The reply names the current one. Pins and the end of a brief also change `design.json`, so a design is compared without them, and an earlier revision still counts if nothing else changed. A spreadsheet edit that only sets cells is still saved on a newer revision when nobody else changed the rows it writes, the rows its formulas refer to, the header or the header of another sheet its formulas read, and no formula someone else wrote refers to the rows it writes. The header is everything through the first row with two cells, both in the given revision and now. The reply then says that other rows changed. The host remembers in memory which rows each save wrote and where the headers ended before it. An insert, an undo, a change on disk or a restart breaks that record, and then it’s a conflict. The studio’s cell edits follow the same rule. The tools of a brief or an Ask also return a `sourceRevision`, which belongs to one screen. **Revise** and **Check** refuse that one with `screen-revision` and name the revision they need.
+- A change may only replace content that the chat has seen. `server/seen.ts` keeps, for each chat, a hash of every part it last read or wrote: a screen, a slide’s notes, the slide order, a sheet row or a document. A part that was read in pieces is known only in those places. If someone changed a part since, or the chat never read it, the call is refused with `read-first` and says what to read. A revision copied from another reply doesn’t help. The record is in `seen/` in the plugin’s storage, so it survives a restart. If it can’t be read, the agent has to read again.
+- Repeating a revision whose reply was lost returns the saved result while the daemon keeps running. After a restart the same call is a conflict.
+- A deck can arrive in several calls. `planned` in `design.json` keeps the intended number of slides until they’re all there, and every reply says how many are missing. An added slide starts a new undo history, so a call that also changes another slide is refused and has to be sent as two.
+- A formula that can’t be read rejects the call. A formula that calculates to an error is saved and listed in `formulaErrors`.
+- **Import image** copies one PNG, JPEG, WebP or GIF of up to 5 MB from the workspace into `images/` in the plugin’s storage, named by the hash of its content. Its type comes from its bytes, not its name. A cut-off file is refused, and so is a damaged PNG, which is decoded for that. A JPEG, WebP or GIF with damage in the middle is imported, and Chrome reports it as loaded, so only looking at the picture finds it. A GIF with a frame larger than its header says is refused, because a browser would show it at the frame’s size. A picture takes up to 25 megapixels and all pictures of a design together up to 100, since each pixel takes 4 bytes of memory once it’s shown. A page holds only `artifact-image:<hash>.<type>`. The viewer fetches the bytes with `artifacts.image`. History, copies and archives need nothing more on the same host. Pictures aren’t removed, and a workspace copied to another host shows them as missing.
+- **Check** draws up to six screens of one exact revision with the Chrome, Chromium or Edge that’s installed, or the one in `CHROME_PATH`. `server/browser.ts` starts it headless with a throwaway profile and no network, one job at a time, with limits on time and memory, and stops it after every job. A design has the status `preview-checked` only when all its screens were drawn from the revision that’s still saved. Otherwise it’s `validated`, with the reason there’s no preview, or `stale`. A screen that fails later on the same revision takes that status away again. Memory is measured twice a second, so a shorter peak goes unseen, and the limits on pictures keep them from causing one. The memory limit doesn’t apply on Windows.
+- An agent can open a picture only as a file in its workspace. Those files go in `artifacts/.previews/`, which Git ignores. The newest 12 for each artifact stay, along with every one of the revision being checked, and they go when it’s deleted. The reply gives their full paths, because file searches skip ignored and hidden folders.
+- A saved result says that its appearance wasn’t checked. Passing the rules says nothing about how a page looks.
+- With automatic creation off, a valid create call saves nothing until the user has replied to the offer.
+
 ## Workspace files
 
 Use one `artifacts/` root under the selected workspace. For a trip example, the intended layout is
@@ -25,6 +46,7 @@ artifacts/
   designs/
     travel-planner/
       design.json
+      state.json
       trips.html
       itinerary-list.html
       itinerary-map.html
@@ -52,8 +74,8 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 - The manifest `paseo-plugin.json` identifies the plugin as `paseo-artifacts`. Its store is `$PASEO_HOME/plugin-data/paseo-artifacts/`. Preserve artifact IDs, project and workspace hashes, `log.json`, `objects/`, `archived/` markers and `personal.json`.
 - The workspace root `artifacts/` contains `designs/`, `documents/` and `spreadsheets/`. Designs and decks use `design.json` and the `.html` filenames it references. Documents are plain `.md` files. Workbooks use `spreadsheet.json` and the referenced `.jsonl` files, with one line per row. Keep filenames and manifest references in sync.
-- The agent tool prefix is `paseo_artifacts_`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
-- Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format` and `paseo-artifacts.latest`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
+- The agent tool prefix is `paseo_artifacts_`. Every interactive workspace chat has `paseo_artifacts_create`, `paseo_artifacts_revise` and `paseo_artifacts_inspect`. Designs and decks use `paseo_artifacts_render`, `paseo_artifacts_read`, `paseo_artifacts_patch` and `paseo_artifacts_resolve`. Documents use `paseo_artifacts_write_document` and `paseo_artifacts_read_document`. Sheets use `paseo_artifacts_read_spreadsheet`, `paseo_artifacts_edit_spreadsheet`, `paseo_artifacts_import_spreadsheet` and `paseo_artifacts_export_spreadsheet`.
+- Paseo stores agent metadata under `paseo-artifacts.enabled`, `paseo-artifacts.format`, `paseo-artifacts.latest` and `paseo-artifacts.attached`. Paseo stores the plugin’s host setting `creating` with its value `automatic`. Pending Ask requests use `paseo-artifacts.request` and `paseo-artifacts.document-request`. Preserve the `artifact-feedback` attachment source, `paseo-artifacts://` URLs and the `paseo-artifacts` brief provider. The attachment lookup RPC is `artifacts.context`. RPC calls are transient. Chat links rely on metadata and attachment identifiers.
 
 ## Revisions and storage
 
@@ -61,12 +83,13 @@ Renaming any of these requires a migration for existing files, history or chats.
 
 The workspace is the editable copy. The daemon owns the plugin’s writes to the workspace and history. Keep the plugin ID `paseo-artifacts` stable across releases and installations. The `location` constant in `server/revisions.ts` selects `$PASEO_HOME/plugin-data/paseo-artifacts/` for the active daemon profile. Tests and QA set an isolated home.
 
-The five durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
+The six durable JSON formats use a top-level integer `version`. Their first version is **1**. A missing version also means 1. Each format has a single reader built with `storedFile` in `server/storage-format.ts`.
 
 | File | Contents | Reader |
 | --- | --- | --- |
 | Workspace `design.json` | Design or deck metadata, board filenames and artifact ID | `designFile` |
 | Workspace `spreadsheet.json` | Workbook metadata, sheet filenames and artifact ID | `spreadsheetFile` |
+| Workspace `state.json` beside `design.json` | [Data saved by interactive boards](#board-data) | `stateFile` in `server/board-data.ts` |
 | `<project hash>/<artifact UUID>/log.json` | Revision entries, per-workspace heads and snapshot references | `logFile` in `server/revisions.ts` |
 | `<project hash>/archived/<workspace hash>` | Archive marker with project, workspace hash, display name and optional per-copy snapshot, key and ownership record | `markerFile` in `server/revisions.ts` |
 | `personal.json` | `{version, records}` with stars, seen revisions and opening times per artifact | `personalFile` in `server/personal.ts` |
@@ -92,11 +115,35 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 ### Current limitations
 
 - History is local to the daemon. Git can share the working files. There is no global storage limit.
-- The archived listing shows artifacts Artifacts has saved at least once; a design or sheet never changed through Artifacts doesn't appear after its workspace is archived.
+- The archived listing shows artifacts Artifacts has saved at least once; a design or sheet never changed through Artifacts doesn't appear after its workspace is archived. Saving or deleting board data counts as a change.
 - Archived snapshots can miss external changes made after the last save. Deleting a worktree outside Paseo leaves no archive marker. Copies that diverge remain independent.
 - Each sheet is limited to 2 MB. The row count depends on the data.
 - Markdown stays plain. History is keyed by workspace and filename. Renaming a document can detach its history.
-- Changes made inside a running interactive preview are temporary.
+- Changes made inside a running interactive preview are temporary unless the page saves them as [board data](#board-data).
+
+## Board data
+
+A running interactive board can remember what someone enters. Before the page’s scripts run, Artifacts defines `boardData`:
+
+```js
+const done = (await boardData.get("done")) ?? [];
+await boardData.set("done", [...done, "water"]);
+await boardData.delete("done");
+const keys = await boardData.list();
+```
+
+Every call returns a promise. Values are JSON, and a missing key reads as `null`. A refused or failed call rejects with a message the page can show. Inspect removes page scripts, so `boardData` exists only while a board runs in the studio, **Preview** or **Present**.
+
+- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive.
+- **Storage:** all boards of a design share `state.json`, stored as `{"version": 1, "data": {…}}` with one line per key. Writes use the design’s lock and the last write to a key wins. A file that can’t be read is left alone and its error reaches the page. Git sees this file, so ignore it if the data shouldn’t be committed.
+- **Limits:** 128 characters per key, 1,000 keys and 256 KB for the file. A refused write changes nothing. The page’s own script refuses a key or value that is too large, because Paseo drops messages over 4 MB without an answer.
+- **Other windows:** a page reads when it asks. Nothing is pushed to a board that is already open.
+- **History:** saved data has no revisions and Undo never changes it. The plugin store keeps the latest copy per workspace under `state/<project hash>/`, updated on each request, so **Continue in…** can bring it back after archiving. If the workspace has no history for the design, the first request that changes `state.json`, including by deleting a key or putting the stored copy back, also records a snapshot of its files, which isn’t an undo step. Changes made to `state.json` outside a board, including removing it, reach that copy the next time a board asks for data. If the workspace folder was removed and recreated at the same path, the first request or **Continue in…** puts the stored copy back, or removes `state.json` if the copy records that it was removed. It replaces or removes an existing `state.json` only if Git has the same file from before the copy was saved. Otherwise the board uses the existing file, and the older copy stays in the store until **Delete**. A folder that was never removed always uses its own `state.json`.
+- **Read-only:** the server lets an archived copy read its data and refuses writes. The archived viewer and the phone show stills and run no page scripts.
+- **Stills:** a board takes a new still after each answered request, also in Present. It waits until the page has settled, at most 1.5 seconds. While a board keeps saving, a still can lag behind the data if the board draws more than 50 ms after a reply, or saves more often than every 50 ms without settling. A still of a page that uses `boardData` records the hash of the data that run had seen, and only counts as current while `state.json` has that hash. Undo, a sibling board’s save or an edit on disk therefore hides it, and the focused board runs again to take a new one. A run saves no still once it has missed a change from another window, or a write or a valid read has failed, including a write the page’s own `boardData` refused. It also skips a still when it can’t find out which data is current. Inline **Stop**, leaving a slide in Present and every way out of full **Preview** (**Stop**, **Canvas**, **Back**, Escape, switching screens or hiding the tab) wait up to two seconds for a change that was just made, and for a pending request, because a board can save what it just read. Otherwise, leaving before a board has changed any data doesn’t wait. In Present, only one move waits at a time: another press replaces it instead of adding a slide, and Escape or **Exit** always wins. Everywhere else, a second press leaves at once. Stills leave out typed text.
+- **Delete** removes `state.json` and every stored copy for that workspace with the design.
+
+A page can’t send requests, but it can still send saved data out in DNS lookups and connection attempts to host names it makes up. The [limits on what to open](#boundaries-to-test) apply.
 
 ## Slides
 
@@ -124,6 +171,6 @@ The internal registry pairs server operations and client editors by format key. 
 
 Resolve and validate all artifact paths on the daemon, including symlinks and nested asset references. Reject escapes, including a redirected artifact root. Verify the target workspace before writing or sending feedback.
 
-The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. Network access is restricted, but a running page can still send a request by navigating itself. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
+The SDK’s `HtmlFrame` isolates agent-authored HTML. Validate messages against the active board and allowed actions. Never expose general filesystem, shell or RPC access to a page. A live page never goes into `HtmlFrame` directly. Pass it through `interactiveDocument`, which adds the guard scripts, and then `contained`, which puts it one frame deeper, where Paseo’s `frame-src 'none'` stops it from navigating. Treat the shell’s `leftMessage` as the page having tried to leave. The page can still make the browser look up and connect to an address, without a request. Only open interactive designs you trust. See the [interactive preview limits](../README.md#run-the-lisbon-interactive-preview).
 
 This release supports local workspaces. Keep absolute filesystem paths on the daemon.
