@@ -62,7 +62,7 @@ function withoutTypes({ tokens, scopes }: File) {
   };
 }
 
-type Range = { start: number; end: number };
+type Range = { start: number; end: number; write?: true };
 type Element = Range & {
   name: string;
   id?: string;
@@ -78,6 +78,8 @@ export type Block = {
   uses: ({ name: string } & Lines)[];
 };
 
+const assigns = /^(\+\+|--|(\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])?=)$/;
+const mutates = /^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin|set|add|delete|clear)$/;
 const unquote = (text: string) => /^(["'])(.*)\1$/s.exec(text)?.[2];
 
 // null means that no block in the source can have the ID.
@@ -209,7 +211,37 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     return found;
   }
 
+  // The names declared together in const [n, setN] = ..., where calling one can change the others.
+  function together(name: number) {
+    let first = name;
+    while (/^[\w$,]+$/.test(text(first - 1))) first--;
+    if (text(first - 1) !== "[" || !/^(const|let|var)$/.test(text(first - 2))) return [];
+    const names: number[] = [];
+    for (let i = first; i < pair.get(first - 1)!; i++) if (i !== name && isDeclaration(tokens[i])) names.push(i);
+    return names;
+  }
+
   const uses = readNames(file, text).filter((use) => use.from !== undefined);
+  // Where a declared name gets another value later: an assignment, a method that changes it, or its state setter.
+  // shortcut: a write through another name, or what decides if one runs, isn't found. updatePins then
+  // says that the part may have changed. Follow those once people meet it often.
+  const writes = new Map<number, Range[]>();
+  for (const { i, from } of uses) {
+    let end = i;
+    let method = "";
+    for (;;) {
+      const dot = /^\??\.$/.test(text(end + 1)) ? 1 : 0;
+      if (text(end + 1 + dot) === "[" && pair.has(end + 1 + dot)) [end, method] = [pair.get(end + 1 + dot)!, ""];
+      else if (dot) [end, method] = [end + 2, text(end + 2)];
+      else break;
+    }
+    const next = text(end + 1);
+    const before = /^(\+\+|--)$/.test(text(i - 1)) ? 1 : 0;
+    const called = next === "(" && pair.get(end + 1);
+    const names = before || assigns.test(next) || (called && mutates.test(method)) ? [from!] : called && end === i ? together(from!) : [];
+    const last = called || (before ? end : /^(\+\+|--)$/.test(next) ? end + 1 : names.length ? statement(i).end : end);
+    for (const name of names) writes.set(name, [...(writes.get(name) ?? []), { start: i - before, end: last, write: true }]);
+  }
   const lineOf = (i: number) => source.slice(0, tokens[i].start).split("\n").length;
   const lines = ({ start, end }: Range): Lines => ({ line: lineOf(start), endLine: lineOf(end) });
   function describe(own: Range[]): Block {
@@ -217,7 +249,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     for (const { start, end } of parts.values())
       for (const { i, from } of uses) {
         if (i < start || i > end || (from! >= start && from! <= end)) continue;
-        for (const range of sources(from!))
+        for (const range of [...sources(from!), ...(writes.get(from!) ?? [])])
           // Never what the block itself is part of, or a change beside it would count.
           if (!own.some((o) => o.start >= range.start && o.end <= range.end) && !parts.has(range.start))
             parts.set(range.start, range);
@@ -232,7 +264,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       uses: all.flatMap((range) => {
         const variable = /^(const|let|var)$/.test(text(range.start));
         const name = text(range.start + (variable ? 1 : 0));
-        return !own.includes(range) && !elementAt.has(range.start) && (variable || /^(function|\*|class|,)$/.test(text(range.start - 1))) && /^[\w$]+$/.test(name)
+        return !range.write && !own.includes(range) && !elementAt.has(range.start) && (variable || /^(function|\*|class|,)$/.test(text(range.start - 1))) && /^[\w$]+$/.test(name)
           ? [{ name, ...lines(range) }]
           : [];
       }),

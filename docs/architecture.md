@@ -195,7 +195,8 @@ A part is an element with a `data-art-id`. `scripts/app-inspect.mjs` runs in the
 
 Pins are stored, sent and restored like a design’s. Each new pin has a `draft` ID, so one that is sent again after a lost reply isn’t saved twice. **Ask** adds what the part showed, its lines in the source and the names it uses. `server/app-blocks.ts` finds those in Sucrase’s tokens, in the same worker as the checks above:
 
-- A pin is **Resolved** only if the part’s code changed, or code in the same file that it draws from: components, data, state and values passed to it. Imports, types, comments and spacing don’t count.
+- A pin is **Resolved** only if the part’s code changed, or code in the same file that it draws from: components, data, state and values passed to it. Later writes to those count too: an assignment, a method that changes a list, map or set, such as `push` or `sort`, and a call of a state setter. Imports, types, comments and spacing don’t count.
+- Tokens can’t show everything that may change a part, such as a write through another name, what decides if a write runs, or a condition around the part. Such a change never makes a pin **Resolved**. When the agent finishes, the pin says **Check result**, that it may have changed. It says **Not done** only if the App’s source is still the same.
 - IDs made in code, such as `{"kpi-" + id}`, can’t be told apart in the source. Pins on them share one answer.
 - A change elsewhere in the same data counts too, such as another key of one object or another row of one list. The pin then says **Resolved** although its own part looks the same.
 - **Element removed** means the source can no longer have the ID. **Not showing** means the running App doesn’t have the part on screen, such as on another tab.

@@ -43,6 +43,8 @@ export const pinSchema = note.extend({
     .regex(/^[0-9a-f]{64}$/)
     .nullable()
     .optional(),
+  // The whole App's source when the pin was sent.
+  sentSource: z.string().optional(),
   generation: z.number().default(0),
 });
 export type Pin = z.infer<typeof pinSchema>;

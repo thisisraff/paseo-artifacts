@@ -65,7 +65,7 @@ export function pinStatus(pin: Pin, removed: boolean | "hidden" = false): Status
       tone: "check",
       done: false,
       detail:
-        "The agent changed this but didn’t mark the pin done. Looks right? Delete the pin. If not, Ask again.",
+        "This may have changed, but the pin isn’t marked done. Looks right? Delete the pin. If not, Ask again.",
     };
   if (pin.retry === "not-applied")
     return {

@@ -123,6 +123,18 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["as, satisfies and !", "const d = [1] as number[];", "{d[0]}", " as number[]", " satisfies {\n}", false],
   ["a parameter's type and a return type", "function f(a: number): number { return a; }", "{f(1)}", "(a: number): number", "(a?: any): unknown", false],
   ["a type inside the part", "", "{[1].map((n: number) => n)}", "n: number", "n: any", false],
+  // Later writes to what the part draws.
+  ["a push in a loop", "const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i * 2);", "{r.join()}", "i * 2", "i * 3", true],
+  ["a later assignment", 'let d = "a"; if (1) d = "b";', "{d}", '"b"', '"c"', true],
+  ["a sum in a loop", "let d = 0; for (const n of [1]) d += n * 2;", "{d}", "n * 2", "n * 3", true],
+  ["an in-place sort", "const r = [2, 1]\nr.sort((a, b) => a - b)", "{r.join()}", "a - b", "b - a", true],
+  ["a write to a field", "const d: any = { a: [{}] }; d.a[0].b = 1;", "{d.a[0].b}", "= 1", "= 2", true],
+  ["a value that a write uses", "const n = 1; const r: number[] = []; r.push(n);", "{r.join()}", "n = 1", "n = 2", true],
+  ["a state setter in an effect", "function P() { const [n, setN] = useState(0); useEffect(() => { setN(5); }, []); return <b>{n}</b>; }", "<P />", "setN(5)", "setN(6)", true],
+  ["a dispatch", "const useIt = (): any => []; function P() { const [n, go] = useIt(); go({ to: 5 }); return <b>{n}</b>; }", "<P />", "to: 5", "to: 6", true],
+  ["a write to something else", "const r = [1], q = [1]; q.push(2);", "{r.join()}", "push(2)", "push(3)", false],
+  ["a write to another name spelled the same", "const r = [1]; { const r = [1]; r.push(2); }", "{r.join()}", "push(2)", "push(3)", false],
+  ["reading it elsewhere", "const r = [1]; const q = r.slice(0);", "{r.join()}", "slice(0)", "slice(1)", false],
 ];
 const drawn = (before: string, draws: string) => `import { useEffect, useState } from "react";
 ${before}
@@ -134,3 +146,17 @@ for (const [name, before, draws, find, replace, counts] of edits)
     const [old, now] = await Promise.all([source, source.replace(find, () => replace)].map((s) => appBlocks(s, ["p"])));
     assert.equal(old!.p!.hash !== now!.p!.hash, counts);
   });
+
+test("a setter called beside the part counts, and the part's own surroundings don't", async () => {
+  const page = `import { useState } from "react";
+export default function App() {
+  const [n, setN] = useState(0);
+  return <main>{n < 9 && <p data-art-id="p">{n}</p>}<button onClick={() => setN(n + 1)}>Add</button><i>Hi</i></main>;
+}`;
+  const read = async (source: string) => (await appBlocks(source, ["p"]))!.p!;
+  const old = await read(page);
+  assert.notEqual((await read(page.replace("n + 1", "n + 2"))).hash, old.hash);
+  assert.deepEqual(old.uses.map((use) => use.name), []);
+  for (const [find, replace] of [["n < 9", "n < 5"], ["Hi", "Hello"]])
+    assert.equal((await read(page.replace(find!, replace!))).hash, old.hash);
+});

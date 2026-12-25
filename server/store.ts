@@ -739,6 +739,12 @@ async function targetHashes(state: Page, pins: Pin[]) {
     return pin.descriptor ? scripts.get(pin.board) : (elements.get(pin.element) ?? null);
   };
 }
+// Code that finding a part can't follow may still change it, so only the same source proves that an App's part is unchanged.
+function appRevision({ design, files }: Page, pin: Pin) {
+  const board = design.boards.find((b) => b.id === pin.board && b.mode === "component");
+  return board && sourceRevision(files[board.file] ?? "");
+}
+
 export function updatePins(
   root: string,
   key: string,
@@ -793,6 +799,7 @@ export function updatePins(
       delete p.sent;
       delete p.resolution;
       delete p.sentElementHash;
+      delete p.sentSource;
       delete p.noChange;
       delete p.batch;
       delete p.undone;
@@ -808,6 +815,7 @@ export function updatePins(
           if (action.kind === "receive") {
             p.sent = action.id;
             p.sentElementHash = targetHash(p);
+            p.sentSource = appRevision(state, p);
             delete p.unconfirmed;
             delete p.retry;
           } else if (!p.unconfirmed) p.unconfirmed = true;
@@ -824,11 +832,12 @@ export function updatePins(
         if (p.sent !== action.id || p.resolution || p.noChange) continue;
         const current = action.published ? targetHash(p) : undefined;
         p.retry =
-          action.published && (current === undefined || current !== p.sentElementHash)
+          action.published && (current === undefined || current !== p.sentElementHash || appRevision(state, p) !== p.sentSource)
             ? "unverified"
             : "not-applied";
         delete p.sent;
         delete p.sentElementHash;
+        delete p.sentSource;
         p.generation++;
         changed = true;
       }

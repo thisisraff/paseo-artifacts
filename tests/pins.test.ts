@@ -17,6 +17,8 @@ test("each pin state has one plain label, and only finished pins fold away", () 
   assert.deepEqual(labels({ sent: "a" }), ["With the agent", false]);
   assert.deepEqual(labels({ retry: "not-applied" }), ["Not done", false]);
   assert.deepEqual(labels({ retry: "unverified" }), ["Check result", false]);
+  // Often nothing shows whether the agent changed it.
+  assert.match(pinStatus(pin(1, { retry: "unverified" })).detail!, /may have changed/);
   assert.deepEqual(labels({ unconfirmed: true }), ["Check the chat", false]);
   assert.deepEqual(labels({ sent: "a", resolution: "Cut" }), ["Resolved", true]);
   assert.deepEqual(labels({ sent: "a", noChange: "One fare" }), ["No change", true]);

@@ -214,6 +214,27 @@ test("pins on an App whose file is empty, gone or can't be read aren't called re
   }
 });
 
+test("a pin says the agent changed nothing only when the App is still the same", async () => {
+  const source = `const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i);
+export default () => <main>{r.length > 2 && <p data-art-id="app">{r.join()}</p>}</main>;`;
+  const pinned = async (change: (source: string) => string) => {
+    const { root, key, file } = await studio(source);
+    await updatePins(root, key, root, { kind: "pin", board: "sales", element: "app", u: 0, v: 0, text: "Shorter" });
+    await updatePins(root, key, root, { kind: "receive", id: "r", pins: [{ pin: 1, generation: 0 }] });
+    await writeFile(file, change(source));
+    const refused = await updatePins(root, key, root, { kind: "resolve", id: "r", batch: "b", resolutions: [{ pin: 1, note: "Done" }] });
+    await updatePins(root, key, root, { kind: "end", id: "r", published: true });
+    const pin = (await preview(root, key)).pins[0]!;
+    assert.equal(pin.sentSource === undefined, refused.length > 0);
+    return pin.resolution ?? pin.retry;
+  };
+  assert.equal(await pinned((s) => s), "not-applied");
+  assert.equal(await pinned((s) => s.replace("push(i)", "push(i * 2)")), "Done");
+  // These may change the part in ways that can't be followed, so neither claim would be true.
+  assert.equal(await pinned((s) => s.replace("i < 9", "i < 5")), "unverified");
+  assert.equal(await pinned((s) => s.replace("> 2", "> 20")), "unverified");
+});
+
 test("an emptied HTML screen still refuses a render", async () => {
   const root = await mkdtemp(join(home, "run-"));
   const key = await initialize(root, "Page");

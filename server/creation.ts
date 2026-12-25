@@ -769,7 +769,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               (unchanged.length < resolutions.length
                 ? ". Other submitted pins were recorded."
                 : ".") +
-              " Re-read with paseo_artifacts_read, apply each missing change with paseo_artifacts_patch and retry only those pins. If no edit is needed, use noChange:true and explain why in note.",
+              " Re-read with paseo_artifacts_read, apply each missing change with paseo_artifacts_patch and retry only those pins. If no edit is needed, use noChange:true and explain why in note. In an App, a change outside the element and what it draws from can’t be verified: if you already made it, leave the pin for the person to check.",
           };
         }
         return { text: "Feedback recorded." };
