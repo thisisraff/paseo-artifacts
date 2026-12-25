@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { usesData } from "../shared/board-data";
 import { variables } from "../shared/controls";
 import type { Controls } from "../shared/design";
 import { guard } from "../shared/guard";
@@ -113,11 +114,12 @@ export async function drawScreens(
     "png" in result ? [{ screen: boards[index].id, png: result.png }] : []));
   return {
     checked: drawn.map((result, index) => {
-      const { id, width, height } = boards[index];
+      const { id, html, mode, width, height } = boards[index];
       if ("failed" in result) return { screen: id, status: "failed", problem: result.failed };
       return {
         screen: id, status: "preview-checked", image: files.get(id),
-        shows: `Screen ${id} at revision ${revision}, in a ${width}×${height} viewport`,
+        shows: `Screen ${id} at revision ${revision}, in a ${width}×${height} viewport` +
+          (mode === "interactive" && usesData(html!) ? ". It was drawn with no saved data: the user’s entries were neither shown nor tested" : ""),
         ...(result.findings.length && { findings: result.findings }),
       };
     }),
