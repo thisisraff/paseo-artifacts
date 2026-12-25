@@ -103,15 +103,32 @@ async function storedCopies(project: string, id: string, workspace: string) {
   return copies.sort((a, b) => b.time - a.time);
 }
 
+const git = async (dir: string, ...args: string[]) =>
+  (await promisify(execFile)("git", args, { cwd: dir, timeout: 5000, maxBuffer: 4_000_000 })).stdout;
+
 // Whether Git has these exact bytes, from before the given time.
 async function committedBefore(dir: string, raw: string, time: number) {
-  const git = async (...args: string[]) =>
-    (await promisify(execFile)("git", args, { cwd: dir, timeout: 5000, maxBuffer: 4_000_000 })).stdout;
   try {
-    if ((await git("cat-file", "blob", "HEAD:./" + stateName)) !== raw) return false;
-    const seconds = await git("log", "-1", "--no-show-signature", "--format=%at", "--", stateName);
+    if ((await git(dir, "cat-file", "blob", "HEAD:./" + stateName)) !== raw) return false;
+    const seconds = await git(dir, "log", "-1", "--no-show-signature", "--format=%at", "--", stateName);
     return seconds !== "" && Number(seconds) * 1000 <= time;
   } catch {
+    return false;
+  }
+}
+
+// Whether a missing state.json is in Git, so recreating the folder would bring it back. Removing
+// the file changes the folder's time, so an unchanged folder doesn't need Git again.
+// shortcut: misses a HEAD that moves without touching the folder, compare HEAD too if that matters
+const notInGit = new Map<string, bigint>();
+async function removedFromGit(dir: string) {
+  const { mtimeNs } = await stat(dir, { bigint: true });
+  if (notInGit.get(dir) === mtimeNs) return false;
+  try {
+    await git(dir, "cat-file", "-e", "HEAD:./" + stateName);
+    return true;
+  } catch {
+    notInGit.set(dir, mtimeNs);
     return false;
   }
 }
@@ -126,7 +143,14 @@ async function openState(dir: string, project: string, root: string, id: string 
   if (!copies) return { raw, keep: async () => {} };
   const keep = (next: string | null) => keepState(project, root, id, next, own);
   const [last] = copies;
-  if (!last || copies.some(({ name }) => name === own)) return { raw, keep };
+  if (!last)
+    return {
+      raw,
+      keep: async (next: string | null) => {
+        if (next !== null || (await removedFromGit(dir))) await keep(next);
+      },
+    };
+  if (copies.some(({ name }) => name === own)) return { raw, keep };
   const stored = (await read(join(last.dir, last.name))) || null;
   if (stored !== raw) {
     // Only Git's older bytes may be replaced or removed. Any other file may exist nowhere else, so keep both.
@@ -142,7 +166,8 @@ async function openState(dir: string, project: string, root: string, id: string 
 }
 
 export async function keepState(project: string, root: string, id: string, raw: string | null, own?: string) {
-  if (raw === null && !(await storedCopies(project, id, sourceRevision(root))).length) return;
+  // With its own name given, openState() has already decided that a missing file is worth recording.
+  if (raw === null && !own && !(await storedCopies(project, id, sourceRevision(root))).length) return;
   const name = own ?? (await ownName(root, id));
   const dir = await stateDirectory(project, true);
   const stored = await read(join(dir, name)).catch(orNull);

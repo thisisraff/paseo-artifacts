@@ -709,6 +709,53 @@ test("an older committed state.json doesn't bring removed data back in a recreat
   assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "null" });
 });
 
+test("a committed state.json removed before the first request stays gone in a recreated workspace", async () => {
+  for (const late of [false, true]) {
+    const t = await worktree(late ? undefined : 1);
+    if (late) {
+      // Git gets the file only after a request found neither.
+      assert.deepEqual(await t.ask(get("water")), { value: "null" });
+      await writeFile(t.file, '{"version":1,"data":{"water":1}}');
+      git(t.root, "add", ".");
+      git(t.root, "commit", "-qm", "Data");
+      git(t.root, "branch", "-f", "late-data");
+    }
+    // The fixture's own save left a copy, which a fresh worktree doesn't have.
+    await boards.forgetState(t.source);
+    await rm(t.file);
+    assert.deepEqual(await t.ask(get("water")), { value: "null" });
+    await t.remove();
+    assert.equal(await t.continued("water"), "null");
+    t.add();
+    if (late) git(t.root, "checkout", "-q", "--detach", "late-data");
+    assert.match(await readFile(t.file, "utf8"), /"water":1/);
+    assert.deepEqual(await t.ask(get("water")), { value: "null" });
+    assert.equal(await t.continued("water"), "null");
+  }
+});
+
+test("reading a design without saved data records nothing, runs Git once and works if Git fails", async () => {
+  const t = await worktree();
+  const before = (await copies()).length;
+  const bin = await workspace();
+  const log = join(bin, "log");
+  await writeFile(join(bin, "git"), `#!/bin/sh\necho run >> "${log}"\nexit 1\n`, { mode: 0o755 });
+  const { PATH } = process.env;
+  try {
+    process.env.PATH = bin;
+    for (let i = 0; i < 3; i++) assert.deepEqual(await t.ask(get("water")), { value: "null" });
+    assert.equal(await readFile(log, "utf8"), "run\n");
+    // No Git at all.
+    await rm(join(bin, "git"));
+    await writeFile(t.file, "");
+    await rm(t.file);
+    assert.deepEqual(await t.ask(get("water")), { value: "null" });
+  } finally {
+    process.env.PATH = PATH;
+  }
+  assert.equal((await copies()).length, before);
+});
+
 test("a recorded removal never removes a state.json that Git doesn't have or that is newer", async () => {
   const t = await removedThenRecreated();
   const mine = '{"version":1,"data":{"water":9}}';
