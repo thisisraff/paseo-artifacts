@@ -12,7 +12,7 @@ import type { CanvasProps, Page, PickerProps } from "./canvas-types";
 import { ChatOption } from "./document-ask.web";
 import { address, Running, type Phase } from "./interactive.web";
 import { useAppPins } from "./app-pins.web";
-import { attachedDesign } from "./pin-sync";
+import { attachedError } from "./pin-sync";
 import { StillImage, usePoster } from "./poster.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
@@ -51,7 +51,7 @@ export function Apps(props: Props) {
   return page ? (
     <AppView {...props} key={page.id} page={page} picker={picker} go={(id) => choose(apps.some((b) => b.id === id) ? id : "")} />
   ) : (
-    <Canvas {...props} boards={others} picker={picker} />
+    <Canvas {...props} boards={others} apps={apps} openApp={choose} picker={picker} />
   );
 }
 
@@ -177,7 +177,7 @@ function AppView(props: Props & { page: Page; go: (board: string) => void }) {
     setSaving(false);
   }
   const [copied, setCopied] = useState("");
-  const fix = useFix(props, screen.failure);
+  const fix = useFix(props, page.id, screen.failure);
 
   const button: CSSProperties = {
     display: "flex", alignItems: "center", justifyContent: "center", gap: 5, flexShrink: 0,
@@ -448,7 +448,7 @@ function Code({ source, line, colors: c, danger }: { source: string; line?: numb
 }
 
 // Attaches the error to the artifact's chat, like Ask. The person sends it.
-function useFix(props: Props, failure?: Failure) {
+function useFix(props: Props, board: string, failure?: Failure) {
   const { owner, replacement, chooseReplacement, workspaceId, fileKey: key, revision } = props;
   const { agents, agentId, unsure } = useAskChat(workspaceId, replacement || owner);
   const [composer] = useComposers({ agentId: agentId ?? "" });
@@ -461,7 +461,7 @@ function useFix(props: Props, failure?: Failure) {
   const [choosing, setChoosing] = useState(false);
 
   // Paseo doesn't report a send. The attachment leaves the chat box and the chat starts working.
-  const held = !!attachedDesign(key, composer);
+  const held = !!attachedError(key, composer, board);
   const running = useAgent(agentId ?? "", (a) => a.status === "running") ?? false;
   const [left, setLeft] = useState<string>();
   useEffect(() => {

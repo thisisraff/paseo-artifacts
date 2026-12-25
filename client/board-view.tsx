@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard } from "./fit-board";
+import { useImages } from "./images";
 import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
@@ -106,7 +107,7 @@ export function BoardView(props: BoardViewProps | Slide) {
     () => capture && fitBoard(capture, width, controls),
     [capture, width, controls],
   );
-  const html = onMessage ? slide?.html : fitted?.html;
+  const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
   const live = useRef<HtmlFrameHandle>(null);
   useLayoutEffect(() => {

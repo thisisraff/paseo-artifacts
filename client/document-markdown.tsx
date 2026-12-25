@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { documentId, documentParts, drawPicture, pictureLimit, type Picture } from "../shared/pictures";
 
@@ -28,6 +28,7 @@ type Props = { text: string; theme: PluginTheme };
 
 function Drawing({ picture, document, ...props }: Props & { picture: Picture; document: string }) {
   const { theme } = props;
+  const [frame, setFrame] = useState(0);
   const draw = useRpc(drawPicture);
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ["paseo-artifacts", "", "picture", document, picture.kind, picture.source],
@@ -40,7 +41,8 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
     refetchOnWindowFocus: false,
   });
   // The computer can't be asked. Paseo's own renderer may still draw a diagram.
-  if (isError) return <Markdown>{props.text}</Markdown>;
+  if (isError && !isFetching)
+    return <Undrawn {...props} reason="Couldn’t reach the drawing service." retry={() => void refetch()} />;
   if (!data || ("again" in data && isFetching))
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 13 }}>
@@ -48,7 +50,7 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
       </Text>
     );
   if ("reason" in data) return <Undrawn {...props} reason={data.reason} retry={data.again ? () => void refetch() : undefined} />;
-  const { png, width, height, title } = data;
+  const { png, width, height, minWidth, title } = data;
   const uri = "data:image/png;base64," + png;
   // White in both themes, because most pictures are drawn for a light page.
   return (
@@ -59,13 +61,25 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
       }}
     >
       {Platform.OS === "web" ? (
-        <img src={uri} alt={title} style={{ display: "block", width: "100%", height: "auto" }} />
+        <div className="artifacts-diagram" style={{ overflowX: "auto", scrollbarWidth: "auto", scrollbarColor: "auto" }}>
+          {/* macOS hides a scrollbar until something scrolls, unless it has a look of its own. */}
+          <style>{`.artifacts-diagram::-webkit-scrollbar{height:10px}
+.artifacts-diagram::-webkit-scrollbar-thumb{background:#767676;border:2px solid #fff;border-radius:5px}`}</style>
+          <img src={uri} alt={title} style={{ display: "block", width: "100%", minWidth, height: "auto" }} />
+        </div>
       ) : (
-        <View accessible accessibilityRole="image" accessibilityLabel={title}>
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={title}
+          onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout.width)}
+        >
           <HtmlFrame
-            html={`<style>body{margin:0;background:#fff}img{display:block;width:100%}</style><img src="${uri}">`}
+            html={`<style>body{margin:0;background:#fff}img{display:block;width:100%;min-width:${minWidth}px}</style><img src="${uri}">`}
             height={Math.min(height, 600)}
             autoHeight={{ min: 1, max: 4000 }}
+            // By default it scrolls only a picture taller than max.
+            scrollEnabled={minWidth > frame || undefined}
           />
         </View>
       )}

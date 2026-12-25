@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
-import { chromium } from "playwright-core";
+// @ts-expect-error Plain JS shared with the QA scripts.
+import { launchChrome } from "../scripts/chrome.mjs";
 
 // Runs in the page: draws each still over a dark theme's background, then reads one pixel in its
 // content and one near its bottom right.
@@ -23,7 +24,7 @@ test("a still has the page's colour to every edge in both themes, as the live vi
     stdin: { contents: script, resolveDir: process.cwd() },
     bundle: true, write: false, format: "iife", globalName: "stills",
   });
-  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+  const browser = await launchChrome().catch((error: Error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
   });

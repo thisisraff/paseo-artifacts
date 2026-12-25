@@ -55,7 +55,8 @@ export async function generateDemo(studio, env) {
   console.log("Generating Northwind with Codex…");
   try {
     const run = promisify(execFile)("codex", [
-      "exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
+      // --ignore-user-config skips the config.toml where qa.mjs turns apps off.
+      "exec", "--ephemeral", "--ignore-user-config", "--disable", "apps", "--sandbox", "read-only",
       "--skip-git-repo-check", "--model", "gpt-6-luna", "--output-schema", schema,
       "--output-last-message", answer, "-",
     ], { cwd: studio, env, timeout: 240000 });

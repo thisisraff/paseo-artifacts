@@ -23,15 +23,19 @@ import {
   spreadsheetOp,
   undoSheet,
 } from "../shared/spreadsheet";
+import type { Consent } from "./consent";
+import type { Job } from "./creation";
 import { opensHint, summaryField, withSummary } from "./change-summary";
-import { importSpreadsheet } from "./spreadsheet-import";
+import { guarded, noteRead, readFirst } from "./guarded";
+import { readImport, saveImport } from "./spreadsheet-import";
 import { artifactsFolder, ChangedDesign } from "./files";
+import { InvalidChanges } from "./store";
+import { adapters, inspectName, reviseName } from "./submission-formats";
 import {
   editSpreadsheet,
   exportSpreadsheet,
   IncompleteFormula,
   rangeReference,
-  readSpreadsheet,
   resizeSpreadsheetColumn,
   SpreadsheetError,
   undoSpreadsheet,
@@ -42,6 +46,15 @@ export const readName = "paseo_artifacts_read_spreadsheet";
 export const editName = "paseo_artifacts_edit_spreadsheet";
 export const exportToolName = "paseo_artifacts_export_spreadsheet";
 const guidance = `Spreadsheets live in artifacts/spreadsheets/<key>/. Never write those files or the .xlsx directly. Call ${readName} for the revision and only the rows you need, then ${editName} with that revision as base and small ops: set a cell or range, or insertRows above an existing row. Cells hold what a person would type in Excel ("14.5", "2027-05-01", "=SUM(D2:D9)"). Insert rows inside a total's range so its formula expands. Include a short summary of what changed (up to 140 characters) with each edit. Only when the user asks for an Excel file, call ${exportToolName}.`;
+
+// A chat without a sheet of its own finds one by title. The tools above need a key, which users don't know.
+const ordinary = `To read or change an Artifacts spreadsheet, find it by its title with ${inspectName}, read the rows you need there and change it with ${reviseName}. Don’t ask the user for a key and never write its files or the .xlsx directly. Only when the user asks for an Excel file, call ${exportToolName} with the part of its ID after spreadsheet/.`;
+const findIt = `Find the spreadsheet by its title with ${inspectName}. Its key is the part of the ID after spreadsheet/.`;
+const sheetKey = z.string().max(120).describe(`The part of the artifact ID after spreadsheet/. ${inspectName} lists the IDs`);
+function requireKey(key: string) {
+  if (!spreadsheetKey.safeParse(key).success)
+    throw new SpreadsheetError(`${JSON.stringify(key)} isn’t a spreadsheet key. ${findIt}`);
+}
 
 async function workspace(paseo: PluginHandlerContext["paseo"], id: string | null) {
   const ref = id ? paseo.workspaces.ref(id) : null;
@@ -66,10 +79,16 @@ function failure(e: unknown) {
       isError: true,
       text: `The spreadsheet changed. Call ${readName} again, then retry with the new revision.`,
     };
+  // Only the guard's refusals come here. Its rows are named in the problem.
+  if (e instanceof InvalidChanges)
+    return {
+      isError: true,
+      text: readFirst(e, `Read those rows with ${readName} (sheet, fromRow, toRow)`),
+    };
   if (e instanceof SpreadsheetError || e instanceof SheetHistoryError || e instanceof z.ZodError)
     return { isError: true, text: e.message };
   if ((e as NodeJS.ErrnoException)?.code === "ENOENT")
-    return { isError: true, text: "No such spreadsheet. Check the key under artifacts/spreadsheets." };
+    return { isError: true, text: "No such spreadsheet. " + findIt };
   console.error("Artifacts spreadsheet tool failed", e);
   return { isError: true, text: `Unexpected error: ${e instanceof Error ? e.message : String(e)}` };
 }
@@ -85,9 +104,10 @@ export function touch(agent: { id?: string; workspaceId?: string | null }, key: 
 const readTool = defineAgentTool({
   name: readName,
   description:
+    `For a brief or Ask that names this tool. Otherwise use ${inspectName}. ` +
     "Read part of an Artifacts spreadsheet: its revision, sheets with row counts, and the requested rows with typed cells and computed values of formulas.",
   input: z.object({
-    key: spreadsheetKey.describe("Folder name under artifacts/spreadsheets"),
+    key: sheetKey,
     sheet: z.string().optional().describe("Sheet name, default the first"),
     fromRow: z.number().int().min(1).optional(),
     toRow: z.number().int().min(1).optional().describe("Default fromRow + 49"),
@@ -95,21 +115,25 @@ const readTool = defineAgentTool({
   async execute({ key, sheet, fromRow, toRow }, { agent, paseo }) {
     touch(agent, key);
     try {
-      const { root } = await workspace(paseo, agent.workspaceId);
-      await requireSheets(root);
-      return { text: JSON.stringify(await readSpreadsheet(root, key, sheet, fromRow, toRow)) };
+      const place = await workspace(paseo, agent.workspaceId);
+      await requireSheets(place.root);
+      requireKey(key);
+      const { saw, result } = await adapters.spreadsheet.read(place, key, { sheet, start: fromRow, end: toRow });
+      await noteRead(agent.id, place, "spreadsheet", key, saw);
+      return { text: JSON.stringify({ key, ...result }) };
     } catch (e) {
       return failure(e);
     }
   },
 });
-const editTool = defineAgentTool({
+const editTool = (active?: ReadonlyMap<string, Job>) => defineAgentTool({
   name: editName,
   description:
+    `For a brief or Ask that names this tool. Otherwise use ${reviseName}. ` +
     "Change an Artifacts spreadsheet with small operations and save a revision. " +
     guidance,
   input: z.object({
-    key: spreadsheetKey,
+    key: sheetKey,
     base: z.string().describe(`The exact revision from ${readName}`),
     summary: summaryField,
     title: z
@@ -126,9 +150,12 @@ const editTool = defineAgentTool({
     try {
       const { root, project } = await workspace(paseo, agent.workspaceId);
       await requireSheets(root);
-      const result = await withSummary(summary, () =>
-        editSpreadsheet(root, project, key, base, ops, "revision", title),
+      requireKey(key);
+      const result = await guarded(agent.id, { root, project }, "spreadsheet", key, base, ops, () =>
+        withSummary(summary, () => editSpreadsheet(root, project, key, base, ops, "revision", title)),
       );
+      const job = active?.get(agent.id);
+      if (job?.format === "spreadsheet" && job.key === key && job.workspaceId === agent.workspaceId) job.published = true;
       // Only a new sheet takes a title. Say so, so the agent doesn't report a rename.
       const kept = title && title !== result.title ? `\nTitle unchanged: this sheet is already named ${JSON.stringify(result.title)}.` : "";
       return { text: JSON.stringify({ ...result, open: opensHint(result.title) }) + kept };
@@ -141,11 +168,12 @@ const exportTool = defineAgentTool({
   name: exportToolName,
   description:
     "Write the spreadsheet as a real Excel file named after its title, beside its source. Use only when the user asks for an Excel file or export.",
-  input: z.object({ key: spreadsheetKey }),
+  input: z.object({ key: sheetKey }),
   async execute({ key }, { agent, paseo }) {
     try {
       const { root } = await workspace(paseo, agent.workspaceId);
       await requireSheets(root);
+      requireKey(key);
       const path = await exportSpreadsheet(root, key);
       return { text: JSON.stringify({ file: basename(path), folder: `artifacts/spreadsheets/${key}` }) };
     } catch (e) {
@@ -154,7 +182,7 @@ const exportTool = defineAgentTool({
   },
 });
 export const importName = "paseo_artifacts_import_spreadsheet";
-const importTool = defineAgentTool({
+const importTool = (consent?: Consent) => defineAgentTool({
   name: importName,
   description:
     "Import a workspace .csv or .xlsx as a new independent Artifacts spreadsheet. " +
@@ -163,7 +191,10 @@ const importTool = defineAgentTool({
   async execute({ path }, { agent, paseo, signal }) {
     try {
       const { root, project } = await workspace(paseo, agent.workspaceId);
-      const result = await importSpreadsheet(root, project, path, signal, agent.id);
+      const file = await readImport(root, path, signal);
+      const ask = await consent?.ask(path, file.title, importName, { agent, paseo });
+      if (ask) return { text: JSON.stringify({ status: "needs-approval", next: ask }) };
+      const result = await saveImport(root, project, file, signal, agent.id);
       // A chat opened before a plugin reload may lack read and edit. Reloading now would
       // interrupt this turn, so it reloads after the turn ends.
       if (sheetSessions.get(agent.id) !== true) reloadAfterTurn.add(agent.id);
@@ -173,7 +204,9 @@ const importTool = defineAgentTool({
     }
   },
 });
-export const spreadsheetTools = [readTool, editTool, exportTool, importTool];
+const toolsFor = (consent?: Consent, active?: ReadonlyMap<string, Job>) =>
+  [readTool, editTool(active), exportTool, importTool(consent)];
+export const spreadsheetTools = toolsFor();
 
 // Whether each open session got the read and edit tools. Every chat opened by this build does;
 // a chat opened before a plugin reload or upgrade is unknown and gets at most one extra reload.
@@ -307,12 +340,17 @@ type Open = (
   payload: { request: PluginSessionOpenRequest },
   context: PluginHookContext,
 ) => Promise<PluginHookResult<"agent.open.before">>;
-export function withSpreadsheetTools(server: PluginServerContext): PluginServerContext {
+export function withSpreadsheetTools(
+  server: PluginServerContext,
+  consent?: Consent,
+  active?: ReadonlyMap<string, Job>,
+): PluginServerContext {
+  const all = toolsFor(consent, active);
   const addHook = (name: string, handler: Open) =>
     server.addHook(
       name as "agent.open.before",
       name === "agent.open.before"
-        ? async (payload, context) => offer(payload.request, await handler(payload, context))
+        ? async (payload, context) => offer(payload.request, await handler(payload, context), all)
         : name === "agent.turn.after"
           ? async (payload, context) => {
               try {
@@ -329,10 +367,11 @@ export function withSpreadsheetTools(server: PluginServerContext): PluginServerC
 }
 
 // The chat's newest artifact, as creation.ts links it at brief time.
-const latest = z.object({ format: z.string().optional(), key: z.string() });
+const latest = z.object({ format: z.string().optional(), key: z.string(), card: z.boolean().optional() });
 async function offer(
   request: PluginSessionOpenRequest,
   result: PluginHookResult<"agent.open.before">,
+  all: typeof spreadsheetTools,
 ) {
   if (request.purpose !== "interactive" || request.background || !request.capabilities.tools || !request.cwd)
     return result;
@@ -344,21 +383,22 @@ async function offer(
   // Offer every tool even before the first sheet: the SDK attaches tools only when a chat opens,
   // and a sheet can arrive later from the Import button or another chat.
   const tools = request.workspaceId
-    ? spreadsheetTools.filter((t) => !request.capabilities.disabledTools.includes(t.name))
+    ? all.filter((t) => !request.capabilities.disabledTools.includes(t.name))
     : [];
   sheetSessions.set(request.agentId, true);
   reloadAfterTurn.delete(request.agentId);
   if (!tools.length) return result;
   const linked = latest.safeParse(request.metadata?.["paseo-artifacts.latest"]).data;
-  const intro =
-    linked?.format === "spreadsheet"
-      ? `This chat is linked to the Artifacts spreadsheet ${linked.key}. A new brief attachment selects the new spreadsheet for subsequent work. `
-      : "";
+  // A chat that works on a sheet from a brief keeps the tools its brief names.
+  const text =
+    linked?.format === "spreadsheet" && !linked.card
+      ? `This chat is linked to the Artifacts spreadsheet ${linked.key}. A new brief attachment selects the new spreadsheet for subsequent work. ${guidance}`
+      : [inspectName, reviseName].some((name) => request.capabilities.disabledTools.includes(name)) ? guidance : ordinary;
   return {
     ...base,
     tools: [...base.tools, ...tools],
     ...(hasSheets && request.capabilities.appendSystemPrompt
-      ? { appendSystemPrompt: [...(base.appendSystemPrompt ?? []), intro + guidance] }
+      ? { appendSystemPrompt: [...(base.appendSystemPrompt ?? []), text] }
       : {}),
   };
 }

@@ -109,7 +109,7 @@ async function indexed(
 ) {
   const name = cacheName(item.artifactId);
   const deck = item.kind === "deck";
-  const header = sourceRevision((deck ? "deck-v4:" : "text-v3:") + stamp) + "\n";
+  const header = sourceRevision((deck ? "deck-v4:" : "text-v4:") + stamp) + "\n";
   const old = dir ? await read(join(dir, name)).catch(() => null) : null;
   if (old?.startsWith(header)) {
     if (!deck) return old.slice(header.length);

@@ -1,15 +1,16 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { BoardValidationError, ChangedDesign } from "../server/files";
 import { readArchive } from "../server/library";
 import { crashPoster, loadPoster, readStill, storePoster } from "../server/posters";
-import { formatSchema } from "../shared/library";
+import { formatSchema, inspectArchive } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
-import { archive, archived } from "../server/revisions";
-import { edit, initialize, openApp, preview, publish, sourceRevision } from "../server/store";
+import { archive, archived, commit } from "../server/revisions";
+import { edit, initialize, openApp, preview, publish, sourceRevision, updatePins } from "../server/store";
 
 const app = (title: string) => `export default function App() {
   return <h1 data-art-id="app">${title}</h1>;
@@ -110,6 +111,119 @@ test("an App whose first version can't compile needs a fix, without a still", as
   assert.deepEqual(await readStill(root, key, "sales"), neverWorked);
 });
 
+test("Quick look says an App that never worked needs a fix", async () => {
+  const { root, key, file } = await studio(app("One"));
+  const { artifactId } = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8"));
+  const source = { root, project: root, key, type: formatSchema.enum.design, artifactId, workspaceId: "studio" };
+  const capture = async () => (await quickLook(source as never, false)).capture;
+  assert.equal(await capture(), null, "it never ran");
+  await crashPoster(root, key, "sales", sourceRevision(app("One")));
+  assert.deepEqual(await capture(), neverWorked, "it crashed");
+  await writeFile(file, "export default () => <p>");
+  assert.deepEqual(await capture(), neverWorked, "it doesn't compile");
+});
+
+test("an App whose source file is empty needs a fix in Quick look and the archive", async () => {
+  const captures = async (still: boolean) => {
+    const { root, key, file } = await studio(app("One"));
+    if (still) await storePoster(root, key, "sales", sourceRevision(app("One")), shot("One"));
+    const dir = await realpath(join(root, "artifacts/designs", key));
+    const design = await readFile(join(dir, "design.json"), "utf8");
+    const { artifactId } = JSON.parse(design);
+    const source = { root, project: root, key, type: formatSchema.enum.design, artifactId, workspaceId: "studio" };
+    await writeFile(file, "");
+    const look = (await quickLook(source as never, false)).capture;
+    // History can have recorded the empty file too.
+    const files = { "design.json": design, "sales.tsx": "" };
+    await commit(dir, root, root, artifactId, "text", files, { ...files }, undefined, { observed: true });
+    await archive(root, root, "Studio");
+    const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
+    return [look, inspectArchive.output.parse(await readArchive(item, 0)).capture];
+  };
+  assert.deepEqual(await captures(false), [neverWorked, neverWorked], "without a still");
+  for (const capture of await captures(true)) {
+    assert.deepEqual([capture?.needsFix, capture?.width], [true, 1000], "with a still");
+    assert.match(capture!.html, />One</);
+  }
+});
+
+test("the phone keeps the last good still of an App whose source file is empty", async () => {
+  const { root, key, file } = await studio(app("One"));
+  await storePoster(root, key, "sales", sourceRevision(app("One")), shot("One"));
+  await writeFile(file, "");
+  const { interactive, capture } = await readBoard(root, key, 0);
+  assert.deepEqual([interactive, capture?.needsFix], [true, true]);
+  assert.match(capture!.html, />One</);
+});
+
+test("a full render repairs an App whose file is empty or gone, with every check still in place", async () => {
+  for (const damage of [(file: string) => writeFile(file, ""), unlink]) {
+    const { root, key, file, board } = await studio(app("One"));
+    const save = (source: string, base?: string) => publish(root, key, source, undefined, screen, base, root, undefined, "fix");
+    await damage(file);
+    const base = (await board()).sourceRevision!;
+    const now = () => readFile(file, "utf8").catch(() => null);
+    const damaged = await now();
+    await assert.rejects(save(app("Two")), ChangedDesign);
+    await assert.rejects(save(app("Two"), sourceRevision(app("One"))), ChangedDesign);
+    await assert.rejects(save("", base), BoardValidationError);
+    await assert.rejects(save(app("Two").replace("</h1>", ""), base), /Syntax error/);
+    await assert.rejects(save(app(`<img src="artifact-image:${"0".repeat(64)}.png" />`), base), /no imported picture/);
+    assert.equal(await now(), damaged);
+    await save(app("Two"), base);
+    assert.equal(await now(), app("Two"));
+    assert.equal((await board()).error, null);
+  }
+});
+
+test("a render never replaces an App file that is there but can't be read", async () => {
+  const large = "x".repeat(2_000_001);
+  const linked = async (file: string) => {
+    await writeFile(file + ".txt", app("Linked"));
+    await unlink(file);
+    await symlink(file + ".txt", file);
+  };
+  for (const [damage, content] of [[(file: string) => writeFile(file, large), large], [linked, app("Linked")]] as const) {
+    const { root, key, file, board } = await studio(app("One"));
+    await damage(file);
+    const { error, sourceRevision: base } = await board();
+    assert.match(error!, /sales\.tsx can’t be read/);
+    await assert.rejects(publish(root, key, app("Two"), undefined, screen, base), /sales\.tsx can’t be read/);
+    assert.ok((await readFile(file, "utf8")) === content);
+  }
+});
+
+test("pins on an App whose file is empty, gone or can't be read aren't called removed or resolved", async () => {
+  const damages: ((file: string) => Promise<void>)[] = [
+    (file) => writeFile(file, ""), unlink, (file) => writeFile(file, "x".repeat(2_000_001)), (file) => writeFile(file, app("One").replace("</h1>", "")),
+  ];
+  for (const damage of damages) {
+    const { root, key, file } = await studio(app("One"));
+    const pin = async () => (await preview(root, key)).pins[0];
+    await updatePins(root, key, root, { kind: "pin", board: "sales", element: "app", u: 0, v: 0, text: "Shorter" });
+    await updatePins(root, key, root, { kind: "receive", id: "r", pins: [{ pin: 1, generation: 0 }] });
+    const resolve = () => updatePins(root, key, root, { kind: "resolve", id: "r", batch: "b", resolutions: [{ pin: 1, note: "Done" }] });
+    await damage(file);
+    assert.equal((await pin()).missing, false);
+    assert.equal((await resolve()).length, 1, "nothing shows that it changed");
+    assert.equal((await pin()).resolution, undefined);
+    await writeFile(file, app("Two"));
+    assert.deepEqual([(await resolve()).length, (await pin()).resolution], [0, "Done"]);
+    await writeFile(file, app("Two").replace(' data-art-id="app"', ""));
+    assert.equal((await pin()).missing, true);
+  }
+});
+
+test("an emptied HTML screen still refuses a render", async () => {
+  const root = await mkdtemp(join(home, "run-"));
+  const key = await initialize(root, "Page");
+  const page = { ...screen, id: "page", mode: "static" as const };
+  await publish(root, key, shot("One").html, "Page", page);
+  const { file } = (await preview(root, key)).boards[0];
+  await writeFile(join(root, "artifacts/designs", key, file), "");
+  await assert.rejects(publish(root, key, shot("Two").html, undefined, page, sourceRevision("")), ChangedDesign);
+});
+
 test("an App without a single data-art-id gets a still too", async () => {
   const { root, key } = await studio("export default function App() { return <p>bare</p>; }");
   const revision = sourceRevision("export default function App() { return <p>bare</p>; }");
@@ -128,9 +242,23 @@ test("Quick look and archives show the last good still, never the source", async
   assert.equal((await quickLook(source as never, true)).capture, null, "the previous version never ran");
   await archive(root, root, "Studio");
   const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
-  const kept = await readArchive(item, 0);
-  assert.equal(kept.capture?.width, 1000);
+  const kept = inspectArchive.output.parse(await readArchive(item, 0));
+  assert.deepEqual([kept.capture?.needsFix, kept.capture?.width], [true, 1000]);
   assert.doesNotMatch(JSON.stringify([look, kept]), /export default/);
+});
+
+test("an archived App that never worked says so on its card and in its dialog", async () => {
+  const capture = async (crash: boolean, cover: boolean) => {
+    const { root, key } = await studio(app("One"));
+    if (crash) await crashPoster(root, key, "sales", sourceRevision(app("One")));
+    const { artifactId } = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8"));
+    await archive(root, root, "Studio");
+    const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
+    return inspectArchive.output.parse(await readArchive(item, 0, cover)).capture;
+  };
+  assert.equal(await capture(false, true), null, "it never ran");
+  assert.deepEqual(await capture(true, true), neverWorked, "it crashed");
+  assert.deepEqual(await capture(true, false), neverWorked, "its dialog says so too");
 });
 
 test("an App's still leaves out what only works while it runs", async () => {
@@ -147,4 +275,13 @@ test("an App's still leaves out what only works while it runs", async () => {
   // Anything that could still load or run is refused, as on boards.
   await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body><script>1</script></body></html>" }), /scripts/);
   await assert.rejects(storePoster(root, key, "sales", revision, { ...shot("x"), html: "<html><body style='background:url(https://a.b)'></body></html>" }), /inline styles/);
+});
+
+test("an App's still keeps its imported pictures", async () => {
+  const { root, key, board } = await studio(app("Trip"));
+  const picture = `<img src="artifact-image:${"a".repeat(64)}.png" alt="Pier">`;
+  const html = `<html><body>${picture}<img src="artifact-image:nope" alt="Bad"></body></html>`;
+  await storePoster(root, key, "sales", (await board()).sourceRevision!, { ...shot(""), html });
+  const still = (await loadPoster(root, key, "sales"))!.html;
+  assert.ok(still.includes(picture + '<img alt="Bad">'), still);
 });

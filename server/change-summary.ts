@@ -35,4 +35,4 @@ export function changeSummary(kind: string) {
 
 // Agents invent links (artifacts://…) that open nothing. Point them to the tab instead.
 export const opensHint = (title: string) =>
-  `${JSON.stringify(title)} opens in the Artifacts tab under that title. Name it by title; don't write links or URLs to it.`;
+  `${JSON.stringify(title)} opens in the Artifacts tab under that title. Name it by title; don't write links or URLs to it. Its ID isn't one either.`;

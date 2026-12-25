@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 import { unzipSync } from "fflate";
 import { createPaseoClient } from "@getpaseo/client";
 
@@ -119,7 +119,7 @@ export async function prepareUpgrade({ root, home, studio, empty, env, from }) {
         assert.ok(plugins.some(p => p.id === plugin && p.status === "running"));
         await note("Reloaded " + head.slice(0, 9) + " in the same daemon.");
       };
-      const browser = await chromium.launch({ channel: "chrome" });
+      const browser = await launchChrome();
       try {
         await rehearse({ browser, url, home, studio, empty, path, note, reload });
         await note("PASS");
@@ -170,7 +170,7 @@ async function archive({ browser, url }) {
 }
 
 export function searchVersion(header, stamp, deck = false) {
-  const versions = ["text-v1", "text-v2", "text-v3", ...(deck ? ["deck-v4"] : [])];
+  const versions = ["text-v1", "text-v2", "text-v3", deck ? "deck-v4" : "text-v4"];
   return versions.find(v => digest(v + ":" + stamp) === header);
 }
 

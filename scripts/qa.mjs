@@ -133,6 +133,7 @@ try {
   }
   if (process.argv.includes("--agent")) {
     // Opt in to local Codex sign-in only. Keep config, history and generated sessions disposable.
+    // Turn off Codex apps (account connectors) so a QA agent can't write into the signed-in account.
     const codex = join(root, ".codex");
     await mkdir(codex, { mode: 0o700, recursive: true });
     const login = join(process.env.CODEX_HOME ?? join(process.env.HOME, ".codex"), "auth.json");
@@ -141,7 +142,7 @@ try {
     loginLink = { path, login };
     await writeFile(
       join(codex, "config.toml"),
-      'model = "gpt-6-luna"\nmodel_reasoning_effort = "low"\n',
+      'model = "gpt-6-luna"\nmodel_reasoning_effort = "low"\n\n[features]\napps = false\n',
     );
     env.CODEX_HOME = codex;
   }

@@ -41,6 +41,7 @@ async function setup(t: TestContext, markdown = source) {
   const handlers: Record<string, Function> = {};
   const paseo = { workspaces: { ref: () => ({ directory: root, refresh: async () => true }) } };
   const dispose = contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: () => () => {},
     handle(contract: PluginRpcContract, handler: Function) {
       handlers[contract.name] = async (args: object) =>

@@ -8,6 +8,8 @@ const refused = "Use a key of 1 to 128 characters and a JSON value under 256 KB.
 // Defines `boardData` before the page's own scripts run. HtmlFrame already limits messages to this
 // frame. The page names a key, never a design, a board or a path.
 export const dataBridge = `<script>(() => {
+  // The page may declare its own, so every global used later is captured now.
+  const {JSON,Promise,Error}=globalThis;
   const host=parent, send=host.postMessage.bind(host), waiting=new Map();
   let last=0;
   addEventListener("message",e=>{
@@ -20,10 +22,17 @@ export const dataBridge = `<script>(() => {
     else call.resolve(JSON.parse(reply.value));
   });
   const ask=(op,more)=>new Promise((resolve,reject)=>{
-    const message={type:"artifact-data",id:++last,op,...more()};
-    // Paseo drops a message over 4 MB without a word, so refuse a large one here.
-    const {key="",value=""}=message;
-    if(typeof key!=="string"||key.length>256||value.length>${dataLimit})throw new Error(${JSON.stringify(refused)});
+    let message;
+    try{
+      message={type:"artifact-data",id:++last,op,...more()};
+      // Paseo drops a message over 4 MB without a word, so refuse a large one here.
+      const {key="",value=""}=message;
+      if(typeof key!=="string"||key.length>256||value.length>${dataLimit})throw new Error(${JSON.stringify(refused)});
+    }catch(error){
+      // The page may already show this change, so the host must not keep a still of it.
+      if(op==="set"||op==="delete")send({type:"artifact-unsaved"},"*");
+      throw error;
+    }
     send(message,"*");
     waiting.set(message.id,{resolve,reject});
   });
@@ -37,6 +46,7 @@ export const dataBridge = `<script>(() => {
 })()</script>`;
 
 const envelope = z.looseObject({ type: z.literal("artifact-data"), id: z.number() });
+const unsavedChange = z.strictObject({ type: z.literal("artifact-unsaved") });
 const unavailable = "Saved data isn’t available right now. Check the connection, then try again.";
 
 // One design's requests go one at a time, so the last write wins and a restarted board reads what
@@ -64,14 +74,14 @@ export function liveBoard(
   const instance = crypto.randomUUID();
   const snapshot = takeSnapshot(instance);
   const remembers = usesData(page.html);
-  // Null once the page can differ from the saved data: something else changed it, or a write failed.
+  // Null once the page can differ from the saved data: something else changed it, or a request failed.
   let shown: string | null | undefined;
   let seen = 0;
   let pending = 0;
   let saving = 0;
   let unsaved = false;
 
-  async function ask(request: DataRequest | undefined, writes = false) {
+  async function ask(request: DataRequest | undefined, affectsPage = false) {
     const turn = (queues.get(design) ?? Promise.resolve()).then(async (): Promise<DataReply> => {
       if (!request) return { error: refused };
       // A connection error can name the computer or a path. Keep it out of the page.
@@ -81,7 +91,7 @@ export function liveBoard(
     const reply = await turn;
     if (queues.get(design) === turn) queues.delete(design);
     if ("error" in reply) {
-      if (writes) shown = null;
+      if (affectsPage) shown = null;
       return { error: reply.error };
     }
     shown = shown === undefined || shown === reply.before ? reply.after : null;
@@ -91,6 +101,8 @@ export function liveBoard(
   async function keep(capture: Snapshot) {
     const at = seen;
     if (remembers && shown === undefined) await ask({ op: "list" });
+    // That request failed. A still without its data's hash would only replace a valid one.
+    if (remembers && shown === undefined) return;
     // The page has had newer data since. Its next still shows that.
     if (shown === null || seen !== at) return;
     const state = remembers ? shown : undefined;
@@ -104,11 +116,15 @@ export function liveBoard(
     instance,
     remembers,
     busy,
-    // Wait for that before closing the page. The first look comes after any message it just sent.
+    // Wait for that before closing the page, and for any answer: a page can save what it just read.
+    // Each look comes 30 ms later, after any message the page sent on a press or an answer.
     async settled(limit = 2000) {
       const end = Date.now() + limit;
-      do await new Promise((resolve) => setTimeout(resolve, 30));
-      while (busy() && Date.now() < end);
+      let last: number;
+      do {
+        last = seen;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      } while ((pending > 0 || seen !== last || busy()) && Date.now() < end);
     },
     receive(message: unknown, active: boolean, answer: (reply: unknown) => void) {
       const parsed = envelope.safeParse(message);
@@ -117,11 +133,17 @@ export function liveBoard(
         const writes = body.op === "set" || body.op === "delete";
         unsaved ||= writes;
         pending++;
-        void ask(dataRequest.safeParse(body).data, writes).then((reply) => {
+        const request = dataRequest.safeParse(body).data;
+        // A read refused for its key fails the same way every run, so its still stays valid.
+        void ask(request, writes || !!request).then((reply) => {
           pending--;
           seen = id;
           answer({ type, id, ...reply });
         });
+        return;
+      }
+      if (unsavedChange.safeParse(message).success) {
+        shown = null;
         return;
       }
       // A board still waiting for its data would leave an empty still. Its reply takes another.

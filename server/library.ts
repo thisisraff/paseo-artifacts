@@ -9,8 +9,8 @@ import { validateBoard } from "./board";
 import { documentContent } from "./documents";
 import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
-import { appPoster, cachedPoster } from "./posters";
-import { keepState, keptState, readState, stateName } from "./board-data";
+import { appPoster, cachedPoster, neverWorked } from "./posters";
+import { keepState, keptState, liveState, stateName } from "./board-data";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
 import { archivedSpreadsheetStill, copySpreadsheet, spreadsheetFiles, spreadsheetMarkdown } from "./spreadsheet";
@@ -60,12 +60,14 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
   const html = await snapshot.file(board.file);
   const labels = design.boards.map((b) => b.title ?? b.id);
   let capture = null;
-  if (html) {
+  // An App with an empty file is broken, not missing.
+  if (typeof html === "string" && (html || board.mode === "component")) {
     if (runs(board.mode)) {
       if (snapshot.key)
         capture =
           board.mode === "component"
-            ? await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)
+            ? ((await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)) ??
+              (await neverWorked(snapshot.posterRoot, snapshot.key, board.id, html)))
             : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item));
     } else {
       try {
@@ -126,7 +128,7 @@ export function continueIn(
     const state =
       "archive" in source
         ? await keptState(source.archive)
-        : await readState(await folder(source.root, source.key));
+        : await liveState(source);
     for (let i = 1; i <= 1000; i++) {
       const key = i === 1 ? preferred : preferred.slice(0, 90) + "-" + i;
       const dir = await folder(root, key, true).catch((error) => {

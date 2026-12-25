@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile, utimes, rm, readdir, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, utimes, rm, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sourceRevision } from "../server/files";
@@ -116,6 +116,21 @@ test("Recent interleaves workspaces, tracks board-only edits, and rebuilds after
     ["Planner"],
   );
   assert.equal((await readdir(cache)).length, 2);
+});
+
+test("an unchanged document cached with diagram source in its excerpt gets a prose card", async () => {
+  const root = await mkdtemp(join(home, "harbor-"));
+  const docs = join(root, "artifacts/documents");
+  await mkdir(docs, { recursive: true });
+  await writeFile(join(docs, "route.md"), "# Route\n\n```mermaid\nflowchart LR\n```\n\nProse here.");
+  await gallery(root);
+  const cache = join(home, "plugin-data/paseo-artifacts/gallery", sourceRevision(root) + ".json");
+  const rows = JSON.parse(await readFile(cache, "utf8"));
+  // The row 0.1.0 left for this file.
+  rows[0].stamp = rows[0].stamp.replace(/^v\d+:/, "v7:");
+  rows[0].item.excerpt = "flowchart LR\nProse here.";
+  await writeFile(cache, JSON.stringify(rows));
+  assert.equal((await gallery(root))[0].excerpt, "Prose here.");
 });
 
 test("a missing still leaves a card and an unavailable workspace remains named", async () => {

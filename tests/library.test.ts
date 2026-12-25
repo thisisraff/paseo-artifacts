@@ -23,6 +23,7 @@ async function fixture(t: TestContext) {
   };
   let list: (() => Promise<unknown>) | undefined;
   contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook() {
       return () => {};
     },

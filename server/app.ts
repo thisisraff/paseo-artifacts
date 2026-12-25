@@ -102,9 +102,9 @@ function remember<T extends Answer>(known: Map<string, Promise<T>>, key: string,
 
 const found = new Map<string, Promise<FoundBlocks>>();
 // Where the blocks with these data-art-id values are in an App's source. null means that it has
-// no such block. Without an answer the source couldn't be read, so nothing is known about any.
+// no such block. Without an answer the source is empty or couldn't be read, so nothing is known about any.
 export async function appBlocks(source: string, ids: string[]) {
-  if (!ids.length || source.length > appLimit) return undefined;
+  if (!source || !ids.length || source.length > appLimit) return undefined;
   const wanted = [...new Set(ids)].sort();
   const key = sourceRevision(JSON.stringify([source, wanted]));
   return (await (found.get(key) ?? remember(found, key, turn({ source, ids: wanted })))).blocks;

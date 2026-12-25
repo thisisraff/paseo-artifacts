@@ -93,7 +93,7 @@ async function inspect(
     const path = nested ? join(base, manifestFile) : base;
     const stat = await lstat(await safe(path));
     edited = stat.mtimeMs;
-    const schema = type === "design" ? "v6" : "v7";
+    const schema = { design: "v6", spreadsheet: "v7", document: "v8" }[type];
     const stamp = [schema, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
     let cached =
       previous?.stamp === stamp ? previous : await metadata(root, type, key, path, edited);

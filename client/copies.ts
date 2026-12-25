@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { galleryBatch, listGallery, recent } from "../shared/gallery";
+import { readImage } from "../shared/images";
 import { fromEntry, type Entry } from "../shared/one-library";
 import { readPoster } from "../shared/poster";
 import { workspaceOptions } from "./destinations";
@@ -54,6 +55,7 @@ export function share(client: PluginClientContext, open: OpenStudio) {
           cards: () => cards(client),
           open: (workspaceId, type, key) => open(workspaceId, fileTarget(type, key)),
           poster: (address) => client.rpc(readPoster, address),
+          image: (input) => client.rpc(readImage, input),
         },
       };
       room().entries.add(entry);

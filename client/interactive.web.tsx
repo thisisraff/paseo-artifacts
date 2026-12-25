@@ -12,6 +12,7 @@ import { appSignal } from "../shared/app-error";
 import { dataBridge, useLiveBoard } from "./live-board.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 
+import { useImages } from "./images";
 import {
   contained,
   interactiveDocument,
@@ -114,12 +115,32 @@ export function usePlayback(
       showInfo(false);
     }
 
+    leaving.current = undefined;
     set("starting");
     restart((n) => (stopped || next ? 0 : n + 1));
   };
   const playing = phase === "starting" || phase === "running" || phase === "stopping";
   // Let a change that was just made reach the saved data and the still. A second Stop doesn't wait.
-  const stop = useCallback(() => set((old) => (old === "running" ? "stopping" : "stopped")), []);
+  const stop = useCallback(
+    (press = true) =>
+      set((old) => (old === "running" || (old === "stopping" && !press) ? "stopping" : "stopped")),
+    [],
+  );
+  // The same wait on the way out of Preview. A second press leaves at once.
+  const leaving = useRef<() => void>(undefined);
+  const leave = (go: () => void, press = true) => {
+    const wait = preview && (phase === "running" || (phase === "stopping" && !press));
+    leaving.current = wait ? go : undefined;
+    if (wait) set("stopping");
+    else go();
+  };
+  // Also leave when the page fails or is updated during the wait.
+  useLayoutEffect(() => {
+    if (phase === "stopping") return;
+    const go = leaving.current;
+    leaving.current = undefined;
+    go?.();
+  }, [phase]);
   const button: CSSProperties = {
     background: c.surface2,
     color: c.foreground,
@@ -134,7 +155,7 @@ export function usePlayback(
     cursor: "pointer",
   };
   if (!page || !page.html || !revision || page.error)
-    return { start, stop, stopped, playing: false };
+    return { start, stop, leave, stopped, playing: false };
   const small = compact && playing;
   const actionStyle = small
     ? { ...button, display: "grid", placeItems: "center", minWidth: 26, minHeight: 26, padding: 4 }
@@ -169,7 +190,7 @@ export function usePlayback(
         </button>
       )}
       {playing ? (
-        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? stop}>
+        <button aria-label="Stop" title="Stop" style={actionStyle} onClick={exit ?? (() => stop())}>
           {small ? <Icon name="Square" size={14} color={c.foreground} /> : "Stop"}
         </button>
       ) : (
@@ -249,7 +270,7 @@ export function usePlayback(
       </LiveSlot>
     </div>
   );
-  return { start, stop, checked, playing, content, toolbar, inline };
+  return { start, stop, leave, checked, playing, content, toolbar, inline };
 }
 
 export function Running({
@@ -267,12 +288,15 @@ export function Running({
   ready: () => void;
 }) {
   const c = theme.colors;
-  const [started] = useState(() => performance.now());
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const open = useLiveBoard(address);
   // The HTML only says whether a page uses boardData, which an App can’t.
   const [live] = useState(() => open(app ? { ...page, html: "" } : page));
   const frame = useRef<HtmlFrameHandle>(null);
+  const html = useImages(page.html!);
+  // The start limit is for the page itself, so it runs from when its pictures are here.
+  const loaded = html !== undefined;
+  const started = useRef(Infinity);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -280,15 +304,16 @@ export function Running({
       mounted.current = false;
     };
   }, []);
-  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes restart the startup deadline.
+  // oxlint-disable react-hooks/exhaustive-deps -- The parent passes its stable useState setter. Only phase changes and loaded pictures restart the startup deadline.
   useEffect(() => {
-    if (phase !== "starting") return;
+    if (phase !== "starting" || !loaded) return;
+    started.current = performance.now();
     const timer = setTimeout(
       () => set((current) => (current === "starting" ? "timeout" : current)),
       startLimit,
     );
     return () => clearTimeout(timer);
-  }, [phase]);
+  }, [phase, loaded]);
   useLayoutEffect(() => {
     if (phase !== "stopping") return;
     void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
@@ -327,7 +352,7 @@ export function Running({
     set((current) =>
       current !== "starting"
         ? current
-        : performance.now() - started >= startLimit
+        : performance.now() - started.current >= startLimit
           ? "timeout"
           : "running",
     );
@@ -350,10 +375,10 @@ export function Running({
       )}
       {phase === "stopping" && <div style={{ position: "absolute", inset: 0, zIndex: 1 }} />}
 
-      <HtmlFrame
+      {html !== undefined && <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={contained(interactiveDocument((app ? "" : dataBridge) + page.html!, live.instance, exitKey))}
+        html={contained(interactiveDocument((app ? "" : dataBridge) + html, live.instance, exitKey))}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (!mounted.current) return;
@@ -379,7 +404,7 @@ export function Running({
           // The page can't navigate this frame. Paseo also says so when a page starts too slowly.
           set(type === "navigation" ? "timeout" : type);
         }}
-      />
+      />}
     </>
   );
 }

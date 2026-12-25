@@ -64,6 +64,7 @@ test("the plugin serves the runtime by hash", async () => {
   const handlers = new Map<string, Function>();
   const dispose = contribute({
     addHook: () => () => {},
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     handle: (contract: { name: string }, handler: Function) => handlers.set(contract.name, handler),
   } as never);
   dispose();

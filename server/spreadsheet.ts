@@ -302,6 +302,38 @@ export async function readSpreadsheet(
   return result;
 }
 
+// Every row's typed cells, by sheet and row number.
+export async function spreadsheetRows(root: string, key: string) {
+  const { manifest, sheets, files } = await load(await spreadsheetFolder(root, key));
+  return {
+    revision: version(files),
+    rows: sheets.flatMap((sheet, s) => [...sheet].map(([row, cells]) => ({ sheet: manifest.sheets[s].name, row, cells }))),
+  };
+}
+
+// What a saved workbook holds, with formulas that work but calculate to an error.
+export async function describeSpreadsheet(root: string, key: string) {
+  const workbook = await load(await spreadsheetFolder(root, key));
+  const model = evaluated(build(workbook));
+  const { manifest, sheets, files } = workbook;
+  const errors = sheets.flatMap((sheet, s) =>
+    [...sheet].flatMap(([row, cells]) =>
+      Object.entries(cells).flatMap(([col, formula]) => {
+        const value = formula.startsWith("=") ? model.getFormattedCellValue(s, row, columnIndex(col)) : "";
+        return /^#(REF!|NAME\?|DIV\/0!|VALUE!|N\/A|NUM!|NULL!|CIRC!|SPILL!|CALC!|ERROR!|N\/IMPL!?)$/.test(value)
+          ? [{ cell: `${manifest.sheets[s].name}!${col}${row}`, formula, value }]
+          : [];
+      }),
+    ),
+  );
+  return {
+    title: manifest.title,
+    revision: version(files),
+    sheets: manifest.sheets.map((info, s) => ({ name: info.name, rows: sheets[s].size, lastRow: lastRow(sheets[s]) })),
+    errors,
+  };
+}
+
 function sheetIndex(manifest: Manifest, name: string) {
   const s = manifest.sheets.findIndex((info) => info.name === name);
   if (s < 0)
@@ -314,8 +346,10 @@ function sheetIndex(manifest: Manifest, name: string) {
 // Like Excel, refuse a formula that doesn't parse. A blank model keeps errors in other
 // cells, which propagate as #ERROR! too, from looking like a typing mistake.
 export class IncompleteFormula extends SpreadsheetError {
+  // Every formula refused in the same edit, this one first.
+  all: IncompleteFormula[] = [this];
   constructor(
-    where: string,
+    readonly where: string,
     readonly reason: string,
   ) {
     super(where + ": " + reason);
@@ -334,6 +368,7 @@ function parses(input: string) {
 function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
   const { manifest, sheets } = workbook;
   const touched: { s: number; row: number; column: number }[] = [];
+  const incomplete: IncompleteFormula[] = [];
   const put = (s: number, row: number, column: number, input: string | null) => {
     const cells = sheets[s].get(row) ?? {};
     const col = columnLetters(column);
@@ -341,11 +376,13 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
       delete cells[col];
       model.rangeClearContents(s, row, column, row, column);
     } else {
-      if (input.startsWith("=") && !parses(input))
-        throw new IncompleteFormula(
+      if (input.startsWith("=") && !parses(input)) {
+        incomplete.push(new IncompleteFormula(
           `${manifest.sheets[s].name}!${col}${row}`,
           `${input} isn't a complete formula. Check its brackets, quotes and operators, or start with ' to keep it as text.`,
-        );
+        ));
+        return;
+      }
       cells[col] = input;
       model.setUserInput(s, row, column, input);
     }
@@ -358,9 +395,12 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
     try {
       run(s, op);
     } catch (e) {
-      if (e instanceof IncompleteFormula) throw e;
       throw new SpreadsheetError(`Op ${i + 1} (${op.op} on ${op.sheet}): ${message(e)}`);
     }
+  }
+  if (incomplete.length) {
+    incomplete[0].all = incomplete;
+    throw incomplete[0];
   }
   // Report each cell once, at its address after every insert in this call.
   const cells = new Map(touched.map((t) => [`${t.s}:${t.row}:${t.column}`, t]));
@@ -403,6 +443,86 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
   }
 }
 
+// The last header row of each sheet: the first row with two cells, or else the first row.
+const headersOf = (sheets: Sheet[]) =>
+  sheets.map((sheet) => [...sheet].find(([, cells]) => Object.keys(cells).length > 1)?.[0] ?? sheet.keys().next().value ?? 0);
+// The rows each save wrote and the headers it found, by the revision it made. A revision names exact content, so a step stays true
+// whatever happens to the sheet later. Only saves that keep every row in its place are here: an insert,
+// an undo or a change on disk leaves a gap, and nothing is merged across one.
+// shortcut: kept in memory, so an edit based on a revision from before a restart is a conflict
+type Row = { s: number; row: number };
+const steps = new Map<string, { from: string; headers: number[]; rows: Row[] }>();
+function remember(from: string, to: string, headers: number[], rows: Row[]) {
+  steps.delete(to);
+  steps.set(to, { from, headers, rows: [...new Map(rows.map(({ s, row }) => [s + ":" + row, { s, row }])).values()] });
+  if (steps.size > 500) steps.delete(steps.keys().next().value!);
+}
+function writtenSince(base: string, now: string) {
+  const rows: Row[] = [];
+  let headers: number[] = [];
+  const passed = new Set<string>();
+  for (let at = now; at !== base; ) {
+    const step = steps.get(at);
+    if (!step || passed.has(at)) return undefined;
+    passed.add(at);
+    rows.push(...step.rows);
+    headers = step.headers;
+    at = step.from;
+  }
+  return { rows, headers };
+}
+// The rows a formula refers to, or undefined when its text alone doesn't tell.
+function references(formula: string) {
+  const found: { sheet?: string; from: number; to: number }[] = [];
+  const rest = formula
+    .replace(/"(?:[^"]|"")*"|'(?:[^']|'')+'/g, (quoted) => (quoted[0] === '"' ? '""' : quoted))
+    .replace(
+      /(?<![\p{L}\p{N}_.$])(?:('(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)?(?:\$?[A-Z]{1,3}\$?(\d+)(?::\$?[A-Z]{1,3}\$?(\d+))?|\$?(\d+):\$?(\d+)|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})(?![\p{L}\p{N}_.(])/giu,
+      (_, sheet?: string, a?: string, b = a, c = a, d = b) => {
+        const rows = [Number(c ?? 1), Number(d ?? Infinity)];
+        found.push({ sheet: sheet?.replace(/^'|'$/g, "").replaceAll("''", "'"), from: Math.min(...rows), to: Math.max(...rows) });
+        return "";
+      },
+    );
+  return /[:!#[]|\b(?:INDIRECT|OFFSET)\b/i.test(rest) ? undefined : found;
+}
+// Whether these changes stay clear of rows that others wrote: the rows they replace, the rows their
+// formulas refer to and the header above them, as it was at the base and as it is now.
+// The rows that others' formulas refer to are theirs too.
+function clear({ manifest, sheets }: Workbook, { rows: others, headers }: { rows: Row[]; headers: number[] }, ops: SpreadsheetOp[]) {
+  const index = (name: string) => manifest.sheets.findIndex((info) => info.name.toLowerCase() === name.toLowerCase());
+  const written = (s: number, from: number, to: number) => others.some((item) => item.s === s && item.row >= from && item.row <= to);
+  const latest = headersOf(sheets);
+  const headerOf = (s: number) => Math.max(headers[s], latest[s]);
+  if (!ops.every((op) => op.op === "set")) return false;
+  // Nor may they change what a formula that others wrote points at, or it would quietly use another row.
+  const mine = ops.map((op) => ({ s: index(op.sheet), from: parseCell(op.cell).row, to: parseCell(op.cell).row + op.values.length - 1 }));
+  const theirs = others.flatMap(({ s, row }) =>
+    Object.values(sheets[s]?.get(row) ?? {}).filter((input) => /^[=+-]/.test(input)).map((input) => ({ s, refs: references(input) })),
+  );
+  const pointed = theirs.some(({ s, refs }) =>
+    !refs || refs.some(({ sheet, from, to }) => {
+      const t = sheet === undefined ? s : index(sheet);
+      return t < 0 || mine.some((item) => item.s === t && item.from <= to && item.to >= from);
+    }),
+  );
+  if (pointed) return false;
+  return ops.every((op) => {
+    const s = index(op.sheet);
+    if (op.op !== "set" || s < 0) return false;
+    const { row } = parseCell(op.cell);
+    const header = headerOf(s);
+    if (row <= header || written(s, 1, header) || written(s, row, row + op.values.length - 1)) return false;
+    return op.values.flat().every((input) => {
+      if (!input || !/^[=+-]/.test(input)) return true;
+      return !!references(input)?.every(({ sheet, from, to }) => {
+        const t = sheet === undefined ? s : index(sheet);
+        return t >= 0 && !written(t, from, to) && (t === s || !written(t, 1, headerOf(t)));
+      });
+    });
+  });
+}
+
 export async function editSpreadsheet(
   root: string,
   project: string,
@@ -415,19 +535,22 @@ export async function editSpreadsheet(
   const dir = await spreadsheetFolder(root, key);
   return serialize(dir, manifestName, async () => {
     const workbook = await load(dir);
-    if (version(workbook.files) !== base) throw new ChangedDesign();
+    const now = version(workbook.files);
+    const since = writtenSince(base, now);
+    if (now !== base && !(since && clear(workbook, since, ops))) throw new ChangedDesign();
     const before = { ...workbook.files };
     // Like a design's first render, the first edit of a sheet made from a brief names it.
     // A sheet emptied later still has history, so it keeps its name.
     const [first, ...rest] = workbook.manifest.sheets;
     const untouched = async () => {
-      const { undo, redo } = await available(project, root, workbook.manifest.artifactId, base);
+      const { undo, redo } = await available(project, root, workbook.manifest.artifactId, now);
       return !undo && !redo;
     };
     if (title && !rest.length && before[first.file] === "" && (await untouched())) {
       workbook.manifest.title = title;
       workbook.files[manifestName] = serializeManifest(workbook.manifest);
     }
+    const headers = headersOf(workbook.sheets);
     const model = build(workbook);
     const touched = apply(workbook, model, ops);
     styleColumns(model, workbook);
@@ -436,10 +559,16 @@ export async function editSpreadsheet(
     evaluated(model);
     for (const [file, text] of Object.entries(next))
       if (Buffer.byteLength(text!) > sheetLimit) throw tooLarge(file);
-    if (version(next) !== base)
+    const revision = version(next);
+    if (revision !== now) {
       await commit(dir, project, root, workbook.manifest.artifactId, kind, before, next);
+      if (ops.every(({ op }) => op === "set")) remember(now, revision, headers, touched);
+    }
     return {
-      revision: version(next),
+      revision,
+      ...(since?.rows.length && {
+        others: "Someone changed other rows after the revision you sent. Their changes are kept. Read the sheet again before you mention a total or another value.",
+      }),
       title: workbook.manifest.title,
       cells: touched.map(({ s, row, column }) => ({
         sheet: workbook.manifest.sheets[s].name,
@@ -461,7 +590,7 @@ export async function resizeSpreadsheetColumn(
 ) {
   const dir = await spreadsheetFolder(root, key);
   return serialize(dir, manifestName, async () => {
-    const { manifest, files } = await load(dir);
+    const { manifest, files, sheets } = await load(dir);
     const previous = version(files);
     const info = manifest.sheets[sheetIndex(manifest, sheet)];
     const { width: current, ...rest } = info.columns?.[column] ?? {};
@@ -472,6 +601,7 @@ export async function resizeSpreadsheetColumn(
     if (!Object.keys(columns).length) delete info.columns;
     const next = { ...files, [manifestName]: serializeManifest(manifest) };
     await commit(dir, project, root, manifest.artifactId, "text", files, next);
+    remember(previous, version(next), headersOf(sheets), []);
     return { revision: version(next), previous };
   });
 }
@@ -746,16 +876,61 @@ export async function listSpreadsheets(root: string) {
   return items;
 }
 
+const sheetKey = (title: string, suffix: string) =>
+  (title
+    .toLowerCase()
+    .slice(0, 44)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "spreadsheet") +
+  "-" +
+  suffix;
+export type NewSheet = { name: string; rows: (string | null)[][]; formats?: Record<string, string> };
+// The files of a complete workbook. A formula that doesn't parse refuses all of it.
+export function newWorkbook(title: string, sheets: NewSheet[]) {
+  const artifactId = randomUUID();
+  const files: Files = Object.fromEntries(sheets.map((_, i) => [`sheet${i + 1}.jsonl`, ""]));
+  files[manifestName] = serializeManifest({
+    artifactId,
+    title,
+    sheets: sheets.map(({ name, formats = {} }, i) => ({
+      name,
+      file: `sheet${i + 1}.jsonl`,
+      ...(Object.keys(formats).length && {
+        columns: Object.fromEntries(Object.entries(formats).map(([column, format]) => [column, { format }])),
+      }),
+    })),
+  });
+  const made = workbook(files);
+  apply(made, build(made), sheets.map(({ name, rows }) => ({ op: "set", sheet: name, cell: "A1", values: rows })));
+  made.manifest.sheets.forEach(({ file }, s) => {
+    files[file] = serializeSheet(made.sheets[s]);
+    if (Buffer.byteLength(files[file]) > sheetLimit) throw tooLarge(file);
+  });
+  return { artifactId, files };
+}
+export async function createSpreadsheet(
+  root: string,
+  project: string,
+  suffix: string,
+  { title, owner, sheets }: { title: string; owner: string; sheets: NewSheet[] },
+) {
+  const { artifactId, files } = newWorkbook(title, sheets);
+  const key = sheetKey(title, suffix);
+  const dir = join(await spreadsheetRoot(root, true), key);
+  await mkdir(dir);
+  try {
+    await commit(dir, project, root, artifactId, "agent", {}, files, undefined, { owner });
+  } catch (error) {
+    await rmdir(dir).catch(() => {});
+    throw error;
+  }
+  return { key, revision: version(files) };
+}
+
 // A new spreadsheet from a brief: one empty sheet. Its history starts here, because that is
 // where the chat that made it is saved: on this computer, never in the workspace.
 export async function initializeSpreadsheet(root: string, title: string, project = root, owner?: string) {
-  const prefix =
-    title
-      .toLowerCase()
-      .slice(0, 44)
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "spreadsheet";
-  const key = prefix + "-" + randomUUID().slice(0, 8);
+  const key = sheetKey(title, randomUUID().slice(0, 8));
   await mkdir(join(await spreadsheetRoot(root, true), key));
   const dir = await spreadsheetFolder(root, key);
   const artifactId = randomUUID();

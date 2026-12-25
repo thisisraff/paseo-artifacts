@@ -3,8 +3,11 @@ import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
-import { chromium } from "playwright-core";
+import { dataBridge } from "../client/board-data";
 import { contained, interactiveDocument, leftMessage } from "../client/frame";
+import { validateBoard } from "../server/board";
+// @ts-expect-error -- The QA scripts are plain JavaScript.
+import { launchChrome } from "../scripts/chrome.mjs";
 import { checkApp } from "../server/app";
 import { appRuntime } from "../server/app-runtime";
 import { appPage } from "../shared/app-runtime";
@@ -17,18 +20,19 @@ const paseo = `<!doctype html><meta http-equiv="Content-Security-Policy" content
   addEventListener("load", () => send({ type: "ready", token: TOKEN }));
 })()</script>`;
 
-type Log = { heard: string[]; requests: string[]; packets: number };
+type Log = { heard: string[]; stills: string[]; sizes: unknown[]; requests: string[]; packets: number };
 
 async function lab(t: TestContext) {
-  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+  const browser = await launchChrome().catch((error: Error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
   });
   if (!browser) return void t.skip("needs Google Chrome");
   t.after(() => browser.close());
-  // Runs a page as the preview does, and for a while after `until` is heard.
+  // Runs a page as the preview does, and for a while after `until` is heard. "still 0" is the
+  // first still, "still 1" the one after data reply 1. Each of `replies` is sent once, after its key.
   // Listeners measure what leaves; the page isn't asked.
-  return async function run(script: string, until: string, reply?: object, app?: (setup: string) => Promise<string>): Promise<Log> {
+  return async function run(script: string, until: string, replies: Record<string, object> = {}, app?: (setup: string) => Promise<string>): Promise<Log> {
     const requests: string[] = [];
     let packets = 0;
     const server = createServer((request, response) => {
@@ -45,7 +49,7 @@ async function lab(t: TestContext) {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     await new Promise<void>((done) => udp.bind(0, "127.0.0.1", done));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-    const setup = `const url=${JSON.stringify(url)}, say=(x)=>parent.postMessage("page: "+x,"*");
+    const setup = `const url=${JSON.stringify(url)}, say=(host=>x=>host.postMessage("page: "+x,"*"))(parent);
       const peer=\`const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udp.address().port}"}]});
         p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))\`;
       const calls="<script>"+peer+"</"+"script>";`;
@@ -53,10 +57,11 @@ async function lab(t: TestContext) {
     const page = await browser.newPage();
     try {
       await page.goto(url + "host");
-      const heard = await page.evaluate<string[]>(`new Promise((done) => {
-        const frame = document.createElement("iframe"), heard = [];
+      const seen = await page.evaluate<Pick<Log, "heard" | "stills" | "sizes">>(`new Promise((done) => {
+        const frame = document.createElement("iframe"), heard = [], stills = [], sizes = [];
+        const replies = ${JSON.stringify(replies)};
         let ending;
-        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done(heard), ms); };
+        const end = (ms) => { clearTimeout(ending); ending = setTimeout(() => done({ heard, stills, sizes }), ms); };
         end(15000);
         frame.sandbox = "allow-scripts";
         addEventListener("message", ({ source, data }) => {
@@ -64,14 +69,17 @@ async function lab(t: TestContext) {
           const own = data?.__paseoHtmlFrame;
           if (own) heard.push([own.type, own.token ?? own.message].join(" "));
           else if (typeof data === "string") heard.push(data);
+          else if (data?.type === "artifact-poster") { stills.push(data.html); sizes.push(data.width, data.height); }
           else if (/^app-/.test(data?.type)) heard.push([data.type, data.message].join(" ").trim());
-          if (heard.at(-1) === ${JSON.stringify(until)}) end(600);
-          if (own?.type === "ready" && ${!!reply}) source.postMessage(${JSON.stringify(reply)}, "*");
+          const last = data?.type === "artifact-poster" ? "still " + data.seen : heard.at(-1);
+          if (last === ${JSON.stringify(until)}) end(600);
+          if (replies[last]) source.postMessage(replies[last], "*");
+          delete replies[last];
         });
-        frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(html, "one")))};
+        frame.srcdoc = ${JSON.stringify(paseo + contained(interactiveDocument(dataBridge + html, "one")))};
         document.body.append(frame);
       })`);
-      return { heard, requests, packets };
+      return { ...seen, requests, packets };
     } finally {
       await page.close();
       server.closeAllConnections();
@@ -211,6 +219,33 @@ test("a live board that navigates itself is stopped before a request or a call l
   }
 });
 
+for (const [name, code] of Object.entries({
+  location: `location.href=page`,
+  link: `const a=document.createElement("a");a.href=page;document.body.append(a);a.click()`,
+  "window.open": `open(page,"_self")`,
+}))
+  test(`a live board can't replace its guarded document through a javascript: URL: ${name}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { heard } = await run(`
+      const page="javascript:'replaced'";
+      addEventListener("load",()=>setTimeout(()=>{
+        setTimeout(()=>say(document.querySelector("h1")?.textContent+" "+document.body.textContent.startsWith("replaced")),300);
+        say("leaving");${code}},50))`, "page: leaving");
+    assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: leaving", "page: Board false"]);
+  });
+
+test("inline event handlers still work in a live board", async (t) => {
+  const run = await lab(t);
+  if (!run) return;
+  const { heard } = await run(`
+    document.body.insertAdjacentHTML("beforeend",'<button onclick="say(\\'markup\\')"></button>');
+    const b=document.querySelector("button");b.click();
+    b.setAttribute("onclick","say('attribute')");b.click();
+    say("done")`, "page: done");
+  assert.deepEqual(heard.filter((x) => x.startsWith("page")), ["page: markup", "page: attribute", "page: done"]);
+});
+
 test("a blocked link says it failed once it is in the page, as in a browser", async (t) => {
   const run = await lab(t);
   if (!run) return;
@@ -223,6 +258,20 @@ test("a blocked link says it failed once it is in the page, as in a browser", as
   assert.deepEqual(heard.filter((x) => x.startsWith("page:")), ["page: late", "page: done"]);
   assert.deepEqual(requests, []);
 });
+
+for (const [name, code] of Object.entries({
+  markup: `document.body.insertAdjacentHTML("beforeend","<"+tag+' href="'+url+'x" src="'+url+'x">')`,
+  created: `const e=document.createElement(tag);for(const name of ["href","src"])e.setAttribute(name,url+"x");document.body.append(e)`,
+}))
+  test(`a board that tried to make blocked elements still gets a valid still: ${name}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { stills } = await run(`document.querySelector("h1").setAttribute("data-art-id","title");
+      for(const tag of ["link","iframe","frame","object","embed","fencedframe"]){${code}}`, "still 0");
+    assert.equal(stills.length, 1);
+    assert.match(stills[0], /Board/);
+    assert.doesNotThrow(() => validateBoard(stills[0]));
+  });
 
 test("a live board can't claim to be ready before it has loaded", async (t) => {
   const run = await lab(t);
@@ -247,13 +296,46 @@ test("messages and script errors pass through the shell, and ordinary page code 
     const s=document.createElement("script");s.textContent="say('added')";document.body.append(s);
     const w=new Worker(URL.createObjectURL(new Blob(["postMessage(1)"])));w.onmessage=()=>say("worker");
     say("</"+"script>");
-    setTimeout(()=>{throw Error("broken")},300)`, "error Uncaught Error: broken", { hello: 1 });
+    setTimeout(()=>{throw Error("broken")},300)`, "error Uncaught Error: broken", { "ready secret": { hello: 1 } });
   for (const line of [
     "page: 2 3 true http://www.w3.org/2000/svg", "page: added", "page: worker", "page: </script>",
     'page: got {"hello":1}', "error Uncaught Error: broken", "ready secret",
   ]) assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
   assert.ok(!heard.includes(leftMessage));
 });
+
+// A page may declare any of these at top level, which hides the browser's own from later scripts.
+const names = ["performance", "parent", "setTimeout", "clearTimeout", "addEventListener", "removeEventListener",
+  "Math", "Number", "Array", "innerWidth", "innerHeight", "Event", "TypeError", "JSON", "Promise", "Error"];
+for (const [title, code] of Object.entries({
+  "const performance": "const performance=[1];",
+  "const parent": "const parent=[1];",
+  "const JSON": "const JSON=[1];",
+  "const Promise": "const Promise=[1];",
+  "const Error": "const Error=()=>{};",
+  "const for every name": `const ${names.map((name) => `${name}=[1]`).join()};`,
+  "var for every name": `var ${names.map((name) => `${name}=[1]`).join()};`,
+}))
+  test(`a board keeps running and gets its data and stills when it declares ${title}`, async (t) => {
+    const run = await lab(t);
+    if (!run) return;
+    const { heard, stills, sizes } = await run(`</script><script>${code}
+      requestAnimationFrame(()=>say("frame"));
+      const l=document.createElement("link");l.onerror=()=>say("link");document.body.append(l);
+      try{customElements.define("x-l",class extends HTMLElement{},{extends:"link"})}catch(e){say(e.message)}
+      boardData.get("a").then(value=>say("value "+value),e=>say("lost "+e.message));
+      boardData.set("a",[1]).then(()=>say("saved"),e=>say("refused "+e.message));`,
+      "still 2", {
+        "still 0": { type: "artifact-data", id: 1, value: "7" },
+        "page: value 7": { type: "artifact-data", id: 2, error: "no" },
+      });
+    assert.deepEqual(heard.filter((x) => x.startsWith("error")), []);
+    for (const line of ["page: frame", "page: link", "page: Not available in a live board", "page: value 7", "page: refused no"])
+      assert.ok(heard.includes(line), `${line} in ${heard.join()}`);
+    assert.equal(stills.length, 2);
+    for (const still of stills) assert.match(still, /Board/);
+    assert.deepEqual(sizes, [300, 150, 300, 150]);
+  });
 
 test("an App runs and answers in the shell, and nothing it draws or does gets out", async (t) => {
   const run = await lab(t);
@@ -269,7 +351,7 @@ test("an App runs and answers in the shell, and nothing it draws or does gets ou
     return appPage(appRuntime().text, code);
   };
   const [drawn, left, styled] = await Promise.all([
-    run("", "page: Ferries 16px 0 0 undefined refused", { type: "app-ping" }, app(
+    run("", "page: Ferries 16px 0 0 undefined refused", { "ready secret": { type: "app-ping" } }, app(
       `<link rel="prerender" href={url} /><link rel="preconnect" href={url} /><img src={url} />
        <iframe srcDoc={calls} /><object data="about:blank" /><embed src="about:blank" />
        <div dangerouslySetInnerHTML={{ __html: '<link rel="prerender" href="' + url + '"><iframe srcdoc="' + calls + '"></iframe>' }} />`,
@@ -280,9 +362,9 @@ test("an App runs and answers in the shell, and nothing it draws or does gets ou
           window.length, typeof RTCPeerConnection, sent].join(" "));
       }, 500)`,
     )),
-    run("", leftMessage, undefined, app("", `setTimeout(() => { location.href = url + "left"; }, 100)`)),
+    run("", leftMessage, {}, app("", `setTimeout(() => { location.href = url + "left"; }, 100)`)),
     // React waits for these before it draws anything.
-    run("", "page: drew", undefined, app(
+    run("", "page: drew", {}, app(
       `<link rel="stylesheet" precedence="default" href={url + "a.css"} /><link rel="stylesheet" precedence="high" href={url + "b.css"} />`,
       `say("drew")`,
     )),

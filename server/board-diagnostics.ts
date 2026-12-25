@@ -184,7 +184,7 @@ function gridHeight(s: Style, cells: Cell[]) {
 }
 
 // Estimate pixel constraints. Ignore wrapping, transforms, dynamic content and font metrics.
-function measure(html: string, size: Size) {
+function measure(html: string, size: Size, tools: string) {
   const doc = parse(html);
   const style = styles(doc);
   let width = 0,
@@ -278,7 +278,7 @@ function measure(html: string, size: Size) {
   if (height > size.height)
     warnings.push(
       `Possible vertical overflow. Content reaches about ${Math.ceil(height)}px against a board height of ${size.height}px (${Math.ceil(height - size.height)}px over). ` +
-        "Check the last row and footer now. If clipped, fix fit before styling. Use paseo_artifacts_read with find, then paseo_artifacts_patch with a small exact CSS change. " +
+        "Check the last row and footer now. If clipped, fix fit before styling. Use " + tools + " with a small exact CSS change. " +
         "Save space across repeated rows and gaps. Keep all content visible. On no match, read the current rule again. Verify the saved result before replying.",
     );
   if (width > size.width)
@@ -290,10 +290,11 @@ function measure(html: string, size: Size) {
   return warnings;
 }
 
-export function boardWarnings(html: string, size: Size): string[] {
+// `tools` names what the chat that gets the warnings can repair it with.
+export function boardWarnings(html: string, size: Size, tools = "paseo_artifacts_read with find, then paseo_artifacts_patch"): string[] {
   // Diagnostics must never turn a committed write into a failed tool call.
   try {
-    return measure(html, size);
+    return measure(html, size, tools);
   } catch {
     return [];
   }

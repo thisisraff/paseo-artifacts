@@ -109,6 +109,7 @@ test("Library RPC reports unsupported storage without dropping readable archives
   await writeFile(first.marker, JSON.stringify({ ...await json(first.marker), version: 2 }));
   let list!: () => Promise<unknown>;
   register({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { automatic: true } }) }),
     addHook: () => () => {},
     handle(contract: { name: string }, handler: (args: unknown) => Promise<unknown>) {
       if (contract.name === listArchived.name) list = () => handler({ includeWarnings: true });

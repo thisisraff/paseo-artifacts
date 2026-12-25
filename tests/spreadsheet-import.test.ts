@@ -158,7 +158,7 @@ async function invoke(root: string, path: string) {
   const tool = spreadsheetTools.find((t) => t.name === "paseo_artifacts_import_spreadsheet");
   assert.ok(tool, "Import tool is registered");
   const context = {
-    agent: { workspaceId: "test" },
+    agent: { id: "chat", workspaceId: "test" },
     paseo: {
       workspaces: {
         ref: (id: string) => {
@@ -588,8 +588,11 @@ test("a chat owns the sheet it imports; a file a person imports and an older she
   const imported = await tool.execute({ path: "fares.csv" } as never, as("maker"));
   const { key, revision } = JSON.parse(imported.text!);
   assert.equal(await owner(key), "maker");
+  const look = (key: string) => spreadsheetTools[0].execute({ key } as never, as("helper"));
   const change = (key: string, base: string) =>
     edit.execute(edit.input.parse({ key, base, ops: [{ op: "set", sheet: "Sheet1", cell: "B2", values: [[14]] }] }) as never, as("helper"));
+  assert.match((await change(key, revision)).text!, /^read-first/, "another chat has to read it first");
+  await look(key);
   const changed = await change(key, revision);
   assert.equal(changed.isError, undefined, changed.text);
   assert.equal(await owner(key), "maker");
@@ -606,6 +609,7 @@ test("a chat owns the sheet it imports; a file a person imports and an older she
   const before = [await readFile(log, "utf8"), await readFile(manifest, "utf8")];
   await viewSpreadsheet(root, project, mine, undefined, 1, 10);
   assert.deepEqual([await readFile(log, "utf8"), await readFile(manifest, "utf8")], before);
+  await look(mine);
   assert.equal((await change(mine, base)).isError, undefined);
   assert.equal(await owner(mine), undefined, "editing a sheet doesn't claim it");
 

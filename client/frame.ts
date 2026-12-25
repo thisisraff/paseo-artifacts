@@ -1,3 +1,4 @@
+import { guard } from "../shared/guard";
 import { captureMessage, posterLimit } from "../shared/poster";
 type Frame = { phase: "loading" | "loaded" | "retrying" | "failed"; attempt: number };
 type FrameEvent = { type: "timeout" | "startup" | "error" | "loaded" | "retry"; attempt: number };
@@ -31,28 +32,6 @@ export function takeSnapshot(instance: string) {
   return Object.assign(receive, { due: (seen: number) => taken !== seen });
 }
 
-// HtmlFrame installs its sandbox, CSP and host bootstrap before this string.
-// Its connect-src doesn't govern ICE. Lock down the page's global before any
-// saved script runs, including vendor aliases and newly exposed RTC interfaces.
-// Block direct child handles too. The opaque sandbox and frame-src policy still
-// matter for indexed/named frames. This is not a network security boundary.
-const guard = `<script>(() => {
-  const lock = (object, key, value) => Object.defineProperty(object, key, {
-    value, writable: false, configurable: false
-  });
-  const names = new Set(["RTCPeerConnection","webkitRTCPeerConnection","mozRTCPeerConnection",
-    "RTCDataChannel","RTCRtpSender","RTCRtpReceiver","RTCIceTransport","RTCSessionDescription"]);
-  for (const key of Object.getOwnPropertyNames(globalThis)) {
-    if (/^(?:webkit|moz|ms)?RTC/.test(key)) names.add(key);
-  }
-  for (const key of names) lock(globalThis, key, undefined);
-  for (const type of ["HTMLIFrameElement","HTMLFrameElement","HTMLObjectElement"]) {
-    const proto = globalThis[type]?.prototype;
-    if (!proto) continue;
-    for (const key of ["contentWindow","contentDocument"]) lock(proto, key, null);
-  }
-})();</script>`;
-
 // Paseo's policy doesn't cover link hints (prerender, preconnect, dns-prefetch), and a child
 // frame has its own, unlocked WebRTC. So no link, or element that can hold a frame, can be made in a
 // live board. They have no use here: the policy blocks stylesheets, icons, plugins and framed pages.
@@ -65,6 +44,7 @@ const elements = `<script>(() => {
     value, writable: false, configurable: false
   });
   const { apply } = Reflect;
+  const { Event, TypeError } = globalThis;
   const pattern = (regexp) => {
     for (const key of ["exec","flags"]) lock(regexp, key, regexp[key]);
     return regexp;
@@ -196,7 +176,10 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
     document.currentScript.remove();
   })()</script>`
     : "";
+  // The page may declare its own performance or parent, so every global used later is captured now.
   const capture = `<script>(() => {
+    const {performance,parent,setTimeout,clearTimeout,addEventListener,removeEventListener,Math,Number,Array}=window;
+    const [width,height]=["innerWidth","innerHeight"].map(key=>Object.getOwnPropertyDescriptor(window,key).get.bind(window));
     const send=parent.postMessage.bind(parent);
     const frame=requestAnimationFrame.bind(window);
     let changed=0, until=0, seen=0, loaded=false, timer=0;
@@ -246,7 +229,7 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       observer.disconnect();
       for(const type of ["pointerdown","keydown"])removeEventListener(type,press,true);
       const root=document.documentElement.cloneNode(true);
-      for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,template,noscript")) node.remove();
+      for(const node of root.querySelectorAll("script,meta,link,base,iframe,object,embed,param,template,noscript")) node.remove();
       for(const node of root.querySelectorAll("*")){
         for(const a of Array.from(node.attributes)){
           if(/^(on|autofocus|srcdoc|contenteditable)/i.test(a.name)) node.removeAttribute(a.name);
@@ -254,8 +237,9 @@ export function interactiveDocument(html: string, instance?: string, exitKey?: s
       }
       for(const input of root.querySelectorAll("input")){input.removeAttribute("value");input.toggleAttribute("checked",input.checked)}
       for(const input of root.querySelectorAll("textarea"))input.textContent="";
-      const html=root.outerHTML;
-      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:innerWidth,height:innerHeight,html:html.length<=${posterLimit}?html:""},"*");
+      // Imported pictures go back to their names. A still keeps those, not the bytes.
+      const html=root.outerHTML.replace(/data:image\\/[a-z]+;artifact=([0-9a-f]{64}\\.[a-z]+);base64,[A-Za-z0-9+/=]+/g,"artifact-image:$1");
+      send({type:"artifact-poster",instance:${JSON.stringify(instance)},seen,width:width(),height:height(),html:html.length<=${posterLimit}?html:""},"*");
     }
   })();</script>`;
   return guard + elements + escape + capture + html;

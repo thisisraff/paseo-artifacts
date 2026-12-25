@@ -5,10 +5,15 @@ import { registerLibrary } from "./server/library-rpc";
 import { registerAppRuntime } from "./server/app-runtime";
 import { listGallery } from "./shared/gallery";
 import { browse, archiveCards } from "./server/gallery-marks";
+import { imagePart } from "./server/images";
+import { readImage } from "./shared/images";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
 import { registerBoardData } from "./server/board-data";
-import { registerCreation } from "./server/creation";
+import { registerCreation, type Job, type Jobs } from "./server/creation";
+import { withSubmissionTools } from "./server/submission";
+import { consent } from "./server/consent";
+import { creating } from "./shared/settings";
 import { registerSpreadsheets, withSpreadsheetTools } from "./server/spreadsheet-tools";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { operations } from "./server/formats";
@@ -37,6 +42,8 @@ export default function contribute(server: PluginServerContext) {
       items.push(...(await operations[format].list(workspace.directory)));
     return items;
   });
+  // The name is the picture's own hash, so only someone who has a page with it can ask for it.
+  server.handle(readImage, ({ image, offset }) => imagePart(image, offset));
   server.handle(viewBoard, async ({ workspaceId, key, index }, { paseo }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
@@ -44,7 +51,10 @@ export default function contribute(server: PluginServerContext) {
     return readBoard(workspace.directory, key, index);
   });
   registerBoardData(server);
-  const dispose = registerCreation(withSpreadsheetTools(server));
+  const active = new Map<string, Job>();
+  const jobs: Jobs = new Map();
+  const permission = consent(server.registerSettings(creating));
+  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server, permission, active), permission, active, jobs), active, jobs);
   registerSpreadsheets(server);
   const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
     // Paseo 0.22 sends null for a workspace without a project, which the 0.21 types don't have.
