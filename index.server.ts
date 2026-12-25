@@ -51,7 +51,7 @@ export default function contribute(server: PluginServerContext) {
   const active = new Map<string, Job>();
   const jobs: Jobs = new Map();
   const permission = consent(server.registerSettings(creating));
-  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server), permission, active, jobs), active, jobs);
+  const dispose = registerCreation(withSubmissionTools(withSpreadsheetTools(server, permission, active), permission, active, jobs), active, jobs);
   registerSpreadsheets(server);
   const off = server.addHook("workspace.archive.after", async ({ workspace }) => {
     // Paseo 0.22 sends null for a workspace without a project, which the 0.21 types don't have.

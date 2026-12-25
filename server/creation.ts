@@ -865,9 +865,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           advice: canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
         };
         const page = { part: "screen " + id, content: html };
+        // Throws on an unknown element, and that reply shows no notes or order.
+        const range = element ? elementRange(html, element) : undefined;
         if (kind) await saw(sawOrder, { part: "notes " + id, content: board.notes ?? "" });
-        if (element) {
-          const { startOffset, endOffset } = elementRange(html, element);
+        if (range) {
+          const { startOffset, endOffset } = range;
           await saw({ ...page, ranges: [[startOffset, endOffset]] });
           return {
             text: JSON.stringify({ ...info, outerHTML: html.slice(startOffset, endOffset) }),

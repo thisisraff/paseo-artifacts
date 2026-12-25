@@ -23,9 +23,11 @@ import {
   spreadsheetOp,
   undoSheet,
 } from "../shared/spreadsheet";
+import type { Consent } from "./consent";
+import type { Job } from "./creation";
 import { opensHint, summaryField, withSummary } from "./change-summary";
 import { guarded, noteRead, readFirst } from "./guarded";
-import { importSpreadsheet } from "./spreadsheet-import";
+import { readImport, saveImport } from "./spreadsheet-import";
 import { artifactsFolder, ChangedDesign } from "./files";
 import { InvalidChanges } from "./store";
 import { adapters, inspectName, reviseName } from "./submission-formats";
@@ -124,7 +126,7 @@ const readTool = defineAgentTool({
     }
   },
 });
-const editTool = defineAgentTool({
+const editTool = (active?: ReadonlyMap<string, Job>) => defineAgentTool({
   name: editName,
   description:
     `For a brief or Ask that names this tool. Otherwise use ${reviseName}. ` +
@@ -152,6 +154,8 @@ const editTool = defineAgentTool({
       const result = await guarded(agent.id, { root, project }, "spreadsheet", key, base, ops, () =>
         withSummary(summary, () => editSpreadsheet(root, project, key, base, ops, "revision", title)),
       );
+      const job = active?.get(agent.id);
+      if (job?.format === "spreadsheet" && job.key === key && job.workspaceId === agent.workspaceId) job.published = true;
       // Only a new sheet takes a title. Say so, so the agent doesn't report a rename.
       const kept = title && title !== result.title ? `\nTitle unchanged: this sheet is already named ${JSON.stringify(result.title)}.` : "";
       return { text: JSON.stringify({ ...result, open: opensHint(result.title) }) + kept };
@@ -178,7 +182,7 @@ const exportTool = defineAgentTool({
   },
 });
 export const importName = "paseo_artifacts_import_spreadsheet";
-const importTool = defineAgentTool({
+const importTool = (consent?: Consent) => defineAgentTool({
   name: importName,
   description:
     "Import a workspace .csv or .xlsx as a new independent Artifacts spreadsheet. " +
@@ -187,7 +191,10 @@ const importTool = defineAgentTool({
   async execute({ path }, { agent, paseo, signal }) {
     try {
       const { root, project } = await workspace(paseo, agent.workspaceId);
-      const result = await importSpreadsheet(root, project, path, signal, agent.id);
+      const file = await readImport(root, path, signal);
+      const ask = await consent?.ask(path, file.title, importName, { agent, paseo });
+      if (ask) return { text: JSON.stringify({ status: "needs-approval", next: ask }) };
+      const result = await saveImport(root, project, file, signal, agent.id);
       // A chat opened before a plugin reload may lack read and edit. Reloading now would
       // interrupt this turn, so it reloads after the turn ends.
       if (sheetSessions.get(agent.id) !== true) reloadAfterTurn.add(agent.id);
@@ -197,7 +204,9 @@ const importTool = defineAgentTool({
     }
   },
 });
-export const spreadsheetTools = [readTool, editTool, exportTool, importTool];
+const toolsFor = (consent?: Consent, active?: ReadonlyMap<string, Job>) =>
+  [readTool, editTool(active), exportTool, importTool(consent)];
+export const spreadsheetTools = toolsFor();
 
 // Whether each open session got the read and edit tools. Every chat opened by this build does;
 // a chat opened before a plugin reload or upgrade is unknown and gets at most one extra reload.
@@ -331,12 +340,17 @@ type Open = (
   payload: { request: PluginSessionOpenRequest },
   context: PluginHookContext,
 ) => Promise<PluginHookResult<"agent.open.before">>;
-export function withSpreadsheetTools(server: PluginServerContext): PluginServerContext {
+export function withSpreadsheetTools(
+  server: PluginServerContext,
+  consent?: Consent,
+  active?: ReadonlyMap<string, Job>,
+): PluginServerContext {
+  const all = toolsFor(consent, active);
   const addHook = (name: string, handler: Open) =>
     server.addHook(
       name as "agent.open.before",
       name === "agent.open.before"
-        ? async (payload, context) => offer(payload.request, await handler(payload, context))
+        ? async (payload, context) => offer(payload.request, await handler(payload, context), all)
         : name === "agent.turn.after"
           ? async (payload, context) => {
               try {
@@ -357,6 +371,7 @@ const latest = z.object({ format: z.string().optional(), key: z.string(), card: 
 async function offer(
   request: PluginSessionOpenRequest,
   result: PluginHookResult<"agent.open.before">,
+  all: typeof spreadsheetTools,
 ) {
   if (request.purpose !== "interactive" || request.background || !request.capabilities.tools || !request.cwd)
     return result;
@@ -368,7 +383,7 @@ async function offer(
   // Offer every tool even before the first sheet: the SDK attaches tools only when a chat opens,
   // and a sheet can arrive later from the Import button or another chat.
   const tools = request.workspaceId
-    ? spreadsheetTools.filter((t) => !request.capabilities.disabledTools.includes(t.name))
+    ? all.filter((t) => !request.capabilities.disabledTools.includes(t.name))
     : [];
   sheetSessions.set(request.agentId, true);
   reloadAfterTurn.delete(request.agentId);

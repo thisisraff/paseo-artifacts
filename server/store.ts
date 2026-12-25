@@ -146,7 +146,7 @@ export function reviseDesign(
         failed.add(id);
         problems.push({ code, change: index + 1, screen: id, problem, fix });
       };
-      if (change.op !== "move" && existing.has(id)) changed ??= { change: index + 1, screen: id };
+      if (existing.has(id)) changed ??= { change: index + 1, screen: id };
       let board = boards.find((item) => item.id === id);
       if (change.op === "screen") {
         const { op: _, html, ...details } = change;

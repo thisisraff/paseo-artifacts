@@ -12,7 +12,7 @@ import type { preview } from "./store";
 // Pictures of saved screens for the agent to look at. An agent can only see a file in its workspace,
 // so they go in one folder that Git ignores and nothing else in Artifacts reads.
 const folder = ".previews";
-const kept = 12; // for each artifact
+const kept = 12; // for each artifact, or every one of the checked revision
 export const mostScreens = 6; // in one call
 
 type Board = Awaited<ReturnType<typeof preview>>["boards"][number];
@@ -36,20 +36,21 @@ function values(html: string, controls: Controls | null) {
 
 // Short, because an agent copies the name by hand and gets a long one wrong.
 const short = (...of: string[]) => createHash("sha256").update(JSON.stringify(of)).digest("hex").slice(0, 6);
+const picture = (key: string, revision: string, screen: string) => `${short(key)}-${short(key, revision, screen)}.png`;
 const pictures = async (dir: string, key: string) =>
   (await readdir(dir)).filter((name) => name.startsWith(short(key) + "-") && name.endsWith(".png"));
 export async function forgetPreviews(root: string, key: string) {
   const dir = await artifactRoot(root, folder).catch(() => undefined);
   if (dir) for (const name of await pictures(dir, key)) await unlink(join(dir, name));
 }
-async function keep(root: string, key: string, revision: string, drawn: { screen: string; png: Buffer }[]) {
+async function keep(root: string, key: string, { revision, boards }: { revision: string; boards: Board[] }, drawn: { screen: string; png: Buffer }[]) {
   const dir = await artifactRoot(root, folder, true);
   await writeFile(join(dir, ".gitignore"), "*\n", { flag: "wx" }).catch((error) => {
     if (error.code !== "EEXIST") throw error;
   });
   const names = new Map<string, string>();
   for (const { screen, png } of drawn) {
-    const name = `${short(key)}-${short(key, revision, screen)}.png`;
+    const name = picture(key, revision, screen);
     const temp = join(dir, ".tmp-" + randomUUID());
     try {
       await writeFile(temp, png, { flag: "wx" });
@@ -60,9 +61,12 @@ async function keep(root: string, key: string, revision: string, drawn: { screen
     }
     names.set(screen, join(root, artifactsFolder, folder, name));
   }
+  // A long deck is checked in several calls, so the pictures from the earlier ones have to stay.
+  const checking = new Set(boards.map(({ id }) => picture(key, revision, id)));
   const own = await pictures(dir, key);
   const dated = await Promise.all(own.map(async (name) => ({ name, at: (await stat(join(dir, name))).mtimeMs })));
-  for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept)) await unlink(join(dir, name)).catch(() => {});
+  for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept))
+    if (!checking.has(name)) await unlink(join(dir, name)).catch(() => {});
   return names;
 }
 
@@ -70,16 +74,18 @@ async function keep(root: string, key: string, revision: string, drawn: { screen
 export async function drawScreens(
   root: string,
   key: string,
-  { revision, controls }: { revision: string; controls: Controls | null },
+  design: { revision: string; controls: Controls | null; boards: Board[] },
   boards: Board[],
   current: () => Promise<boolean>,
   signal?: AbortSignal,
 ): Promise<{ checked: Checked[] } | { unavailable: string } | { stale: true }> {
+  const { revision, controls } = design;
   const sheets: Sheet[] = await Promise.all(
     boards.map(async ({ html, mode, width, height }) => {
       const live = mode === "interactive";
       const page = await embedImages(html!);
-      return { html: live ? guard + page : page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
+      // The viewer's frame puts a doctype first too. Without it the guard, or a page that has none, means quirks mode.
+      return { html: "<!doctype html>" + (live ? guard : "") + page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
     }),
   );
   let drawn;
@@ -90,7 +96,7 @@ export async function drawScreens(
     return { unavailable: error instanceof NoBrowser ? error.message : "the browser didn’t work" };
   }
   if (!(await current())) return { stale: true };
-  const files = await keep(root, key, revision, drawn.flatMap((result, index) =>
+  const files = await keep(root, key, design, drawn.flatMap((result, index) =>
     "png" in result ? [{ screen: boards[index].id, png: result.png }] : []));
   return {
     checked: drawn.map((result, index) => {

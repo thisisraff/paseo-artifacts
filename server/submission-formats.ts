@@ -236,10 +236,11 @@ const design: Adapter = {
       const id = change.op === "screen" ? change.id : (change as { screen: string }).screen;
       const part = "screen " + id;
       const html = parts[part];
-      // A new screen replaces nothing. Neither does one that can't be read any more.
+      // A new screen replaces nothing. One whose HTML can't be read any more still has its notes.
+      const notes = parts["notes " + id] === undefined ? [] : [{ part: "notes " + id }];
+      if (change.op === "notes") return notes;
+      if (change.op === "screen") return [...(html === undefined ? [] : [{ part }]), ...(change.notes === undefined ? [] : notes)];
       if (html === undefined) return [];
-      if (change.op === "screen") return [{ part }, ...(change.notes === undefined ? [] : [{ part: "notes " + id }])];
-      if (change.op === "notes") return [{ part: "notes " + id }];
       const earlier = changes.slice(0, index).some((item) => "screen" in item && item.screen === id && item.op !== "notes" && item.op !== "move");
       if (change.op === "replace") return pieces(part, occurrences(html, change.find), earlier);
       if (change.op !== "element") return [];

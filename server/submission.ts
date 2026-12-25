@@ -25,7 +25,7 @@ import { ImageError, importImage, importName } from "./images";
 import { tellRemoved } from "./guidance";
 import { drawScreens, mostScreens } from "./previews";
 import { SheetHistoryError } from "./sheet-history";
-import { IncompleteFormula, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
+import { IncompleteFormula, newWorkbook, spreadsheetFolder, SpreadsheetError } from "./spreadsheet";
 import { touch } from "./spreadsheet-tools";
 import { NewerArtifacts } from "./storage-format";
 import { InvalidChanges, preview, sameArtwork, type DesignChange } from "./store";
@@ -145,6 +145,8 @@ async function requireValid(input: z.infer<typeof createInput>) {
   ];
   if (!problems.length) problems.push(...(await adapter.check(input)));
   if (problems.length) throw new InvalidChanges(problems);
+  // Refuses a formula that can't be read here, before the call can use up the user's yes.
+  if (input.format === "spreadsheet") newWorkbook(input.title!, input.sheets!);
 }
 const unchecked: Record<StoredFormat, string> = {
   design: `not checked, so not finished: the HTML follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Only if there’s no preview, tell the user that you haven’t seen it`,
@@ -274,7 +276,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
               throw reject("interrupted", "An earlier call with this request was interrupted and left an unusable folder.", "Send it again with a new request.");
             });
           const title = titleOf(input);
-          const ask = await consent.ask(title, createName, context);
+          const ask = await consent.ask(input.request, title, createName, context);
           if (ask) return { status: "needs-approval", next: ask };
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again with the same request if the user still wants it.");
@@ -313,9 +315,9 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           if (signal?.aborted)
             throw reject("cancelled", "The call was cancelled before anything was saved.", "Send it again if the user still wants it.");
           const revision = await base(at, type, key, input.revision);
-          // Work on the design of this chat's Ask is part of that Ask, whichever tool does it.
+          // Work on the design or sheet of this chat's brief or Ask is part of it, whichever tool does it.
           const asked = active.get(agent.id);
-          const own = type === "design" && asked?.key === key && asked.workspaceId === agent.workspaceId ? asked : undefined;
+          const own = type !== "document" && asked?.key === key && storedFormat(asked.format ?? "design") === type && asked.workspaceId === agent.workspaceId ? asked : undefined;
           const batch = own?.revising ? own.batch : batchOf(agent.id);
           let saved: string, others: string | undefined;
           try {
@@ -448,6 +450,8 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
             ({ code: "unreadable-screen", screen, problem: error!, fix: `Replace this screen with ${reviseName}.` })));
         const address = [at.root, artifact, revision].join("\n");
         const done = drawn.get(address) ?? new Set<string>();
+        drawn.set(address, done); // Before the drawing, so that calls at the same time share it.
+        if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const waiting = all.filter((screen) => !done.has(screen));
         const chosen = screens ?? (waiting.length ? waiting : all).slice(0, mostScreens);
         const result = await drawScreens(
@@ -463,8 +467,6 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         for (const { screen, status } of result.checked)
           if (status === "preview-checked") done.add(screen);
           else done.delete(screen);
-        drawn.set(address, done);
-        if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const notChecked = all.filter((screen) => !done.has(screen));
         const shown = result.checked.flatMap(({ image }) => image ?? []);
         return {

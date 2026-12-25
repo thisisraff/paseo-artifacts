@@ -2,6 +2,7 @@ import { z } from "zod";
 import { galleryItem, type Card } from "./gallery";
 import type { Hit } from "./gallery-search";
 import { fileTitle, type StoredFormat } from "./library";
+import type { readImage } from "./images";
 import type { PosterAddress } from "./poster";
 
 // What one computer's copy of Artifacts offers the others. A later format is added beside v1,
@@ -12,6 +13,8 @@ export type Entry = {
   open(workspaceId: string, type: StoredFormat, key: string): void;
   // A saved still, or nothing. The reader checks it.
   poster?(address: PosterAddress): Promise<unknown>;
+  // Part of an imported picture that a still names. Only its own computer has it.
+  image?(input: z.infer<typeof readImage.input>): Promise<unknown>;
 };
 const entry = z.object({
   v1: z.custom<Entry>((value) => {
