@@ -1,5 +1,5 @@
 import { askProblem, focusAttached } from "./ask-failure";
-import { attachedDesign, createPinSync, pinChange } from "./pin-sync";
+import { attachedDesign, attachedError, createPinSync, pinChange } from "./pin-sync";
 import { elementLabel } from "./element-label";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
@@ -222,6 +222,15 @@ export function useFeedback(
     setBusy(true);
     try {
       if (composer.attachments.some((a) => a.item.url.startsWith("paseo-artifacts://"))) {
+        // The chat's metadata holds one request, so preparing another would cancel the error's.
+        if (attachedError(key, composer)) {
+          tell({
+            kind: "problem",
+            title: "The chat holds an App’s error.",
+            detail: "Send it or remove it there, then Ask again.",
+          });
+          return;
+        }
         if (!held) {
           tell({
             kind: "problem",
