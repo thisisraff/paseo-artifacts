@@ -1,8 +1,9 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { BoardValidationError, ChangedDesign } from "../server/files";
 import { readArchive } from "../server/library";
 import { crashPoster, loadPoster, readStill, storePoster } from "../server/posters";
 import { formatSchema, inspectArchive } from "../shared/library";
@@ -144,6 +145,62 @@ test("an App whose source file is empty needs a fix in Quick look and the archiv
     assert.deepEqual([capture?.needsFix, capture?.width], [true, 1000], "with a still");
     assert.match(capture!.html, />One</);
   }
+});
+
+test("the phone keeps the last good still of an App whose source file is empty", async () => {
+  const { root, key, file } = await studio(app("One"));
+  await storePoster(root, key, "sales", sourceRevision(app("One")), shot("One"));
+  await writeFile(file, "");
+  const { interactive, capture } = await readBoard(root, key, 0);
+  assert.deepEqual([interactive, capture?.needsFix], [true, true]);
+  assert.match(capture!.html, />One</);
+});
+
+test("a full render repairs an App whose file is empty or gone, with every check still in place", async () => {
+  for (const damage of [(file: string) => writeFile(file, ""), unlink]) {
+    const { root, key, file, board } = await studio(app("One"));
+    const save = (source: string, base?: string) => publish(root, key, source, undefined, screen, base, root, undefined, "fix");
+    await damage(file);
+    const base = (await board()).sourceRevision!;
+    const now = () => readFile(file, "utf8").catch(() => null);
+    const damaged = await now();
+    await assert.rejects(save(app("Two")), ChangedDesign);
+    await assert.rejects(save(app("Two"), sourceRevision(app("One"))), ChangedDesign);
+    await assert.rejects(save("", base), BoardValidationError);
+    await assert.rejects(save(app("Two").replace("</h1>", ""), base), /Syntax error/);
+    await assert.rejects(save(app(`<img src="artifact-image:${"0".repeat(64)}.png" />`), base), /no imported picture/);
+    assert.equal(await now(), damaged);
+    await save(app("Two"), base);
+    assert.equal(await now(), app("Two"));
+    assert.equal((await board()).error, null);
+  }
+});
+
+test("a render never replaces an App file that is there but can't be read", async () => {
+  const large = "x".repeat(2_000_001);
+  const linked = async (file: string) => {
+    await writeFile(file + ".txt", app("Linked"));
+    await unlink(file);
+    await symlink(file + ".txt", file);
+  };
+  for (const [damage, content] of [[(file: string) => writeFile(file, large), large], [linked, app("Linked")]] as const) {
+    const { root, key, file, board } = await studio(app("One"));
+    await damage(file);
+    const { error, sourceRevision: base } = await board();
+    assert.match(error!, /sales\.tsx can’t be read/);
+    await assert.rejects(publish(root, key, app("Two"), undefined, screen, base), /sales\.tsx can’t be read/);
+    assert.ok((await readFile(file, "utf8")) === content);
+  }
+});
+
+test("an emptied HTML screen still refuses a render", async () => {
+  const root = await mkdtemp(join(home, "run-"));
+  const key = await initialize(root, "Page");
+  const page = { ...screen, id: "page", mode: "static" as const };
+  await publish(root, key, shot("One").html, "Page", page);
+  const { file } = (await preview(root, key)).boards[0];
+  await writeFile(join(root, "artifacts/designs", key, file), "");
+  await assert.rejects(publish(root, key, shot("Two").html, undefined, page, sourceRevision("")), ChangedDesign);
 });
 
 test("an App without a single data-art-id gets a still too", async () => {

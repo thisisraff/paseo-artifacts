@@ -264,17 +264,24 @@ export async function discardInitialized(root: string, key: string, project: str
 }
 
 const pagesOf = (boards: Artboard[], files: Files) => boards.flatMap(({ file }) => files[file] ?? []);
+const unreadable = (file: string) =>
+  `${file} can’t be read. It has to be a regular file of at most 2 MB that Paseo may read.`;
 async function checked(root: string, key: string) {
   const dir = await folder(root, key);
   const raw = await read(join(dir, "design.json"));
   const design = designFile.read(raw);
   const files: Files = { "design.json": raw };
+  // Files that are there but can't be read. Both these and missing ones are null in `files`.
+  const blocked = new Set<string>();
   await Promise.all(
     design.boards.map(async (b) => {
-      files[b.file] = await read(join(dir, b.file)).catch(() => null);
+      files[b.file] = await read(join(dir, b.file)).catch((error) => {
+        if (error.code !== "ENOENT") blocked.add(b.file);
+        return null;
+      });
     }),
   );
-  return { dir, design, files, revision: version(files) };
+  return { dir, design, files, blocked, revision: version(files) };
 }
 
 type Page = Awaited<ReturnType<typeof checked>>;
@@ -398,10 +405,12 @@ export function publish(
     }
     let html: string;
     if (previous && !initial) {
-      const before = files[previous.file];
-      const expected = typeof input === "string" ? baseRevision : input.baseRevision;
-      if (!before || expected !== sourceRevision(before)) throw new ChangedDesign();
       const app = previous.mode === "component";
+      if (app && state.blocked.has(previous.file)) throw new BoardValidationError(unreadable(previous.file));
+      // As in `preview`, an App whose file is empty or gone has empty source, which a full render can replace.
+      const before = files[previous.file] ?? "";
+      const expected = typeof input === "string" ? baseRevision : input.baseRevision;
+      if ((!before && !app) || expected !== sourceRevision(before)) throw new ChangedDesign();
       // An App broken by a hand edit has to stay patchable. The result is checked below.
       if (!app) validateBoard(before, undefined, undefined, previous.mode);
       else if (typeof input !== "string" && input.ops.some((op) => "element" in op))
@@ -437,6 +446,9 @@ export function publish(
     // An App can't take over the HTML placeholder's file.
     const unused = previous && file !== previous.file ? previous.file : undefined;
     if (unused) delete files[unused];
+    // Save a file that's gone as a new one, which never replaces one that came back meanwhile.
+    const gone = files[file] === null;
+    if (gone) delete files[file];
     const board = {
       ...previous,
       ...details,
@@ -458,7 +470,8 @@ export function publish(
       root,
       project,
       state,
-      batch && previous && !initial ? "revision" : "agent",
+      // Undo can't bring back a missing file.
+      batch && previous && !initial && !gone ? "revision" : "agent",
       { [file]: html },
       batch,
     );
@@ -567,14 +580,16 @@ export async function edit(
 }
 
 export async function preview(root: string, key: string, project = root) {
-  const { design, revision, files } = await checked(root, key);
+  const { design, revision, files, blocked } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  // A manifest may hold a source field of its own. In this reply source is only an App's code.
-  const boards = await Promise.all(design.boards.map(async ({ source: _source, ...board }) => {
+  // A manifest may hold these fields of its own. In this reply source is only an App's code, and unreadable what was found now.
+  const boards = await Promise.all(design.boards.map(async ({ source: _source, unreadable: _unreadable, ...board }) => {
     try {
       const html = files[board.file];
       if (board.mode === "component") {
         const source = html ?? "";
+        if (blocked.has(board.file))
+          return { ...board, source, sourceRevision: sourceRevision(source), html: null, error: unreadable(board.file), unreadable: true };
         return {
           ...board,
           source,

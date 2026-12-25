@@ -5,6 +5,7 @@ import { documentRoot, inspectDocument } from "../server/documents";
 import { gallery } from "../server/gallery";
 import { searchWorkspace } from "../server/gallery-search";
 import { sourceRevision } from "../server/files";
+import { seen } from "../server/seen";
 import { formatSchema, formatKeys, storedFormat, type Format } from "../shared/library";
 import { operations } from "../server/formats";
 import assert from "node:assert/strict";
@@ -4807,6 +4808,94 @@ test("no tool writes over a change to an App that its chat hasn’t read", async
   await call("inspect", { artifact, screen: "sales" });
   assert.ok(!(await patch()).isError);
   assert.match(await readFile(file, "utf8"), /Agent/);
+});
+
+test("Fix with agent repairs an App whose file is empty or gone, in the chat that made it and in another", async (t) => {
+  for (const other of [false, true])
+    for (const damage of [(file: string) => writeFile(file, ""), rm]) {
+      const made = await savedApp(t);
+      const { key, file, source } = made;
+      await made.finish("completed");
+      await damage(file);
+      const f = other ? await setup(t, made.directory, "other") : made;
+      const { boards: [board], revision } = await f.view(key);
+      const failure = { board: "sales", sourceRevision: board.sourceRevision, message: board.error };
+      const { id: request } = await f.handlers["artifacts.ask"]({ workspaceId: "studio", key, agentId: f.agent.id, revision, failure });
+      const tools = (await f.open())!;
+      const call = async (name: string, input: object) => {
+        const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+        return tool.execute(tool.input.parse(input), f.context);
+      };
+      const read = await call("read", { request, id: "sales", summary: true });
+      assert.ok(!read.isError, read.text);
+      const info = JSON.parse(read.text!);
+      assert.deepEqual([info.mode, info.bytes, info.sourceRevision], ["component", 0, sourceRevision("")]);
+      assert.match(info.problem, /sales\.tsx is missing or empty/);
+      assert.match(info.advice, /whole App with paseo_artifacts_render/);
+      const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
+      const fixed = source.replace("North", "South");
+      const saved = await call("render", { screen, source: fixed, baseRevision: info.sourceRevision });
+      assert.ok(!saved.isError, saved.text);
+      assert.equal(await readFile(file, "utf8"), fixed);
+      assert.equal((await f.view(key)).boards[0].error, null);
+      // The chat knows what it wrote, so it can go on from there.
+      const { sourceRevision: baseRevision } = (await f.view(key)).boards[0];
+      const next = await call("patch", { design: key, id: "sales", baseRevision, ops: [{ find: "South", replace: "West" }] });
+      assert.ok(!next.isError, next.text);
+    }
+});
+
+test("an App file that can’t be read is never called empty, recorded as read or replaced", async (t) => {
+  const made = await savedApp(t);
+  const { key, file, source } = made;
+  await made.finish("completed");
+  const large = "x".repeat(2_000_001);
+  await writeFile(file, large);
+  const f = await setup(t, made.directory, "unreadable-app");
+  const { boards: [board], revision } = await f.view(key);
+  assert.match(board.error, /sales\.tsx can’t be read/);
+  assert.doesNotMatch(board.error, /empty|missing/);
+  const failure = { board: "sales", sourceRevision: board.sourceRevision, message: board.error };
+  const { id: request } = await f.handlers["artifacts.ask"]({ workspaceId: "studio", key, agentId: f.agent.id, revision, failure });
+  const [render, read] = (await f.open())!;
+  const known = async () => Object.keys(await seen(f.agent.id, f.directory + "\ndesign/" + key));
+  const summary = () => read.execute({ request, id: "sales", summary: true }, f.context);
+  const refused = await summary();
+  assert.equal(refused.isError, true);
+  assert.match(refused.text!, /sales\.tsx can’t be read/);
+  assert.doesNotMatch(refused.text!, /empty|paseo_artifacts_render/);
+  assert.deepEqual(await known(), []);
+  const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
+  const saved = await render.execute({ screen, source, baseRevision: board.sourceRevision }, f.context);
+  assert.equal(saved.isError, true);
+  assert.match(saved.text!, /sales\.tsx can’t be read/);
+  assert.ok((await readFile(file, "utf8")) === large);
+  // The same read works, and is recorded, once the file is back.
+  await writeFile(file, source);
+  assert.ok(!(await summary()).isError);
+  await read.execute({ id: "sales" }, f.context);
+  assert.deepEqual(await known(), ["screen sales"]);
+});
+
+test("the read of an emptied HTML screen is refused, not recorded and gives no App advice", async (t) => {
+  const made = await setup(t);
+  const { key } = await made.start("agent");
+  const [render] = (await made.open())!;
+  assert.ok(!(await render.execute({ html: page("Trip"), title: "Trip" }, made.context)).isError);
+  await made.finish("completed");
+  const f = await setup(t, made.directory, "emptied-html");
+  const { boards: [{ id, file }] } = await f.view(key);
+  const { id: request } = await f.ask(key, { board: id, element: "city" });
+  const read = (await f.open())![1];
+  const known = async () => Object.keys(await seen(f.agent.id, f.directory + "\ndesign/" + key));
+  await writeFile(f.file(key, file), "");
+  const refused = await read.execute({ request, id, summary: true }, f.context);
+  assert.equal(refused.isError, true);
+  assert.doesNotMatch(refused.text!, /App|paseo_artifacts_render/);
+  assert.deepEqual(await known(), []);
+  await writeFile(f.file(key, file), page("Trip"));
+  await read.execute({ request, id }, f.context);
+  assert.deepEqual(await known(), ["screen " + id]);
 });
 
 test("a check says that it can’t draw an App, and the tools for any chat don’t offer to make one", async (t) => {

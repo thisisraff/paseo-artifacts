@@ -70,7 +70,6 @@ import {
   patchInput,
   sizeAdvice,
 } from "./board-patch";
-import { checkApp } from "./app";
 import { BoardValidationError } from "./board";
 import {
   briefChoice,
@@ -835,7 +834,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         // An App's source stays readable even when it can't run, so the agent can repair it.
         const app = board?.mode === "component" && "source" in board ? board.source : undefined;
         const content = app ?? board?.html;
-        if (!empty && id && !content) throw Error();
+        if (board && "unreadable" in board && board.unreadable === true) throw new BoardValidationError(board.error!);
+        if (!empty && id && content == null) throw Error();
         if (job) {
           job.inspected = true;
           job.failedScreens.delete(":read");
@@ -862,13 +862,13 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
             }),
           };
         }
-        if (!board || !content) throw new ChangedDesign();
+        if (!board || content == null) throw new ChangedDesign();
         const { sourceRevision } = board;
         const bytes = Buffer.byteLength(content);
-        const problem = app && (await checkApp(app)).problem;
+        const problem = app === undefined ? undefined : board.error;
         const renderBytes = argumentBytes({
           screen: screenSchema.parse({ ...board, title: board.title ?? id }),
-          [app ? "source" : "html"]: content,
+          [app === undefined ? "html" : "source"]: content,
           baseRevision: sourceRevision,
         });
         const canRender = renderBytes <= argumentBudget;
@@ -886,11 +886,13 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
           bytes,
           renderBytes,
           canRender,
-          advice: canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
+          advice: !content
+            ? `This App’s file is empty, so there is nothing to patch. Render the whole App with ${toolName}, this screen ID and sourceRevision as baseRevision.`
+            : canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
           ...(problem ? { problem } : {}),
         };
         const page = { part: "screen " + id, content };
-        if (app && element)
+        if (app !== undefined && element)
           throw new BoardValidationError("An App has no HTML elements. Read it with find and exact source text.");
         // Throws on an unknown element, and that reply shows no notes or order.
         const range = element ? elementRange(content, element) : undefined;
