@@ -106,3 +106,31 @@ test("a removed block is known only when every ID in the source is readable", as
   assert.equal(await appBlocks(page("a"), []), undefined);
   assert.equal(await appBlocks("(".repeat(20000), ["a"]), undefined);
 });
+
+// Each case: what stands before the App, what the part "p" draws, one edit, and whether it counts as a change to the part.
+const edits: [name: string, before: string, draws: string, find: string, replace: string, counts: boolean][] = [
+  // Types end nothing early.
+  ["a value typed Record<string, {...}>", 'const d: Record<string, { label: string }> = { a: { label: "One" } };', "{d.a.label}", '"One"', '"Two"', true],
+  ["a value in new Map<string, [...]>", 'const d = new Map<string, [number, number]>([["a", [1, 2]]]);', "{d.size}", "[1, 2]", "[1, 3]", true],
+  ["a function that returns {...}", "function f(): { sum: number } { return { sum: 1 }; }", "{f().sum}", "sum: 1", "sum: 2", true],
+  ["a function that returns {...}[]", 'function f(): { m: string }[] { return [{ m: "a" }]; }', "{f()[0].m}", '"a"', '"b"', true],
+  ["a function that returns Array<{...}>", "function f(): Array<{ a: number }> { return [{ a: 1 }]; }", "{f()[0].a}", "a: 1", "a: 2", true],
+  ["a generic arrow function", "const f = <T,>(x: T): { v: T } => ({ v: x });", "{f(1).v}", "v: x", "v: [x]", true],
+  ["a class that extends D<{...}>", "class D<T> { a?: T }\nclass C extends D<{ a: number }> { n = 1; }", "{new C().n}", "n = 1", "n = 2", true],
+  // Types draw nothing.
+  ["an annotation", "const d: number[] = [1];", "{d[0]}", "number[]", "Array<number>", false],
+  ["an annotation over several lines", "const d: { a: number } = { a: 1 }\nconst e = 2", "{d.a}", "{ a: number }", "{\n  a: number;\n  b?: string;\n}", false],
+  ["as, satisfies and !", "const d = [1] as number[];", "{d[0]}", " as number[]", " satisfies {\n}", false],
+  ["a parameter's type and a return type", "function f(a: number): number { return a; }", "{f(1)}", "(a: number): number", "(a?: any): unknown", false],
+  ["a type inside the part", "", "{[1].map((n: number) => n)}", "n: number", "n: any", false],
+];
+const drawn = (before: string, draws: string) => `import { useEffect, useState } from "react";
+${before}
+export default function App() { return <main><p data-art-id="p">${draws}</p></main>; }`;
+for (const [name, before, draws, find, replace, counts] of edits)
+  test(`${name}: an edit ${counts ? "counts" : "doesn't count"}`, async () => {
+    const source = drawn(before, draws);
+    assert.equal(source.split(find).length, 2, find);
+    const [old, now] = await Promise.all([source, source.replace(find, () => replace)].map((s) => appBlocks(s, ["p"])));
+    assert.equal(old!.p!.hash !== now!.p!.hash, counts);
+  });

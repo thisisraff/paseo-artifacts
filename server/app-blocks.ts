@@ -9,7 +9,7 @@ type File = ReturnType<typeof parse>;
 type Scope = { parent?: Scope; end: number; whole: boolean; hoists?: boolean; names: Map<string, number> };
 
 // Every use of a name, with the token that declares it unless nothing in the file does.
-export function readNames({ tokens, scopes }: File, text: (i: number) => string) {
+export function readNames({ tokens, scopes }: Pick<File, "tokens" | "scopes">, text: (i: number) => string) {
   const starts = scopes.toSorted((a, b) => a.startTokenIndex - b.startTokenIndex || b.endTokenIndex - a.endTokenIndex);
   const root: Scope = { end: Infinity, whole: true, names: new Map() };
   const uses: { i: number; scope: Scope }[] = [];
@@ -44,6 +44,24 @@ export function readNames({ tokens, scopes }: File, text: (i: number) => string)
   });
 }
 
+// Types draw nothing, and their commas and braces look like code. Every other token keeps its position.
+const typeOnly = new Set([
+  TokenType.nonNullAssertion, TokenType._abstract, TokenType._declare, TokenType._override,
+  TokenType._private, TokenType._protected, TokenType._public, TokenType._readonly,
+]);
+function withoutTypes({ tokens, scopes }: File) {
+  const kept: typeof tokens = [];
+  // How many tokens are kept before each one.
+  const at = tokens.map((token) => (token.isType || typeOnly.has(token.type) ? kept.length : kept.push(token) - 1));
+  at.push(kept.length);
+  return {
+    tokens: kept,
+    scopes: scopes
+      .map((scope) => ({ ...scope, startTokenIndex: at[scope.startTokenIndex], endTokenIndex: at[scope.endTokenIndex] }))
+      .filter((scope) => scope.startTokenIndex < scope.endTokenIndex),
+  };
+}
+
 type Range = { start: number; end: number };
 type Element = Range & {
   name: string;
@@ -64,7 +82,7 @@ const unquote = (text: string) => /^(["'])(.*)\1$/s.exec(text)?.[2];
 
 // null means that no block in the source can have the ID.
 export function findBlocks(source: string, ids: string[]): Record<string, Block | null> {
-  const file = parse(source, true, true, false);
+  const file = withoutTypes(parse(source, true, true, false));
   const { tokens } = file;
   const text = (i: number) => (tokens[i] ? source.slice(tokens[i].start, tokens[i].end) : "");
   const type = (i: number) => tokens[i]?.type;
@@ -123,8 +141,8 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       i = elementAt.get(i)?.end ?? Math.max(i, pair.get(i) ?? i);
       if (type(i + 1) === TokenType.braceR || type(i + 1) === TokenType.parenR) break;
       const newline = source.slice(tokens[i].end, tokens[i + 1].start).includes("\n");
-      const more = type(i) !== TokenType.jsxTagEnd && /^([-+*/%&|^!~?:,.<>=]+|as|satisfies|const|let|var)$/.test(text(i));
-      if (newline && !more && !/^([-+*/%&|^<>=.,?:([`]|(as|satisfies|in|instanceof)$)/.test(text(i + 1))) break;
+      const more = type(i) !== TokenType.jsxTagEnd && /^([-+*/%&|^!~?:,.<>=]+|const|let|var)$/.test(text(i));
+      if (newline && !more && !/^([-+*/%&|^<>=.,?:([`;]|(in|instanceof)$)/.test(text(i + 1))) break;
     }
     return { start, end: i };
   }
@@ -133,8 +151,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const range = statement(start);
     for (let i = start + 1; i < range.end; i++) {
       i = elementAt.get(i)?.end ?? Math.max(i, pair.get(i) ?? i);
-      // Types have commas too, but no name is declared after those.
-      if (text(i) !== "," || !(isDeclaration(tokens[i + 1]) || /^[{[]$/.test(text(i + 1)))) continue;
+      if (text(i) !== ",") continue;
       if (i > name) return { start: range.start, end: i - 1 };
       range.start = i + 1;
     }
@@ -172,7 +189,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     if (/^(function|\*|class)$/.test(text(name - 1))) {
       if (text(name - 1) !== "class") return [definition(name)];
       let i = name;
-      while (i < tokens.length && text(i) !== "{") i++;
+      while (i < tokens.length && text(i) !== "{") i = Math.max(i, pair.get(i) ?? i) + 1;
       return [{ start: name, end: pair.get(i) ?? i }];
     }
     let start = text(name + 1) === "=>" ? name : origin(name);
