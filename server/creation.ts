@@ -44,7 +44,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { editDesign } from "../shared/edit";
-import { guidance as formatGuidance, slideGuide, targetGuide, tellRemoved } from "./guidance";
+import { guidance as formatGuidance, remembering, slideGuide, targetGuide, tellRemoved } from "./guidance";
 import { renderScreen } from "./render-screen";
 import { controlsSchema, slugSchema, screenSchema } from "../shared/design";
 import {
@@ -144,7 +144,7 @@ const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Adds only to the design this chat’s brief or Ask attached. For a separate new design use paseo_artifacts_create. Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
 Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every screen.
-Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. A request to remember, save or track what a person enters counts as an interactive prototype. A static page can’t remember anything, so never say it does. No dependencies, links, navigation, frames, browser storage, network or messaging. To remember what a person enters, use the built-in boardData, which returns promises and stores JSON: const done = (await boardData.get("done")) ?? []; await boardData.set("done", done). It also has delete(key) and list(). Show an error if saving fails. If denied or unavailable stop.`;
+Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. ${remembering} If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
 // Paseo can hang while it opens a chat whose agent died, and then never pauses the brief.

@@ -1002,6 +1002,19 @@ test("a refusal says to go on, and a picture drawn in the chat doesn't count as 
   assert.match(guide, /copy its file into the workspace/);
 });
 
+// An ordinary chat has only these guides to learn how a page keeps what someone enters.
+for (const kind of [format, "slides"] as const)
+  test(`the ${kind} guide says how a page remembers what a person enters`, async (t) => {
+    const c = await chat(t);
+    const { guide } = await c.call(inspect, { guide: kind });
+    assert.match(guide, /await boardData\.get\(.*await boardData\.set\(/);
+    assert.match(guide, /set mode interactive.*inline classic scripts/);
+    assert.match(guide, /remember, save or track what a person enters counts as an interactive prototype/);
+    assert.match(guide, /static page can’t remember anything/);
+    assert.match(guide, /No [^.]*browser storage/);
+    assert.match(guide, /Show an error if saving fails/);
+  });
+
 const readSheet = "paseo_artifacts_read_spreadsheet";
 const editSheet = "paseo_artifacts_edit_spreadsheet";
 // The older spreadsheet tools answer some errors in plain text.
