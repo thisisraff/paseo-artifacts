@@ -27,7 +27,7 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
     .object({ ...base, type: z.literal("wheel"), deltaY: z.number(), x: z.number(), y: z.number() })
     .strict(),
 ]);
-type Target = Pick<Artboard, "id" | "links"> & { html: string | null; error: string | null };
+type Target = Pick<Artboard, "id" | "links"> & Partial<Pick<Artboard, "mode">> & { html: string | null; error: string | null };
 // Unknown messages are ignored. A valid link without a readable destination is actionable.
 export function destination(message: unknown, active: Target, boards: Target[]) {
   const event = fromRuntimeSchema.safeParse(message).data;
@@ -35,7 +35,8 @@ export function destination(message: unknown, active: Target, boards: Target[]) 
   const link = active.links.find((l) => l.element === event.element);
   if (!link) return;
   const board = boards.find((b) => b.id === link.to);
-  return board?.html && !board.error ? board.id : null;
+  // An App has no HTML here, and its own view explains an error.
+  return board && (board.mode === "component" || (board.html && !board.error)) ? board.id : null;
 }
 
 // A path breaks ties between repeated labels. Never attach a removed label

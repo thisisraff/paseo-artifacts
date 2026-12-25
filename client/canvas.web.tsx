@@ -747,9 +747,12 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
         view.x + (board.x + m.x) * view.zoom,
         view.y + (board.y + m.y) * view.zoom,
       );
-    const id = destination(m, active, boards);
+    const apps = props.apps ?? [];
+    const id = destination(m, active, [...boards, ...apps]);
     if (id === null) setNotice("This screen is missing or broken. Choose another screen.");
-    if (id) follow(id);
+    if (!id) return;
+    if (apps.some((b) => b.id === id)) props.openApp?.(id);
+    else follow(id);
   }
   function start(e: PointerEvent, board?: Placed) {
     if ((e.target as HTMLElement).closest("button") && !board) return;

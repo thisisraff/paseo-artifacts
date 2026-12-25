@@ -78,7 +78,9 @@ function renderer(draw: () => Element) {
     }
   }
   return {
-    react: { useState, useMemo: memo, useEffect, useLayoutEffect: useEffect, useRef, useCallback: (f: unknown, deps: unknown[]) => memo(() => f, deps), useReducer: (_: unknown, first: unknown) => useState(first) },
+    react: { useState, useMemo: memo, useEffect, useLayoutEffect: useEffect, useRef, useCallback: (f: unknown, deps: unknown[]) => memo(() => f, deps), useReducer: (_: unknown, first: unknown) => useState(first),
+      // JSX with a key after a spread.
+      createElement: (type: unknown, { key, ...props }: Props) => jsx(type, props, key) },
     jsx: { jsx, jsxs: jsx, Fragment: ({ children }: Props) => children },
     act(run: () => void) {
       run();
@@ -106,20 +108,20 @@ const element = () => ({
 });
 
 const { outputFiles } = await build({
-  stdin: { contents: 'export { Canvas } from "./client/canvas.web"; export { Running } from "./client/interactive.web";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { Apps } from "./client/app.web"; export { Canvas } from "./client/canvas.web"; export { Running } from "./client/interactive.web";', resolveDir: process.cwd() },
   bundle: true, write: false, format: "cjs", platform: "browser", jsx: "automatic",
   plugins: [{
     name: "stubs",
     setup: (b) =>
-      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client\/ui|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
+      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client(\/ui)?|@tanstack\/react-query|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
   }],
 });
 
 // The real Canvas and playback, showing one running board in full Preview. `settle` ends the wait
-// for the change that board just made.
-function preview(t: TestContext, history = ["week"]) {
+// for the change that board just made. With `mixed` screens, the design holds Apps too.
+function preview(t: TestContext, history = ["week"], mixed?: Props[]) {
   const board = (id: string) => ({ id, title: id, mode: "interactive", x: 0, y: 0, width: 800, height: 600, html: `<p>${id}</p>`, error: null, sourceRevision: "1" });
-  let boards = [board("week"), board("month")];
+  let boards: Props[] = mixed?.map((b) => ({ ...board(b.id), ...b })) ?? [board("week"), board("month")];
   const waits: (() => void)[] = [];
   const keys = new Set<(event: unknown) => void>();
   let show: (entries: unknown) => void = () => {};
@@ -127,15 +129,17 @@ function preview(t: TestContext, history = ["week"]) {
     hostId: "h", workspaceId: "w", fileKey: "k", revision: "1", controls: null, remember() {}, files: { options: [], theme: { colors: {} } },
     initial: { history }, theme: { colors: {} },
   };
-  const module = { exports: {} as { Canvas: unknown } };
-  const tree = renderer(() => ({ type: module.exports.Canvas, props: { ...props, boards } }));
+  const module = { exports: {} as { Apps: unknown; Canvas: unknown } };
+  const tree = renderer(() => ({ type: mixed ? module.exports.Apps : module.exports.Canvas, props: { ...props, boards } }));
   const through = ({ children }: Props) => children;
   const modules: Props = {
     react: tree.react,
     "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client": { useRpc: () => async () => {}, useAgent() {}, useComposers: () => [], useWorkspaceLayout() {}, usePaseo() {}, useAgents: () => [] },
     "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame", Icon: "Icon" },
+    "@tanstack/react-query": { useQuery: () => ({}) },
     "./images": { useImages: (html: string) => html },
-    "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }) },
+    "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }), StillImage: "img" },
     "./recovery.web": { FrameGate: through, LiveSlot: through, HoldLoad: ({ children }: Props) => children(() => {}) },
     "./editing.web": { useEditing: () => ({ state: {}, deselect() {}, forget() {} }) },
     "./live-board.web": {
@@ -160,12 +164,13 @@ function preview(t: TestContext, history = ["week"]) {
   );
   t.after(tree.close);
   const frame = () => tree.find((h) => h.props.testID === "interactive-preview");
+  const select = (label: string) => tree.find((h) => h.type === "select" && h.props["aria-label"] === label);
   const button = (label: string) => tree.find((h) => h.type === "button" && h.props["aria-label"] === label)!;
   const act = tree.act;
   const visible = (isIntersecting: boolean) => act(() => show([{ isIntersecting }]));
   tree.redraw();
   visible(true);
-  act(() => frame()!.onLoad());
+  if (!mixed) act(() => frame()!.onLoad());
   Object.assign(focus, { inside: true, taken: 0 });
   return {
     showing: () => /p>(week|month)/.exec(frame()?.html ?? "")?.[1],
@@ -189,6 +194,13 @@ function preview(t: TestContext, history = ["week"]) {
     back: () => act(() => button("Back").onClick()),
     pick: (value: string) => act(() => tree.find((h) => h.type === "select")!.onChange({ target: { value } })),
     hide: () => visible(false),
+    // The App on screen, or "" for the canvas.
+    screen: () => select("Screen")!.value,
+    open: (id: string) => act(() => select("Screen")!.onChange({ target: { value: id } })),
+    // The HTML screen in Preview.
+    previewed: () => select("Preview screen")?.value,
+    press: (element: string) => act(() => tree.find((h) => h.type === "HtmlFrame")!.onMessage({ type: "navigate", board: "home", element })),
+    alert: () => JSON.stringify(tree.find((h) => h.props.role === "alert")?.children),
   };
 }
 const ways = ["Stop", "Canvas", "Escape", "Escape in the page"] as const;
@@ -283,6 +295,33 @@ test("the end of the wait doesn't take focus from another part of the app", asyn
     assert.equal(view.showing(), undefined);
     assert.equal(focus.taken, inside ? 1 : 0);
   }
+});
+
+test("a link in an HTML screen opens the App it names, also a broken one", (t) => {
+  const links = ["plan", "sales", "costs", "gone", "torn"].map((to) => ({ element: "to-" + to, to }));
+  const app = { mode: "component", html: null, links: [] };
+  const view = preview(t, ["home"], [
+    { id: "home", mode: undefined, links },
+    { id: "plan", mode: undefined, links: [] },
+    { id: "torn", mode: undefined, html: null, error: "Missing file", links: [] },
+    { ...app, id: "stock" },
+    { ...app, id: "sales" },
+    { ...app, id: "costs", error: "Syntax error at line 3" },
+  ]);
+  for (const id of ["sales", "costs"]) {
+    view.open("");
+    assert.equal(view.previewed(), "home");
+    view.press("to-" + id);
+    assert.equal(view.screen(), id);
+  }
+  view.open("");
+  for (const id of ["gone", "torn"]) {
+    view.press("to-" + id);
+    assert.deepEqual([view.screen(), view.previewed()], ["", "home"], id);
+    assert.match(view.alert(), /This screen is missing or broken/, id);
+  }
+  view.press("to-plan");
+  assert.deepEqual([view.screen(), view.previewed()], ["", "plan"]);
 });
 
 // The real Running, as an App or an interactive board, before its imported pictures have arrived.

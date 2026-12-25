@@ -50,7 +50,7 @@ export function Apps(props: Props) {
   return page ? (
     <AppView {...props} key={page.id} page={page} picker={picker} />
   ) : (
-    <Canvas {...props} boards={others} picker={picker} />
+    <Canvas {...props} boards={others} apps={apps} openApp={choose} picker={picker} />
   );
 }
 
