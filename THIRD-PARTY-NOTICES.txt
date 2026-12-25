@@ -7042,6 +7042,8 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option.
 
+Used here under the Apache License, whose full text is under @ironcalc/wasm-xlsx above.
+
 ------------------------------------------------------------------------
 For slab 0.4.9:
 

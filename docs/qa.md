@@ -80,14 +80,16 @@ Both show as pictures in Preview, Quick look and archived copies, on desktop, we
 
 A picture gets 3 seconds and 1 GB of memory, and a document 15 seconds. One that needs more, or makes the renderer crash, stops there and stays as code with a reason, while the page, other artifacts and the rest of the plugin keep working. If a document runs out of time, choose **Try again** under a picture that had no turn. A PNG is at most 4 million pixels and 3 MB. Preview and Word draw the first 100 pictures in a document and leave the rest as code.
 
-Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached, Paseo’s own renderer shows the block.
+Break either block. A short reason appears below it. An SVG then shows as code. For a diagram, Preview may still show the drawing Paseo makes itself, and the reason says that Word gets the code. If the server can’t be reached in time, Paseo’s own renderer shows the block, with “Couldn’t reach the drawing service.” and **Try again**.
+
+A diagram shrinks to fit a narrow pane, down to 60% of its size, or 80% for a Gantt chart, whose labels are small. Below that it scrolls sideways, with a scrollbar under it. An SVG is always shown whole.
 
 Choose **Export**. The `.docx` contains the same PNGs that Preview shows, and the export message says if a block stayed as code. If the pictures take more than 22 seconds, Export stops and asks you to try again.
 
 The renderer covers static SVG. A picture that uses something it would skip stays as code, and the reason names it:
 
 - HTML inside `<foreignObject>`, and SVG images embedded in the picture. Embedded PNG, JPEG and GIF images work if they have both a `width` and a `height`, other than `auto`, also under the wrong one of these types. CMYK and damaged ones, photos turned by their EXIF data, and a GIF whose first frame is smaller than the image stay as code.
-- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. Every notation of `rgb()` and `hsl()` works.
+- CSS `var()`, `calc()` and newer colour functions such as `oklch()` and `color-mix()`. Use hex, `rgb()`, `hsl()` or named colours. `rgb()` and `hsl()` take numbers, `%` and `deg`, with commas or spaces. `turn`, `rad`, `grad` and `none` are refused.
 - Fills and strokes that aren’t a colour, `none` or a gradient or pattern in the same SVG, such as `context-stroke` and system colours. Also `currentColor` or `dominant-baseline` on something that several `<use>` elements draw, if it depends on which one draws it.
 - Markers with `orient="auto-start-reverse"` at the start of a line. Use a second marker there. At the end of a line it works.
 - `marker-mid` on a path with an arc of more than a quarter turn, or with a closed part and another one. Also on a curve that bulges past its ends, if it or something around it has a gradient, pattern, clip, mask or filter that counts from the shape’s size. Any marker on a path with a part that only starts, such as `M0 0M9 9h9`. A marker at the end of a path, polyline or polygon with a single point, or at the start of such a polygon. Close the path with `Z` or write the point twice.
@@ -114,13 +116,15 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, except `:root` with only a background or size. Also nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps, `paint-order` on text or around it, `paint-order: inherit`, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces, unless CSS such as `white-space: normal` is set on that text itself.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
+- An animation of a shape that starts hidden, with `opacity: 0` or `visibility: hidden`, whose end can’t be told, such as one that repeats forever, doesn’t use `forwards` or `both`, is an `<animate>` element, or names keyframes it can’t find, such as ones inside `@media` or a name from `var()`.
+- A CSS animation with `forwards` or `both` under a selector such as `:nth-child()`, though `animation-delay` works there. One that stops partway, such as after 1.5 rounds, or whose `animation-direction`, `animation-fill-mode` or `animation-iteration-count` is set on its own with `var()`. `!important` on an animated shape. An animation to `currentColor` on a group or `<use>`.
 
 These look different without a notice:
 
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
 - With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. With `textLength`, `letter-spacing` can move letters as much. `baseline-shift: super` and `sub` move text a little less than in a browser.
 - Vertical text can be a pixel or two to the side. Hidden parts of a text can leave a second space, and an underline under parts of different sizes has another thickness. An underline set around a `<text>`, such as on a link, has the colour of the text, where a browser takes that of the link.
-- Animations are left out. The picture shows each shape without them.
+- A CSS animation with `forwards` or `both` is drawn as it ends, also with `reverse` or `alternate`. Others, and `<animate>` elements, are left out, and the picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
 - `<feDisplacementMap>` moves edges by a different amount, so a rough or wavy edge has another outline.

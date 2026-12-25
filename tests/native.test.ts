@@ -51,7 +51,7 @@ test("client bundle loads, registers and disposes on native without DOM globals"
 });
 
 // Each call to Library evaluates the real JSX with fresh component state.
-async function libraryHost(os: "android" | "web") {
+async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
@@ -75,6 +75,8 @@ async function libraryHost(os: "android" | "web") {
   const module = { exports: {} as Record<string, Component> };
   const actions = new Map<string, () => void>();
   const buttons: { text: string; disabled: boolean; press: () => void }[] = [];
+  const frames: Record<string, unknown>[] = [];
+  const layouts: ((event: { nativeEvent: { layout: { width: number } } }) => void)[] = [];
   const jsx = (element: string | Component, props: Record<string, unknown>) => {
     if (typeof element === "function") return element(props);
     if (element === "Pressable")
@@ -83,6 +85,8 @@ async function libraryHost(os: "android" | "web") {
         disabled: !!props.disabled,
         press: props.onPress as () => void,
       });
+    if (element === "HtmlFrame") frames.push(props);
+    if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
     // A menu entry.
@@ -121,7 +125,7 @@ async function libraryHost(os: "android" | "web") {
           return {
             useState: (v: unknown) => [
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
-              () => {},
+              (next: unknown) => void (v === 0 && (pages.width = next)),
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
@@ -215,7 +219,7 @@ async function libraryHost(os: "android" | "web") {
     layout: { compact: true },
     workspaceId: "studio",
   };
-  return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving };
+  return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving, frames, layouts };
 }
 
 test("archived sheet cards show cached cells or a placeholder without requesting workbook rows", async () => {
@@ -497,7 +501,7 @@ test("phone cards and documents expose navigation, never creation or mutation ac
 });
 
 test("a document shows diagrams and SVG as images, or says why not, on the phone", async () => {
-  const { module, props, pages } = await libraryHost("android");
+  const { module, props, pages, buttons, refetched } = await libraryHost("android");
   const show = (markdown: string) => {
     pages.document = { key: "flow.md", markdown, revision: "abc" };
     return JSON.stringify(module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } }));
@@ -505,16 +509,49 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
   const diagram = "```mermaid\nflowchart LR\n A --> [\n```";
   pages.picture = { reason: "Artifacts can’t draw this diagram. Error at line 2" };
   assert.match(show("# Flow\n\n" + diagram), /A --> \[.*can’t draw this diagram. Error at line 2/);
-  pages.picture = { png: "UE5H", width: 90, height: 40, title: "Flow" };
+  pages.picture = { png: "UE5H", width: 90, height: 40, minWidth: 54, title: "Flow" };
   assert.match(show("Before\n\n" + diagram + "\n\nAfter"), /Before.*Flow.*HtmlFrame.*data:image\/png;base64,UE5H.*After/);
   assert.doesNotMatch(show(diagram), /A -->|can’t draw/);
+  // A diagram's labels stay readable, so a wide one scrolls.
+  pages.picture = { png: "UE5H", width: 1200, height: 220, minWidth: 960, title: "Plan" };
+  assert.match(show(diagram), /min-width:960px/);
   pages.picture = { reason: "Word will show this as code. The pictures before it took too long.", again: true };
   assert.match(show(diagram), /took too long.*Try again/);
   pages.picture = undefined;
   assert.match(show(diagram), /Drawing diagram/);
   // The computer can't be asked. Paseo's own renderer gets the block.
   pages.failed = "picture";
-  assert.match(show(diagram), /Markdown.*A --> \[/);
+  buttons.length = 0;
+  assert.match(show(diagram), /Markdown.*A --> \[.*Couldn’t reach the drawing service\..*Try again/);
+  buttons.find((b) => b.text.includes("Try again"))!.press();
+  assert.equal(refetched.pop(), "picture");
+  pages.loading = true;
+  assert.match(show(diagram), /Drawing diagram/);
+});
+
+test("a diagram wider than its frame scrolls sideways on the phone, and nothing else does", async () => {
+  const { module, props, pages, frames, layouts } = await libraryHost("ios");
+  pages.document = { key: "flow.md", markdown: "```mermaid\ngantt\n```", revision: "abc" };
+  const show = () => {
+    module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } });
+    return frames.at(-1)!.scrollEnabled;
+  };
+  const picture = { png: "UE5H", width: 1200, height: 220, minWidth: 960, title: "Plan" };
+  pages.picture = picture;
+  assert.equal(show(), true);
+  for (const [width, minWidth, scrolls] of [
+    [366, 960, true],
+    [959, 960, true],
+    // Left to HtmlFrame, which scrolls only a picture taller than its limit.
+    [960, 960, undefined],
+    [366, 54, undefined],
+    // An SVG shrinks to any width.
+    [366, 0, undefined],
+  ] as const) {
+    pages.picture = { ...picture, minWidth };
+    layouts.at(-1)!({ nativeEvent: { layout: { width } } });
+    assert.equal(show(), scrolls, `${minWidth} in ${width}`);
+  }
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

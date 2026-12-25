@@ -402,6 +402,7 @@ test("what the renderer would silently skip is named, and the block stays code",
     [shape('style="fill:&#118;ar(--a)"'), "var()"],
     [shape('fill="oklch(70% .15 200)"'), "oklch()"],
     [shape('fill="rgb(none 0 0)"'), "rgb(none 0 0)"],
+    [shape('fill="hsl(.5turn 50% 50%)"'), "hsl(.5turn 50% 50%)"],
     [shape('stroke-width="1rem"'), "the unit rem"],
     [shape('style="font:caption"'), "font: caption"],
     [shape("", "rect:nth-child(2){fill:red}"), "the selector rect:nth-child(2)"],
@@ -679,6 +680,268 @@ test("CSS the renderer can't read is drawn from its exact equivalent", async () 
   assert.equal(await draw(rect('style="margin:0;padding:0"', "svg{width:auto;height:auto}")), await draw(rect("")));
   // Text that only mentions a feature isn't one.
   await draw('<svg viewBox="0 0 9 9"><!-- oklch() --><title>var(--a)</title><text>fill:var(--a)</text></svg>');
+});
+
+const image = async (source: string) => {
+  const drawn = await drawPicture("polish", svg(source));
+  assert.ok("png" in drawn, source + JSON.stringify(drawn));
+  return drawn.png;
+};
+const refusal = async (source: string) => {
+  const drawn = await drawPicture("polish", svg(source));
+  assert.ok("reason" in drawn, "drawn: " + source);
+  return drawn.reason.replace(/^Picture not drawn\. Artifacts (?:can\u2019t draw what it uses|has no font for): /, "");
+};
+
+test("a symbol in a label leaves the rest of the label in its own font", async () => {
+  // The symbol is past the right edge, so only the words before it show.
+  const label = (words: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><text x="5" y="30" ${attributes}>${words}</text></svg>`;
+  for (const bold of ["", 'font-weight="700"'])
+    for (const end of ["\u2713", "\u2713 24", "\u2705", "\u{1f6e0}\ufe0f"])
+      assert.equal(await image(label("Checks passed 24 " + end, bold)), await image(label("Checks passed 24", bold)), end + bold);
+  assert.equal(await image(label("Cafe\u0301 checks \u2713")), await image(label("Caf\u00e9 checks \u2713")));
+  // The accent, or what makes the symbol an emoji, can be written as a code.
+  for (const words of ["Cafe&#x301; \u2713", "Cafe&#769; &#10003;&#xFE0F;"])
+    assert.equal(await image(label(words)), await image(label("Caf\u00e9 \u2713")), words);
+  assert.equal(await image(label("a &#60; b &#38; c \u2713")), await image(label("a &lt; b &amp; c \u2713")));
+  assert.equal(await image(label("Checks\u200b passed 24 \u2713")), await image(label("Checks passed 24")));
+  // Digits, which the emoji font also has.
+  const start = (words: string) => `<svg viewBox="0 0 24 40"><text x="5" y="30">${words}</text></svg>`;
+  assert.equal(await image(start("24 \u2705")), await image(start("24")));
+});
+
+test("joined emoji are drawn beside other text, which stays in its own font", async () => {
+  const label = (words: string, width = 90) => `<svg viewBox="0 0 ${width} 40"><text x="5" y="30">${words}</text></svg>`;
+  for (const emoji of ["\u{1f469}\u200d\u{1f4bb}", "\u{1f1f5}\u{1f1f1}", "\u{1f44d}\u{1f3fd}", "\u2764\u200d\u{1f525}", "1\ufe0f\u20e3"]) {
+    assert.notEqual(await image(label(emoji)), await image(label("")));
+    assert.notEqual(await image(label("Go " + emoji)), await image(label("Go")));
+    // Past the right edge, so only the words before it show.
+    for (const end of [emoji, emoji + " \u2713"]) assert.equal(await image(label("Go 24 " + end, 45)), await image(label("Go 24", 45)), end);
+  }
+});
+
+test("font-size keywords have a browser's sizes", async () => {
+  const text = (attributes: string) =>
+    `<svg viewBox="0 0 200 60"><g font-size="10"><text x="5" y="50" ${attributes}>Plan</text></g></svg>`;
+  for (const [word, size] of Object.entries({ "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "XX-Large": 32, "xxx-large": 48, larger: 12 })) {
+    const plain = await image(text(`font-size="${size}"`));
+    assert.equal(await image(text(`font-size="${word}"`)), plain, word);
+    assert.equal(await image(text(`style="font:${word} sans-serif"`)), plain, "font: " + word);
+  }
+});
+
+test("a turn around a shape's own box is named", async () => {
+  const shape = (css: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>rect{transform-box:fill-box;${css}}</style><rect x="30" y="10" width="20" height="9" ${attributes}/></svg>`;
+  for (const source of [shape("transform:rotate(45deg)"), shape("", 'transform="rotate(45)"'), shape("", 'style="transform:scale(2)"')])
+    assert.equal(await refusal(source), "CSS transform-box");
+  // Where the box is makes no difference to these.
+  await image(shape(""));
+  await image(shape("transform:translate(4px, 2px)"));
+});
+
+test("equal-width digits need nothing, because the font has them", async () => {
+  const text = (style: string) => `<svg viewBox="0 0 90 40"><text x="5" y="30" style="${style}">1011</text></svg>`;
+  for (const style of ["font-variant-numeric:tabular-nums", "font-variant-numeric: lining-nums tabular-nums", "font-variant:tabular-nums",
+    "font-variant:lining-nums tabular-nums", "font-variant-numeric:slashed-zero"])
+    assert.equal(await image(text(style)), await image(text("")), style);
+});
+
+test("a picture that fades in is drawn as it ends, or named", async () => {
+  const shape = (css: string, attributes = "", more = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><rect class="a" id="i" x="5" y="5" width="50" height="30" ${attributes}>${more}</rect></svg>`;
+  const fade = "@keyframes fade{from{opacity:0}to{opacity:1}}";
+  const plain = await image(shape(""));
+  for (const source of [
+    shape(fade + ".a{opacity:0;animation:fade 1s ease-out .2s forwards}"),
+    shape(".a{animation:fade 1s cubic-bezier(.2, 0, 0, 1) both;opacity:0}" + fade),
+    shape(".a{opacity:0;animation-name:fade;animation-duration:1s;animation-fill-mode:forwards}" + fade),
+    shape(fade, 'style="opacity:0;animation:fade 1s forwards"'),
+    shape(fade + ".a{animation:fade 1s forwards}rect{opacity:0}", 'opacity="0"'),
+    shape(".a{opacity:0;animation:rise 1s both}@keyframes rise{0%{opacity:0;transform:translateY(9px)}100%{opacity:1;transform:translateY(0)}}"),
+    shape(".a{opacity:0;animation:fade 1s both, move 1s both}@keyframes move{to{transform:none}}" + fade),
+    // These beat the class, but not the animation.
+    shape(fade + ".a{animation:fade 1s forwards}#i{opacity:0}"),
+    shape(fade + ".a{animation:fade 1s forwards}", 'style="opacity:0"'),
+    // Never hidden, so it is drawn without its animation.
+    shape(fade + ".a{animation:fade 1s infinite alternate}"),
+  ])
+    assert.equal(await image(source), plain, source);
+  assert.equal(
+    await image(shape(".a{fill:none;stroke:red;stroke-dasharray:160;stroke-dashoffset:160;animation:draw 2s forwards}@keyframes draw{to{stroke-dashoffset:0}}")),
+    await image(shape(".a{fill:none;stroke:red;stroke-dasharray:160}")),
+  );
+  for (const source of [
+    shape(fade + ".a{opacity:0;animation:fade 1s infinite}"),
+    shape(fade + ".a{opacity:0;animation:fade 1s}"),
+    shape("", 'opacity="0"').replace("</svg>", '<animate href="#i" attributeName="opacity" to="1" dur="1s" fill="freeze"/></svg>'),
+    shape("", 'opacity="0"', '<animate attributeName="opacity" from="0" to="1" dur="1s" fill="freeze"/>'),
+    shape("", 'style="opacity:0"', '<set attributeName="opacity" to="1" begin="1s"/>'),
+  ])
+    assert.equal(await refusal(source), "an animation from opacity: 0", source);
+  // Hidden on purpose, with nothing to show it.
+  await image(shape(".a{opacity:0}"));
+});
+
+test("an animation is drawn on the shapes it ends on, and doubted only on a hidden one", async () => {
+  const two = (css: string, one = "", other = "", inside = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes pulse{50%{opacity:.4}}${css}</style><g class="g"><rect class="a" width="20" height="30" ${one}>${inside}</rect><rect class="a b" x="40" width="20" height="30" ${other}/></g></svg>`;
+  const first = await image(two(".b{opacity:0}"));
+  const fade = ".a{opacity:0;animation:fade 1s forwards}";
+  for (const source of [
+    // As in a browser, the second shape has no animation left, so it stays hidden.
+    two(fade + ".b{animation:none}"),
+    two(".b.a{animation:none}" + fade),
+    two(fade + ".b{animation-name:none}"),
+    two(fade, "", 'style="animation:none"'),
+    two(fade + ".g > .a + .a{animation:none}"),
+    two(fade + '[x="40"]{animation:none}'),
+    // A pulse changes nothing about another shape.
+    two(".b{opacity:0}.a:first-child{animation:pulse 1s infinite}"),
+    two(".b{opacity:0}", "", "", '<animate attributeName="opacity" values="1;.4;1" dur="1s" repeatCount="indefinite"/>'),
+  ])
+    assert.equal(await image(source), first, source);
+  assert.equal(await image(two(fade + ".a:first-child{animation:none}")), await image(two("", 'opacity="0"')));
+  // What a group hides, its shapes can show.
+  assert.equal(await image(two(".g{visibility:hidden}.a{animation:v 1s both}@keyframes v{to{visibility:visible}}")), await image(two("")));
+  assert.equal(await refusal(two(".g{visibility:hidden}.a{animation:v 1s infinite}@keyframes v{to{visibility:visible}}")), "an animation from visibility: hidden");
+  assert.equal(await refusal(two(".b{opacity:0}.a{animation:pulse 1s infinite}")), "an animation from opacity: 0");
+});
+
+test("!important on an animated shape is named instead of drawn wrong", async () => {
+  const shape = (css: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}${css}</style><rect class="a" id="i" x="5" y="5" width="50" height="30" ${attributes}/></svg>`;
+  for (const source of [
+    // A browser keeps the important animation, so the shape fades in.
+    shape(".a{opacity:0;animation:fade 1s forwards!important}#i{animation:none}"),
+    shape(".a{opacity:0;animation-name:fade !important;animation-duration:1s;animation-fill-mode:forwards}"),
+    // And it keeps an important opacity over the animation, so the shape stays hidden.
+    shape(".a{animation:fade 1s forwards}", 'style="opacity:0!important"'),
+    shape(".a{animation:fade 1s forwards}", 'style="visibility:hidden !important"'),
+  ])
+    assert.equal(await refusal(source), "!important on an animated shape", source);
+  // Any value the keyframes change: a browser keeps the important red.
+  const paint = "@keyframes paint{to{fill:blue}}.a{animation:paint 1s forwards}";
+  assert.equal(await refusal(shape(paint, 'style="fill:red!important"')), "!important on an animated shape");
+  assert.equal(await image(shape(paint, 'style="fill:red"')), await image(shape("", 'style="fill:blue"')));
+  // Important rules for reduced motion never apply to the picture, so it is drawn as it ends.
+  const calm = "@media (prefers-reduced-motion: reduce){.a{animation:none!important;opacity:1!important}}";
+  assert.equal(await image(shape(calm + ".a{opacity:0;animation:fade 1s forwards}")), await image(shape("")));
+  // Without an animation it is drawn as before.
+  await image(shape("", 'style="opacity:.5!important"'));
+});
+
+test("a hidden shape whose animation isn't known is named, not left hidden", async () => {
+  const shape = (css: string, group = "", attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><g ${group}><rect class="a" x="5" y="5" width="50" height="30" ${attributes}/></g></svg>`;
+  const fade = "@keyframes fade{from{opacity:0}to{opacity:1}}";
+  for (const [source, value] of [
+    [shape("@media screen{" + fade + "}.a{opacity:0;animation:fade 1s forwards}"), "opacity: 0"],
+    [shape(".a{opacity:0;animation:var(--enter) 1s forwards}"), "opacity: 0"],
+    [shape(".a{opacity:0;animation:pojawić 1s forwards}@keyframes pojawić{to{opacity:1}}"), "opacity: 0"],
+    [shape(".a{visibility:collapse;animation:v 1s infinite}@keyframes v{to{visibility:visible}}"), "visibility: collapse"],
+    [shape(".a{animation:v 1s infinite}@keyframes v{to{visibility:visible}}", 'style="visibility:hidden"', 'style="visibility:inherit"'), "visibility: hidden"],
+  ])
+    assert.equal(await refusal(source), "an animation from " + value, source);
+  // Hidden on purpose, or never hidden: drawn as before.
+  await image(shape(".a{opacity:0;animation:none}"));
+  await image(shape(".a{animation:var(--enter) 1s forwards}"));
+});
+
+test("the end of an animation counts wherever a style on the shape itself would", async () => {
+  const picture = (css: string, inside: string) => `<svg viewBox="0 0 200 80"><style>${css}</style>${inside}</svg>`;
+  const end = (last: string) => `@keyframes k{to{${last}}}.a{animation:k 1s forwards}`;
+  const marker = '<marker id="m" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="4" refY="4"><path d="M0 0h9v9h-9z" fill="green"/></marker>';
+  const used = '<defs><path id="p" class="a" d="M0 0h40v40h-40z"/></defs><use href="#p" x="9"/><use href="#p" x="90"/>';
+  const group = '<g class="a"><path d="M0 0h40v40h-40z"/></g>';
+  const line = marker + '<path class="a" d="M20 20L80 60L150 20" marker-mid="url(#m)"/>';
+  const symbol = '<symbol id="s" viewBox="0 0 10 10"><path class="a" d="M1 5h8" stroke="blue"/></symbol><use href="#s" width="40" height="40"/>';
+  for (const [last, inside, before] of [
+    ["opacity:1", used, "opacity:0"],
+    ["fill:orange", group, "fill:red"],
+    // Without a paint of its own it keeps its markers.
+    ["fill:none", line, "fill:red"],
+    // A share of the symbol, not of the picture.
+    ["stroke-width:20%", symbol, "stroke-width:1"],
+  ]) {
+    const [name, given] = last.split(":");
+    const plain = picture("", inside.replace('class="a"', `${name}="${given}"`));
+    assert.equal(await image(picture(`.a{${before}}` + end(last), inside)), await image(plain), last);
+  }
+  // The style sheet can follow the shapes.
+  assert.equal(await image(`<svg viewBox="0 0 200 80">${group}<style>${end("fill:blue")}</style></svg>`), await image(picture("", group.replace('class="a"', 'fill="blue"'))));
+  // An animated currentColor is the group's, also where a shape in it has another colour.
+  assert.equal(await refusal(picture(end("fill:currentColor"), group.replace("<path", '<path color="green"'))), "an animation to currentColor around other shapes");
+});
+
+test("an animation under a selector only a browser can tell is named if it matters", async () => {
+  const two = (css: string) => `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}${css}</style><rect class="a" width="20" height="30"/><rect class="a" x="40" width="20" height="30"/></svg>`;
+  const fade = ".a{opacity:0;animation:fade 1s both}";
+  assert.equal(await refusal(two(".a{opacity:0}.a:nth-child(3){animation:fade 1s both}")), "the selector .a:nth-child(3)");
+  assert.equal(await refusal(two(fade + ".a:nth-child(3){animation:none}")), "the selector .a:nth-child(3)");
+  const plain = await image(two(""));
+  // Only the delay differs, or nothing is hidden, or it is for other shapes.
+  for (const css of [fade + ".a:nth-child(3){animation-delay:.2s}", ".a:nth-child(3){animation:fade 1s infinite}", fade + ".b:not(.c){animation:none}"])
+    assert.equal(await image(two(css)), plain, css);
+});
+
+test("an animation that runs backwards or in turns is drawn at the frame it stops on", async () => {
+  const shape = (css: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><rect class="a" x="5" y="5" width="20" height="30" ${attributes}/></svg>`;
+  const move = "@keyframes f{from{transform:translate(9px)}to{transform:translate(40px)}}";
+  const [plain, start, end] = await Promise.all(["", 'transform="translate(9)"', 'transform="translate(40)"'].map((at) => image(shape("", at))));
+  for (const [how, last] of [
+    ["", end], ["2", end], ["2.0", end], ["0", start], ["reverse", start], ["3 reverse", start], ["0 reverse", end],
+    ["alternate", end], ["2 alternate", start], ["3 alternate", end],
+    ["alternate-reverse", start], ["2 alternate-reverse", end], ["3 alternate-reverse", start],
+  ])
+    for (const [fill, drawn] of [["forwards", last], ["both", last], ["backwards", plain], ["", plain]])
+      assert.equal(await image(shape(move + `.a{animation:f 1s ${how} ${fill}}`)), drawn, how + " " + fill);
+  assert.equal(await image(shape(move + ".a{animation:f 1s 2 forwards;animation-direction:alternate}")), start);
+  // Out and back with the same frames.
+  assert.equal(await image(shape(move + ".a{animation:f 1s forwards, f 1s 2s reverse forwards}")), start);
+  // Without a first or last frame it is the shape's own value, or what the animation before it left.
+  const to = "@keyframes f{to{transform:translate(40px)}}";
+  assert.equal(await image(shape(to + ".a{animation:f 1s reverse forwards}")), plain);
+  assert.equal(await image(shape(to + ".a{animation:f 1s forwards, f 1s 2s reverse forwards}")), end);
+  assert.equal(await image(shape("@keyframes f{from{opacity:0}}.a{animation:f 1s reverse both}")), await image(shape("", 'opacity="0"')));
+  assert.equal(await image(shape("@keyframes f{from{opacity:0}to{opacity:1}}.a{opacity:0;animation:f 1s 2 alternate both}")), await image(shape("", 'opacity="0"')));
+  // One that stops between two frames, or that only a browser can tell.
+  assert.equal(await refusal(shape(move + ".a{animation:f 1s 1.5 forwards}")), "animation-iteration-count: 1.5");
+  assert.equal(await refusal(shape(move + ".a{animation:f 1s forwards;animation-direction:var(--d)}")), "animation-direction: var");
+  assert.equal(await image(shape(move + ".a{animation:f 1s 1.5}")), plain);
+});
+
+test("the first and last frames of an animation count however their percentage is written", async () => {
+  const shape = (frames: string, how = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes f{${frames}}.a{opacity:0;animation:f 1s ${how} forwards}</style><rect class="a" x="5" y="5" width="50" height="30"/></svg>`;
+  const plain = await image(shape("to{opacity:1}"));
+  const hidden = await image(shape("to{opacity:0}"));
+  assert.notEqual(plain, hidden);
+  for (const at of ["100.0%", "100.00%", "1e2%", "+100%", "0.0%, 100.0%", "TO", "50%,100%"])
+    assert.equal(await image(shape(`0.0%{opacity:0}${at}{opacity:1}`)), plain, at);
+  for (const at of ["0.0%", "0%", ".0%", "-0%", "0e1%", "From", "0.0%, 50%"])
+    assert.equal(await image(shape(`${at}{opacity:1}100.0%{opacity:0}`, "reverse")), plain, at);
+  // The later of two for the same moment wins, and a browser skips one past the end.
+  assert.equal(await image(shape("100.0%{opacity:0}to{opacity:1}")), plain);
+  assert.equal(await image(shape("to{opacity:1}100.0%{opacity:0}")), hidden);
+  assert.equal(await image(shape("to{opacity:1}100%, 120%{opacity:0}")), plain);
+});
+
+test("what is in brackets or quotes doesn't split a selector", async () => {
+  const two = (css: string) => `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}${css}</style><g class="g"><rect class="a" width="20" height="30"/><rect class="a b" data-t="a + b" x="40" width="20" height="30"/></g></svg>`;
+  const hidden = ".a{opacity:0}";
+  for (const one of [".a:nth-child(2n+1)", ".a:nth-child(2n + 1)", ".a:nth-child(-n+3)", ".g > .a:nth-child( n + 1 )", ".a:not(g > .c)", ".a:is(.g > .a)", ".a:is(:not(.c), .d)",
+    ".a:not(:is(:not(.b)))", ".a:nth-child(2n+1) + .b", ".a~.b", ".a ~ .b"])
+    assert.equal(await refusal(two(hidden + one + "{animation:fade 1s forwards}")), "the selector " + one, one);
+  const plain = await image(two(""));
+  const second = await image(two(".a:first-child{opacity:0}"));
+  for (const one of ['[data-t="a + b"]', ".a + .b", ".a+.b", ".g>.a+.b", ".g > .a + .b"])
+    assert.equal(await image(two(hidden + one + "{animation:fade 1s forwards}")), second, one);
+  // For other shapes.
+  for (const one of [".c:nth-child(2n+1)", ".a:is(.g > .c)", ".a:is(circle, .c > .d)", ".a ~ .c"])
+    assert.equal(await image(two(one + "{animation:fade 1s reverse forwards}")), plain, one);
 });
 
 test("a curve is as large as what it draws, not as the points that make it", async () => {
@@ -1352,6 +1615,20 @@ test("a diagram is drawn without a browser, and a broken one says where", async 
   assert.doesNotMatch(broken.reason, /\n/);
   for (const source of ["", "nonsense", "flowchart LR\n" + "A-->B\n".repeat(20000)])
     assert.ok("reason" in (await mermaid(source)), source.slice(0, 20));
+});
+
+test("only a Gantt chart keeps 80% of its width, and a picture is always shown whole", async () => {
+  const share = (drawn: Awaited<ReturnType<typeof drawPicture>>) => ("png" in drawn ? drawn.minWidth / drawn.width : drawn.reason);
+  const near = (found: number | string, wanted: number) => assert.ok(Math.abs(+found - wanted) < 0.01, String(found));
+  near(share(await mermaid("---\ntitle: Plan\n---\n%% first\ngantt\n  dateFormat YYYY-MM-DD\n  Build :a, 2027-01-04, 10d")), 0.8);
+  near(share(await mermaid("flowchart LR\n  gantt --> B")), 0.6);
+  near(share(await drawPicture("share", svg('<svg viewBox="0 0 900 40" aria-roledescription="gantt"/>'))), 0);
+});
+
+test("a wide diagram has enough pixels to be read at the size Preview keeps", async () => {
+  const drawn = await mermaid("flowchart LR\n" + Array.from({ length: 14 }, (_, i) => `  A${i}[Step number ${i}] --> A${i + 1}`).join("\n"));
+  assert.ok("png" in drawn && drawn.width > 2000, JSON.stringify(drawn).slice(0, 90));
+  assert.ok(Buffer.from(drawn.png, "base64").readUInt32BE(16) >= drawn.width);
 });
 
 test("a diagram is drawn in its own colours", async (t) => {
