@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { chromium } from "playwright-core";
+import { launchChrome } from "./chrome.mjs";
 
 const run = promisify(execFile);
 const dist = process.env.ARTIFACTS_WEB_DIST ?? "/Applications/Paseo.app/Contents/Resources/app-dist";
@@ -99,7 +99,7 @@ export async function openHosts(specs) {
     await writeFile(join(first.web, "index.html"), html.replace(/<head>/i,
       `<head><meta http-equiv="Content-Security-Policy" content="connect-src 'self' ${reachable.join(" ")}">`));
 
-    browser = await chromium.launch({ channel: "chrome" });
+    browser = await launchChrome();
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(10000);
     const url = `http://${first.address}`;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
-import { chromium } from "playwright-core";
+// @ts-expect-error Plain JS shared with the QA scripts.
+import { launchChrome } from "../scripts/chrome.mjs";
 
 // Enough of React to draw a tree to text in one pass. As in React without an error boundary, one
 // component that throws takes down everything drawn with it.
@@ -69,7 +70,7 @@ test("a page whose still can't be made shows as missing, beside the others, and 
       },
     }],
   });
-  const browser = await chromium.launch({ channel: "chrome" }).catch((error) => {
+  const browser = await launchChrome().catch((error: Error) => {
     if (/is not found/.test(error.message)) return null;
     throw error;
   });
