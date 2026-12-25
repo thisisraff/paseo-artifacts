@@ -870,6 +870,29 @@ test("a shape without a fill or stroke still has its markers, filter and size", 
   // Each <use> has its own paint.
   const two = (one: string, other: string) => picture(`<defs><${shapes.path} id="p" ${all}/></defs><use href="#p" ${one}/><use href="#p" y="20" ${other}/>`);
   assert.equal(await draw(two(off, 'fill="red"')), await draw(two('fill="transparent"', 'fill="red"')));
+  // A paint that counts from the size of a shape without one, or that has nothing to paint.
+  const stops = '<stop stop-color="red"/><stop offset="1" stop-color="lime"/>';
+  const paints = `<linearGradient id="g">${stops}</linearGradient><linearGradient id="copy" href="#g"/><radialGradient id="round">${stops}</radialGradient><pattern id="p" width=".5" height=".5"><rect width="9" height="9" fill="red"/></pattern>` +
+    '<linearGradient id="bare"/><pattern id="empty" width="1" height="1"/><pattern id="unsized"><rect width="9" height="9"/></pattern>';
+  const level = { flat: shapes.flat, line: 'line x1="20" y1="50" x2="150" y2="50"', upright: 'path d="M50 20V50V80"', base: 'path d="M20 80L80 80L150 80L150 80L20 80Z"' };
+  for (const [shape, ids] of [...Object.values(level).map((shape) => [shape, ["g", "copy", "round", "p", "bare", "empty", "unsized"]] as const), [shapes.path, ["bare", "empty", "unsized"]] as const]) {
+    const dots = await draw(picture(`<${shape} fill="none" ${all}/>`));
+    assert.notEqual(dots, blank);
+    for (const id of ids) for (const source of [
+      picture(paints + `<${shape} fill="url(#${id})" ${all}/>`), picture(paints + `<${shape} fill="url(#${id})" stroke="url(#${id})" ${all}/>`), picture(paints + `<${shape} fill="url(#${id}) none" stroke="none" ${all}/>`),
+      picture(paints + `<${shape} style="FILL:url('#${id}');marker:url(#dot)"/>`), picture(paints + `<${shape} class="pts"/>`, `.pts{fill:url("#${id}");marker:url(#dot)}`),
+      picture(paints + `<g fill="url(#${id})" ${all}><${shape}/></g>`), picture(paints + `<defs><${shape} id="s" ${all}/></defs><use href="#s" fill="url(#${id})"/>`),
+    ]) assert.equal(await draw(source), dots, source);
+  }
+  // Where such a paint works, or has another colour to fall back on, that still shows.
+  const area = (fill: string) => picture(paints + `<${shapes.path} fill="${fill}" ${all}/>`);
+  assert.equal(await draw(area("url(#bare) red")), await draw(area("red")));
+  assert.equal(await draw(area("url(#g)")), await draw(area("url(#g) red")));
+  assert.notEqual(await draw(area("url(#g)")), await draw(area("none")));
+  // Nothing keeps such a shape in its own pattern.
+  const own = (fill: string, attributes = all) => svg(picture(`<pattern id="q" patternUnits="userSpaceOnUse" width="200" height="100"><${shapes.path} fill="${fill}" ${attributes}/></pattern><rect width="200" height="100" fill="url(#q)"/>`));
+  assert.deepEqual(await drawPicture("unpainted", own("url(#q)")), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: a marker on a shape filled with the pattern it is in" });
+  for (const source of [own("url(#q)", ""), own("red")]) assert.ok("png" in (await drawPicture("unpainted", source)));
   // A filter that paints by itself, and what is sized by a group with such a shape in it.
   const more = '<filter id="f"><feFlood flood-color="red"/></filter><clipPath id="c" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>';
   const flood = (attributes: string) => picture(more + `<rect x="20" y="20" width="60" height="40" filter="url(#f)" ${attributes}/>`);
@@ -906,14 +929,16 @@ test("a line under or through text goes on in its parts, or is named", async () 
   for (const source of [whole('text-decoration="underline line-through"', '$10 <tspan fill="red">$9</tspan>'), whole(under, `a <tspan ${struck}>b<tspan>c</tspan></tspan>`)]) assert.ok("png" in (await drawPicture("lines", svg(source))), source);
 });
 
+const shows = async (source: string) => {
+  const drawn = await drawPicture("unrelated", svg(source));
+  assert.ok("png" in drawn, source + JSON.stringify(drawn));
+  return drawn.png;
+};
+const named = async (source: string, what: string) => assert.deepEqual(await drawPicture("unrelated", svg(source)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what }, source);
+const canvas = (inside: string, root = "") => `<svg viewBox="0 0 200 100" ${root}>${inside}</svg>`;
+
 test("what one element sets says nothing about another", async () => {
-  const draw = async (source: string) => {
-    const drawn = await drawPicture("unrelated", svg(source));
-    assert.ok("png" in drawn, source + JSON.stringify(drawn));
-    return drawn.png;
-  };
-  const refused = async (source: string, what: string) => assert.deepEqual(await drawPicture("unrelated", svg(source)), { reason: "Picture not drawn. Artifacts can\u2019t draw what it uses: " + what }, source);
-  const picture = (inside: string, root = "") => `<svg viewBox="0 0 200 100" ${root}>${inside}</svg>`;
+  const [draw, refused, picture] = [shows, named, canvas];
   const space = (name: string) => `color-interpolation-filters="${name}"`;
   const lit = '<feDistantLight azimuth="0" elevation="60"/>';
   for (const [name, key, inside, converted] of [["feDropShadow", "flood-color", "", "sRGB"], ["feDiffuseLighting", "lighting-color", lit, "linearRGB"]] as const) {
@@ -946,6 +971,77 @@ test("what one element sets says nothing about another", async () => {
   assert.equal(await draw(word(".a{COLOR:green}")), await draw(word(".a{color:green}")));
   assert.equal(await draw(word(".b{ALIGNMENT-BASELINE:hanging}")), await draw(word("")));
   await refused(word(".b{PAINT-ORDER:stroke}"), "paint-order: stroke");
+});
+
+test("a length for part of a text goes with an unrelated heading in the middle", async () => {
+  const [draw, refused, picture] = [shows, named, canvas];
+  const part = (anchor: string, inside = "", more = "") => picture(`<text x="100" y="20" ${anchor}>${inside}A <tspan textLength="60">Label</tspan></text>${more}`);
+  const one = await draw(part(""));
+  // Neither changes a text that has nothing in it.
+  for (const more of ['<text text-anchor="middle"/>', '<text class="h"/><style>.h{text-anchor:end}</style>', '<text lengthAdjust="spacingAndGlyphs"/>']) assert.equal(await draw(part("", "", more)), one, more);
+  assert.equal(await draw(part('lengthAdjust="spacing"')), one);
+  for (const source of [part('text-anchor="middle"'), part('style="TEXT-ANCHOR:END"'), part("", '<tspan text-anchor="middle">B</tspan>'), picture(`<g text-anchor="end">${part("")}</g>`), part("", "", "<style>text{text-anchor:middle}</style>")])
+    await refused(source, "textLength with <tspan>");
+  for (const source of [part("").replace("textLength", 'lengthAdjust="spacingAndGlyphs" textLength'), part('lengthAdjust="spacingAndGlyphs"')]) await refused(source, "textLength with <tspan>");
+});
+
+test("a shape that only moves is drawn whatever box another one turns in", async () => {
+  const [draw, refused, picture] = [shows, named, canvas];
+  const box = (one: string, other: string, css = "") => picture(`<style>${css}</style><rect class="a" width="20" height="20" ${one}/><rect class="b" x="60" y="40" width="20" height="20" ${other}/>`);
+  const turned = await draw(box('transform="translate(4 4)"', 'transform="rotate(20)"'));
+  for (const source of [
+    box('style="transform-box:fill-box;transform:translate(4px, 4px)"', 'transform="rotate(20)"'), box('transform="translate(4 4)"', 'style="transform:rotate(20deg)"', ".a{transform-box:fill-box}"),
+    box('style="transform:translate(4px, 4px)"', 'transform="rotate(20)"', ".a{transform-box:fill-box!important}"), box('style="transform-box:fill-box;transform:translate(4px, 4px)"', "", ".b{transform:rotate(20deg)}"), box('transform="translate(4 4)"', 'transform="rotate(20)"', "rect{transform-box:fill-box}.b{transform-box:view-box}"),
+  ]) assert.equal(await draw(source), turned, source);
+  for (const source of [box("", 'transform="rotate(20)"', "rect{transform-box:fill-box}"), box("", "", "[width]{TRANSFORM-BOX:Fill-Box}.b{transform:scale(2)}"), box("", 'style="transform-box:content-box" transform="skewX(9)"')]) await refused(source, "CSS transform-box");
+});
+
+test("a black shadow is drawn next to one without a colour", async () => {
+  const [draw, picture] = [shows, canvas];
+  const black = (colour: string) => picture(`<rect color="red" width="40" height="40" fill="blue" style="filter:drop-shadow(9px 9px 0 ${colour})"/><rect x="90" width="40" height="40" style="filter:drop-shadow(9px 9px 0)"/>`);
+  assert.equal(await draw(black("black")), await draw(black("#000")));
+});
+
+test("white-space counts only for a text it reaches that has spaces to keep", async () => {
+  const [draw, refused, picture] = [shows, named, canvas];
+  const lines = '<text x="9" y="60">\n    <tspan>Net</tspan>\n    <tspan>of  tax</tspan>\n  </text>';
+  const [style, reason] = ['style="white-space:pre"', "white-space: pre"];
+  const beside = (attributes: string, css = "", other = lines, inside = "Total 5") => picture(`<style>${css}</style><g><text class="a" x="9" y="30" ${attributes}>${inside}</text></g>${other}`);
+  const plain = await draw(beside(""));
+  for (const source of [beside(style), beside('white-space="pre"'), beside("", ".a{white-space:pre}"), beside("", "g{white-space:pre-wrap}"), beside('style="white-space:pre-line"')]) assert.equal(await draw(source), plain, source);
+  const text = (inside: string, attributes = "") => picture(`<text x="9" y="30" ${attributes}>${inside}</text>`);
+  for (const [given, same] of [
+    [text(`\n  <tspan ${style}>Net</tspan>\n  <tspan>of  tax</tspan>\n`), text("Net of tax")],
+    [text('A<tspan style="white-space:normal">\n  B</tspan>', style), text("A&#160;B")],
+    [picture(`<defs><text id="t" x="9" y="30">A  B</text></defs><use href="#t"/><text y="60" ${style}>C</text>`), picture('<text x="9" y="30">A B</text><text y="60">C</text>')],
+  ]) assert.equal(await draw(given), await draw(same), given);
+  for (const source of [
+    beside("", "text{white-space:pre}"), beside(style, "", "", "Total  5"), beside(style, "", "", "Total 5 "), beside(style, "", "", " Total 5"), picture(`<g ${style}>${lines}</g>`), picture(lines, style),
+    text(`A <tspan ${style}>B  C</tspan>`), text(`A <tspan ${style}> B</tspan>`), text(`<tspan ${style}>A </tspan> B`), text(`A<tspan ${style}> </tspan>\n B`), text("A\nB", style + ' xml:space="preserve"'),
+    picture(`<defs><text id="t" x="9" y="30">A  B</text></defs><use href="#t" ${style}/>`), picture(`<defs><text id="t" x="9" y="30">A  B</text></defs><use href="#t"/><use href="#t" y="30" ${style}/>`),
+  ]) await refused(source, reason);
+});
+
+test("a style for one shape, line or label says nothing about the others", async () => {
+  const [draw, refused, picture] = [shows, named, canvas];
+  // A gradient that a rule puts on something else than the curve with a marker.
+  const marker = '<marker id="m" markerWidth="4" markerHeight="4"><path d="M0 0h4v4z"/></marker>';
+  const curve = (css: string, around = "<g>") => picture(`<style>${css}</style><linearGradient id="g"><stop stop-color="red"/><stop offset="1"/></linearGradient>${marker}<rect class="bar" width="20" height="20"/>${around}<path class="wave" d="M10 90C30 0 90 0 110 90S180 160 190 60" fill="none" stroke="red" marker-mid="url(#m)"/></g>`);
+  assert.notEqual(await draw(curve(".bar{fill:url(#g)}")), await draw(curve("")));
+  for (const source of [curve(".wave{stroke:url(#g)}"), curve(".b{stroke:url(#g)}", '<g class="b">')]) await refused(source, "marker-mid on a curve whose size counts for a paint, clip, mask or filter");
+  // An outline in percent next to a symbol, not around it or in it.
+  const symbol = '<symbol id="s" viewBox="0 0 20 20"><path d="M2 5h16" stroke="red"/></symbol><use href="#s" x="100" width="60" height="60"/>';
+  const outline = (width: string, attributes = "", css = "") => picture(`<style>${css}</style>${symbol}<g class="b" ${attributes}><path d="M10 80h80" stroke="#000" ${width}/></g>`);
+  const wide = await draw(outline(`stroke-width="${Math.hypot(200, 100) / Math.SQRT2 / 20}"`));
+  for (const source of [outline("", 'stroke-width="5%"'), outline("", "", ".b{stroke-width:5%}"), outline("", "", ".b path{stroke-width:5%}")]) assert.equal(await draw(source), wide, source);
+  await refused(picture(`<g stroke-width="5%">${symbol}</g>`), "stroke-width in % around a <symbol>");
+  await refused(picture(`<g><g><g>${symbol.replace("<use", '<use stroke-width="5%"')}</g></g></g>`), "stroke-width in % around a <symbol>");
+  await refused(picture(`<style>symbol path{stroke-width:5%}</style>${symbol}`), "CSS stroke-width in % in a <symbol>");
+  // The colour of a line that only another text has.
+  const label = (one: string, other: string, css = "") => picture(`<style>${css}</style><text class="n" y="30" ${one}>One</text><text y="70" ${other}>Two</text>`);
+  const [under, red] = ['text-decoration="underline"', ".n{text-decoration-color:red}"];
+  assert.equal(await draw(label("", under, red)), await draw(label("", under)));
+  await refused(label(under, "", red), "CSS text-decoration-color");
 });
 
 test("a selector that ends in an attribute is for what has it, not for what is around that", async () => {
