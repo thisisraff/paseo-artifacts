@@ -77,23 +77,26 @@ export function inspectApp(send) {
       seen: (block?.innerText || block?.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 180),
     }, "*");
   }
-  // The App must not notice the pointer. Scrolling still works, because wheel and touch aren't stopped.
-  const pointer = "pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave click dblclick auxclick contextmenu dragstart submit";
-  for (const type of pointer.split(" "))
+  // The App must not notice the person. What the browser does by itself still works for the first list: scrolling and moving the focus.
+  const kept = "pointerdown touchstart touchmove touchend touchcancel wheel focus blur focusin focusout";
+  const stopped = "pointerup pointermove pointerover pointerout pointerenter pointerleave mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave click dblclick auxclick contextmenu dragstart submit";
+  for (const type of (kept + " " + stopped).split(" ")) {
+    const keep = kept.includes(type);
     addEventListener(type, (event) => {
       // The App's own events are not the person's.
       if (!commenting || !event.isTrusted) return;
       apply(stopImmediatePropagation, event, []);
-      if (type !== "pointerdown") apply(preventDefault, event, []);
-      if (type === "pointermove") hover(event.target);
+      if (!keep) apply(preventDefault, event, []);
+      if (type === "pointermove" || type === "focusin") hover(event.target);
+      if (type === "mouseleave" && event.target === document) hover();
       if (type === "click") pick(event.target, event.clientX, event.clientY);
     }, true);
-  document.addEventListener("mouseleave", () => commenting && hover());
-  addEventListener("focusin", (event) => commenting && hover(event.target), true);
+  }
   for (const type of ["keydown", "keyup", "keypress"])
     addEventListener(type, (event) => {
-      if (!commenting || !event.isTrusted || event.key === "Tab") return;
+      if (!commenting || !event.isTrusted) return;
       apply(stopImmediatePropagation, event, []);
+      if (event.key === "Tab") return;
       apply(preventDefault, event, []);
       if (type !== "keydown") return;
       if (event.key === "Escape") send({ type: "app-exit" }, "*");
