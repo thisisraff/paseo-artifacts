@@ -50,7 +50,7 @@ test("client bundle loads, registers and disposes on native without DOM globals"
 });
 
 // Each call to Library evaluates the real JSX with fresh component state.
-async function libraryHost(os: "android" | "web") {
+async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
@@ -74,6 +74,8 @@ async function libraryHost(os: "android" | "web") {
   const module = { exports: {} as Record<string, Component> };
   const actions = new Map<string, () => void>();
   const buttons: { text: string; disabled: boolean; press: () => void }[] = [];
+  const frames: Record<string, unknown>[] = [];
+  const layouts: ((event: { nativeEvent: { layout: { width: number } } }) => void)[] = [];
   const jsx = (element: string | Component, props: Record<string, unknown>) => {
     if (typeof element === "function") return element(props);
     if (element === "Pressable")
@@ -82,6 +84,8 @@ async function libraryHost(os: "android" | "web") {
         disabled: !!props.disabled,
         press: props.onPress as () => void,
       });
+    if (element === "HtmlFrame") frames.push(props);
+    if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
     // A menu entry.
@@ -120,7 +124,7 @@ async function libraryHost(os: "android" | "web") {
           return {
             useState: (v: unknown) => [
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
-              () => {},
+              (next: unknown) => void (v === 0 && (pages.width = next)),
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
@@ -214,7 +218,7 @@ async function libraryHost(os: "android" | "web") {
     layout: { compact: true },
     workspaceId: "studio",
   };
-  return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving };
+  return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving, frames, layouts };
 }
 
 test("archived sheet cards show cached cells or a placeholder without requesting workbook rows", async () => {
@@ -522,6 +526,31 @@ test("a document shows diagrams and SVG as images, or says why not, on the phone
   assert.equal(refetched.pop(), "picture");
   pages.loading = true;
   assert.match(show(diagram), /Drawing diagram/);
+});
+
+test("a diagram wider than its frame scrolls sideways on the phone, and nothing else does", async () => {
+  const { module, props, pages, frames, layouts } = await libraryHost("ios");
+  pages.document = { key: "flow.md", markdown: "```mermaid\ngantt\n```", revision: "abc" };
+  const show = () => {
+    module.exports.DocumentEditor({ ...props, name: "flow.md", view: { mode: "preview" } });
+    return frames.at(-1)!.scrollEnabled;
+  };
+  const picture = { png: "UE5H", width: 1200, height: 220, minWidth: 960, title: "Plan" };
+  pages.picture = picture;
+  assert.equal(show(), true);
+  for (const [width, minWidth, scrolls] of [
+    [366, 960, true],
+    [959, 960, true],
+    // Left to HtmlFrame, which scrolls only a picture taller than its limit.
+    [960, 960, undefined],
+    [366, 54, undefined],
+    // An SVG shrinks to any width.
+    [366, 0, undefined],
+  ] as const) {
+    pages.picture = { ...picture, minWidth };
+    layouts.at(-1)!({ nativeEvent: { layout: { width } } });
+    assert.equal(show(), scrolls, `${minWidth} in ${width}`);
+  }
 });
 
 // Paseo 0.22 reports these with a null project and hides them from the plugin's server side.

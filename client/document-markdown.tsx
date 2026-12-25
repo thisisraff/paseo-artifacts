@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { documentId, documentParts, drawPicture, pictureLimit, type Picture } from "../shared/pictures";
 
@@ -28,6 +28,7 @@ type Props = { text: string; theme: PluginTheme };
 
 function Drawing({ picture, document, ...props }: Props & { picture: Picture; document: string }) {
   const { theme } = props;
+  const [frame, setFrame] = useState(0);
   const draw = useRpc(drawPicture);
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ["paseo-artifacts", "", "picture", document, picture.kind, picture.source],
@@ -67,11 +68,18 @@ function Drawing({ picture, document, ...props }: Props & { picture: Picture; do
           <img src={uri} alt={title} style={{ display: "block", width: "100%", minWidth, height: "auto" }} />
         </div>
       ) : (
-        <View accessible accessibilityRole="image" accessibilityLabel={title}>
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={title}
+          onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout.width)}
+        >
           <HtmlFrame
             html={`<style>body{margin:0;background:#fff}img{display:block;width:100%;min-width:${minWidth}px}</style><img src="${uri}">`}
             height={Math.min(height, 600)}
             autoHeight={{ min: 1, max: 4000 }}
+            // By default it scrolls only a picture taller than max.
+            scrollEnabled={minWidth > frame || undefined}
           />
         </View>
       )}
