@@ -110,15 +110,15 @@ The renderer covers static SVG. A picture that uses something it would skip stay
 - Selectors such as `:root`, `:nth-child()`, `:not()`, `~` and `[fill^="#f"]`, except `:root` with only a background or size. Also nested rules, `!important` in a style sheet, and `@supports` or size queries in `@media`.
 - Right-to-left `direction`, small caps, `paint-order` on text or around it, `paint-order: inherit`, and `white-space: pre` where it would keep line breaks or repeated spaces. `xml:space="preserve"` keeps spaces, unless CSS such as `white-space: normal` is set on that text itself.
 - Characters its fonts lack, such as Chinese or Arabic. It has Latin, Greek, Cyrillic, Hebrew, emoji, including flags, keycaps, skin tones and joined people, and some symbols, such as →, ✓ and ★. It lacks many arrows and maths signs, such as ⇒, ∈ and ⋮.
-- An animation of a shape that starts hidden, with `opacity: 0` or `visibility: hidden`, whose end can’t be told, such as one that repeats, doesn’t use `forwards` or `both`, is an `<animate>` element, or names keyframes it can’t find, such as ones inside `@media` or a name from `var()`.
-- A CSS animation with `forwards` or `both` under a selector such as `:nth-child()`, though `animation-delay` works there. `!important` on an animated shape. An animation to `currentColor` on a group or `<use>`.
+- An animation of a shape that starts hidden, with `opacity: 0` or `visibility: hidden`, whose end can’t be told, such as one that repeats forever, doesn’t use `forwards` or `both`, is an `<animate>` element, or names keyframes it can’t find, such as ones inside `@media` or a name from `var()`.
+- A CSS animation with `forwards` or `both` under a selector such as `:nth-child()`, though `animation-delay` works there. One that stops partway, such as after 1.5 rounds, or whose `animation-direction`, `animation-fill-mode` or `animation-iteration-count` is set on its own with `var()`. `!important` on an animated shape. An animation to `currentColor` on a group or `<use>`.
 
 These look different without a notice:
 
 - All text uses Arimo, which looks like Arial, so serif and monospace text loses its look. Emoji are drawn in one colour and without their skin tone.
 - With `text-anchor` middle or end, `dx` inside the text and `letter-spacing` can move it by up to their own size. With `textLength`, `letter-spacing` can move letters as much. `baseline-shift: super` and `sub` move text a little less than in a browser.
 - Vertical text can be a pixel or two to the side. Hidden parts of a text can leave a second space, and an underline under parts of different sizes has another thickness. An underline set around a `<text>`, such as on a link, has the colour of the text, where a browser takes that of the link.
-- A CSS animation with `forwards` or `both` is drawn as it ends. Others, and `<animate>` elements, are left out, and the picture shows each shape without them.
+- A CSS animation with `forwards` or `both` is drawn as it ends, also with `reverse` or `alternate`. Others, and `<animate>` elements, are left out, and the picture shows each shape without them.
 - Rounded corners and shadows on the picture as a whole are left out.
 - A shadow inside a group with a blurring `url()` filter fades a little earlier where it reaches past that filter’s region.
 - `<feDisplacementMap>` moves edges by a different amount, so a rough or wavy edge has another outline.

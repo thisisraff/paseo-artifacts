@@ -774,7 +774,6 @@ test("a picture that fades in is drawn as it ends, or named", async () => {
   );
   for (const source of [
     shape(fade + ".a{opacity:0;animation:fade 1s infinite}"),
-    shape(fade + ".a{opacity:0;animation:fade 1s 2 alternate both}"),
     shape(fade + ".a{opacity:0;animation:fade 1s}"),
     shape("", 'opacity="0"').replace("</svg>", '<animate href="#i" attributeName="opacity" to="1" dur="1s" fill="freeze"/></svg>'),
     shape("", 'opacity="0"', '<animate attributeName="opacity" from="0" to="1" dur="1s" fill="freeze"/>'),
@@ -885,6 +884,64 @@ test("an animation under a selector only a browser can tell is named if it matte
   // Only the delay differs, or nothing is hidden, or it is for other shapes.
   for (const css of [fade + ".a:nth-child(3){animation-delay:.2s}", ".a:nth-child(3){animation:fade 1s infinite}", fade + ".b:not(.c){animation:none}"])
     assert.equal(await image(two(css)), plain, css);
+});
+
+test("an animation that runs backwards or in turns is drawn at the frame it stops on", async () => {
+  const shape = (css: string, attributes = "") =>
+    `<svg viewBox="0 0 90 40"><style>${css}</style><rect class="a" x="5" y="5" width="20" height="30" ${attributes}/></svg>`;
+  const move = "@keyframes f{from{transform:translate(9px)}to{transform:translate(40px)}}";
+  const [plain, start, end] = await Promise.all(["", 'transform="translate(9)"', 'transform="translate(40)"'].map((at) => image(shape("", at))));
+  for (const [how, last] of [
+    ["", end], ["2", end], ["2.0", end], ["0", start], ["reverse", start], ["3 reverse", start], ["0 reverse", end],
+    ["alternate", end], ["2 alternate", start], ["3 alternate", end],
+    ["alternate-reverse", start], ["2 alternate-reverse", end], ["3 alternate-reverse", start],
+  ])
+    for (const [fill, drawn] of [["forwards", last], ["both", last], ["backwards", plain], ["", plain]])
+      assert.equal(await image(shape(move + `.a{animation:f 1s ${how} ${fill}}`)), drawn, how + " " + fill);
+  assert.equal(await image(shape(move + ".a{animation:f 1s 2 forwards;animation-direction:alternate}")), start);
+  // Out and back with the same frames.
+  assert.equal(await image(shape(move + ".a{animation:f 1s forwards, f 1s 2s reverse forwards}")), start);
+  // Without a first or last frame it is the shape's own value, or what the animation before it left.
+  const to = "@keyframes f{to{transform:translate(40px)}}";
+  assert.equal(await image(shape(to + ".a{animation:f 1s reverse forwards}")), plain);
+  assert.equal(await image(shape(to + ".a{animation:f 1s forwards, f 1s 2s reverse forwards}")), end);
+  assert.equal(await image(shape("@keyframes f{from{opacity:0}}.a{animation:f 1s reverse both}")), await image(shape("", 'opacity="0"')));
+  assert.equal(await image(shape("@keyframes f{from{opacity:0}to{opacity:1}}.a{opacity:0;animation:f 1s 2 alternate both}")), await image(shape("", 'opacity="0"')));
+  // One that stops between two frames, or that only a browser can tell.
+  assert.equal(await refusal(shape(move + ".a{animation:f 1s 1.5 forwards}")), "animation-iteration-count: 1.5");
+  assert.equal(await refusal(shape(move + ".a{animation:f 1s forwards;animation-direction:var(--d)}")), "animation-direction: var");
+  assert.equal(await image(shape(move + ".a{animation:f 1s 1.5}")), plain);
+});
+
+test("the first and last frames of an animation count however their percentage is written", async () => {
+  const shape = (frames: string, how = "") =>
+    `<svg viewBox="0 0 90 40"><style>@keyframes f{${frames}}.a{opacity:0;animation:f 1s ${how} forwards}</style><rect class="a" x="5" y="5" width="50" height="30"/></svg>`;
+  const plain = await image(shape("to{opacity:1}"));
+  const hidden = await image(shape("to{opacity:0}"));
+  assert.notEqual(plain, hidden);
+  for (const at of ["100.0%", "100.00%", "1e2%", "+100%", "0.0%, 100.0%", "TO", "50%,100%"])
+    assert.equal(await image(shape(`0.0%{opacity:0}${at}{opacity:1}`)), plain, at);
+  for (const at of ["0.0%", "0%", ".0%", "-0%", "0e1%", "From", "0.0%, 50%"])
+    assert.equal(await image(shape(`${at}{opacity:1}100.0%{opacity:0}`, "reverse")), plain, at);
+  // The later of two for the same moment wins, and a browser skips one past the end.
+  assert.equal(await image(shape("100.0%{opacity:0}to{opacity:1}")), plain);
+  assert.equal(await image(shape("to{opacity:1}100.0%{opacity:0}")), hidden);
+  assert.equal(await image(shape("to{opacity:1}100%, 120%{opacity:0}")), plain);
+});
+
+test("what is in brackets or quotes doesn't split a selector", async () => {
+  const two = (css: string) => `<svg viewBox="0 0 90 40"><style>@keyframes fade{from{opacity:0}to{opacity:1}}${css}</style><g class="g"><rect class="a" width="20" height="30"/><rect class="a b" data-t="a + b" x="40" width="20" height="30"/></g></svg>`;
+  const hidden = ".a{opacity:0}";
+  for (const one of [".a:nth-child(2n+1)", ".a:nth-child(2n + 1)", ".a:nth-child(-n+3)", ".g > .a:nth-child( n + 1 )", ".a:not(g > .c)", ".a:is(.g > .a)", ".a:is(:not(.c), .d)",
+    ".a:not(:is(:not(.b)))", ".a:nth-child(2n+1) + .b", ".a~.b", ".a ~ .b"])
+    assert.equal(await refusal(two(hidden + one + "{animation:fade 1s forwards}")), "the selector " + one, one);
+  const plain = await image(two(""));
+  const second = await image(two(".a:first-child{opacity:0}"));
+  for (const one of ['[data-t="a + b"]', ".a + .b", ".a+.b", ".g>.a+.b", ".g > .a + .b"])
+    assert.equal(await image(two(hidden + one + "{animation:fade 1s forwards}")), second, one);
+  // For other shapes.
+  for (const one of [".c:nth-child(2n+1)", ".a:is(.g > .c)", ".a:is(circle, .c > .d)", ".a ~ .c"])
+    assert.equal(await image(two(one + "{animation:fade 1s reverse forwards}")), plain, one);
 });
 
 test("a curve is as large as what it draws, not as the points that make it", async () => {

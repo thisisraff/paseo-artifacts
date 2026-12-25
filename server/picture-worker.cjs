@@ -620,9 +620,9 @@ function tighter(given) {
 }
 
 // Words of an animation that name no keyframes.
-const timing = /^(?:none|ease(?:-in|-out|-in-out)?|linear|step-start|step-end|steps|cubic-bezier|infinite|normal|reverse|alternate(?:-reverse)?|forwards|backwards|both|running|paused|-?[\d.]+m?s|[\d.]+)$/i;
+const timing = /^(?:none|ease(?:-in|-out|-in-out)?|linear|step-start|step-end|steps|cubic-bezier|infinite|normal|reverse|alternate(?:-reverse)?|forwards|backwards|both|running|paused|[-+]?[\d.]+(?:e[-+]?\d+)?(?:m?s)?)$/i;
 const motions = {
-  "fill-mode": /^(?:forwards|both|backwards)$/i, "iteration-count": /^(?:infinite|[\d.]+)$/i,
+  "fill-mode": /^(?:forwards|both|backwards)$/i, "iteration-count": /^(?:infinite|[-+]?[\d.]+(?:e[-+]?\d+)?)$/i,
   direction: /^(?:reverse|alternate|alternate-reverse)$/i, "play-state": /^paused$/i,
 };
 const property = ({ text = "" }) => text.slice(0, Math.max(0, text.indexOf(":"))).trim().toLowerCase();
@@ -638,6 +638,26 @@ function motion(items) {
       ...Object.entries(motions).map(([name, pattern]) => add(name, (one) => one.find((word) => pattern.test(word)) ?? ""))];
   });
 }
+// When in an animation these keyframes are, from 0 to 1. A browser skips them all if one is none of these.
+function moments(start) {
+  const all = start.split(",").map((one) => {
+    const [, word, share] = /^\s*(?:(from|to)|([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?)%)\s*$/i.exec(one) ?? [];
+    return word ? +/to/i.test(word) : share / 100;
+  });
+  return all.every((one) => one >= 0 && one <= 1) ? all : [];
+}
+// Splits a selector, but not inside brackets or quotes.
+function apart(selector, between) {
+  const parts = [""];
+  let deep = 0;
+  for (const token of selector.match(/\\(?:[\da-f]{1,6}\s?|[^])|"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|[\s>+~]+|[^]/gi) ?? []) {
+    deep += /^[([]/.test(token) - /^[)\]]/.test(token);
+    if (deep || !between.test(token)) parts[parts.length - 1] += token;
+    else parts.push(token, "");
+  }
+  return parts.filter(Boolean);
+}
+const pieces = (selector) => apart(selector, /^[\s>+~]/);
 // What may hide or show a shape, and a value that keeps it from being seen.
 const maybe = /opacity$|^visibility$/;
 const hides = (name, given) =>
@@ -823,7 +843,7 @@ function supported(Resvg, svg, handwritten, size, root) {
       for (const kind of kinds(element, within)) index.get(key).add(kind);
     }
   function chosen(selector) {
-    const last = selector.trim().replace(/(\[[\w-]+)[^\]]*\]|\[[^\]]*\]|:[^\s>+]*/g, "$1").split(/[\s>+]+/).at(-1);
+    const last = (pieces(selector.trim()).at(-1) ?? "").replace(/(\[[\w-]+)[^\]]*\]|\[[^\]]*\]|:[^]*/g, "$1");
     const sets = (last.match(/[.#[]?[^.#[]+/g) ?? ["*"]).map((key) => index.get(key) ?? new Set());
     return [...sets[0]].filter((kind) => sets.every((set) => set.has(kind)));
   }
@@ -1042,17 +1062,19 @@ function supported(Resvg, svg, handwritten, size, root) {
   const percent = (kinds, name, given) => {
     if (outlined.test(name) && given.includes("%") && kinds.includes("with symbol")) refuse(`${name} in % around a <symbol>`);
   };
-  // Commas inside :is() and [] don't end a selector.
-  const listed = (selectors) => selectors.match(/(?:\([^)]*\)|\[[^\]]*\]|[^,])+/g) ?? [];
+  const listed = (selectors) => apart(selectors, /^,/).filter((one) => one !== ",");
   // How specific a selector without parts around it is, plus one, or 0 if it isn't for this element. It may hold more
   // than a name, classes and an ID, and this is undefined if only a browser can tell.
   function weigh(selector, found) {
     const element = found === top ? outermost : found;
+    // One with parts around it, inside :is() or :not(). Nothing is around the picture or next to it.
+    const parts = /[\s>+~]/.test(selector) ? pieces(selector) : [];
+    if (parts.length > 1) return found === top || weigh(parts.at(-1), found) === 0 ? 0 : undefined;
     let [weight, sure] = [1, true];
-    for (const part of selector.match(/\[[^\]]*\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[.#]?(?:[\w-]|[^\0-\x7f]|\\[^])+|[^]/g) ?? []) {
+    for (const part of selector.match(/\[[^\]]*\]|:[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[.#]?(?:[\w-]|[^\0-\x7f]|\\[\da-f]{1,6}\s?|\\[^])+|[^]/gi) ?? []) {
       const rest = part.slice(1).replace(/\\([^\da-f])/gi, "$1");
       let fits;
-      // Nothing is around the picture or next to it, and rule() reads these for the rest.
+      // rule() reads these.
       if (/^[\s>+~]/.test(part)) fits = false;
       else if (part === "*") fits = true;
       else if (/^:(?:root|first-child)$/i.test(part)) fits = /t$/i.test(part) ? found === top : !previous.get(found);
@@ -1081,6 +1103,8 @@ function supported(Resvg, svg, handwritten, size, root) {
     const weight = weigh(parts[at] ?? ">", element);
     if (!weight || !at) return weight;
     const how = parts[at - 1].trim();
+    // Only a browser can tell.
+    if (how === "~") return;
     for (let near = (how === "+" ? previous : parents).get(element); near; near = how ? undefined : parents.get(near)) {
       const more = rule(parts, near, at - 2);
       if (more) return weight + more - 1;
@@ -1133,7 +1157,7 @@ function supported(Resvg, svg, handwritten, size, root) {
     return [...new Set([...(used.length && !shown(element) ? [] : [parents.get(element)]), ...used].flatMap((one) => values(name, one)))];
   }
 
-  // By name: the properties the keyframes of an animation change, and the declarations of its last ones.
+  // By name: the properties the keyframes of an animation change, and the declarations of its first and last ones.
   const keyframes = new Map();
   // The animation properties under selectors that only a browser can tell.
   const unclear = [];
@@ -1148,9 +1172,9 @@ function supported(Resvg, svg, handwritten, size, root) {
         if (called && nested) keyframes.delete(called);
         else if (called) {
           // A browser reads past !important here.
-          const parts = inner.map(({ start: at = "", items: set = [] }) => ({ at, set: set.filter(({ text = "" }) => text && !/!\s*important$/i.test(text)) }));
+          const parts = inner.map(({ start: at = "", items: set = [] }) => ({ at: moments(at), set: set.filter(({ text = "" }) => text && !/!\s*important$/i.test(text)) }));
           keyframes.set(called, {
-            last: parts.filter(({ at }) => /(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(at)).flatMap(({ set }) => set.map(({ text }) => text)),
+            ends: [0, 1].map((end) => parts.filter(({ at }) => at.includes(end)).flatMap(({ set }) => set.map(({ text }) => text))),
             changes: parts.flatMap(({ set }) => set.map(property)),
           });
         }
@@ -1171,7 +1195,7 @@ function supported(Resvg, svg, handwritten, size, root) {
         const kept = declarations(inner, weight, kinds, one);
         const moving = handwritten ? motion(inner) : [];
         if (!kept && !moving.length) continue;
-        const parts = one.match(/(?:\[[^\]]*\]|[^\s>+[])+|[\s>+]+/g) ?? [];
+        const parts = pieces(one);
         const odd = one.replace(reading, "").match(/~|\[|\\|:(?!first-child\b)[\w-]+|&/);
         if (odd && moving.length) unclear.push({ one, parts, moving });
         for (const [name, given] of [...moving, ...listing(kept)]) {
@@ -1224,7 +1248,7 @@ function supported(Resvg, svg, handwritten, size, root) {
   for (const [element] of elements)
     if (/^(?:animate|set)$/.test(element.name) && (element.fill === "freeze" || maybe.test(element.attributeName)))
       doubtful((element.href ?? element["xlink:href"]) ? target(element) : parents.get(element), [element.attributeName]);
-  // The declarations of the last keyframes, which count for more than a style attribute.
+  // The declarations of the keyframes it stops on, which count for more than a style attribute.
   function ending(element) {
     const list = (kind) => (said("animation-" + kind, element) ?? "").split(",");
     const named = (names) => names.filter((words) => words && words !== "none").map((words) => keyframes.get(words.split(" ").find((word) => keyframes.has(word))));
@@ -1248,8 +1272,18 @@ function supported(Resvg, svg, handwritten, size, root) {
       const [frame] = named([words]);
       if (!words || words === "none") return [];
       const pick = (all) => all[i % all.length].trim();
-      // Whether it ends, and stays as its last keyframes have it.
-      if (frame && /^(?:forwards|both)$/i.test(pick(fills)) && /^(?:[1-9]\d*)?$/.test(pick(counts)) && /^(?:normal)?$/i.test(pick(directions)) && !/^paused$/i.test(pick(states))) return frame.last;
+      const [fill, given, direction] = [fills, counts, directions].map(pick);
+      const count = given ? Number(given) : 1;
+      // Whether it ends, and stays as the keyframes it stops on have it.
+      if (frame && /^(?:forwards|both|var|env|inherit)$/i.test(fill) && !/^infinite$/i.test(given) && !/^paused$/i.test(pick(states))) {
+        if (frame.changes.every((name) => idle.test(name))) return [];
+        if (/^(?:var|env|inherit)$/i.test(fill)) refuse("animation-fill-mode: " + fill);
+        else if (!/^\d+$/.test(count)) refuse("animation-iteration-count: " + given.slice(0, 20));
+        else if (/^(?:var|env|inherit)$/i.test(direction)) refuse("animation-direction: " + direction);
+        // Every other round of an alternate one runs the other way. Without any round it stays where it starts.
+        const turned = /reverse$/i.test(direction) !== (/^alternate/i.test(direction) && count > 0 && count % 2 === 0);
+        return frame.ends[+(turned !== count > 0)];
+      }
       doubtful(element, shows(frame));
       return [];
     });
