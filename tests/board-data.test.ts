@@ -1,8 +1,9 @@
 import { home } from "./home";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -572,4 +573,160 @@ test("data removed on disk stays gone after archiving", async () => {
   const dest = { root: await workspace(), project };
   const { key } = await continueIn({ archive: item }, dest, async () => false);
   assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "null" });
+});
+
+// A worktree that Paseo archives, removes and later recreates from Git at the same path.
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" });
+async function worktree(committed?: unknown) {
+  const t = await tracker();
+  const repo = await workspace();
+  git(repo, "init", "-q");
+  await cp(t.root, repo, { recursive: true });
+  if (committed) {
+    await t.ask(set("water", committed));
+    await cp(t.file, join(repo, "artifacts/designs", t.key, "state.json"));
+  }
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "Design");
+  const add = () => git(repo, "worktree", "add", "-f", "--detach", t.root);
+  await rm(t.root, { recursive: true });
+  add();
+  const item = async () => (await archived(project)).find((x) => x.artifactId === t.source.artifactId)!;
+  return {
+    ...t,
+    add,
+    item,
+    async remove() {
+      await archive(project, t.root, "Old");
+      git(repo, "worktree", "remove", "--force", t.root);
+    },
+    // What Continue in… brings back from the archived copy.
+    async continued(key: string) {
+      const dest = { root: await workspace(), project };
+      const copy = await continueIn({ archive: await item() }, dest, async () => true);
+      return (await boardState(dest.root, project, copy.key, "week", get(key))).value;
+    },
+  };
+}
+
+test("a recreated workspace without state.json continues with its stored data", async () => {
+  for (const first of [get("water"), { op: "list" as const }]) {
+    const t = await worktree();
+    await t.ask(set("water", 3));
+    await t.remove();
+    assert.equal(await t.continued("water"), "3");
+    t.add();
+    assert.deepEqual(await t.ask(first), { value: first.op === "get" ? "3" : '["water"]' });
+    assert.match(await readFile(t.file, "utf8"), /"water":3/);
+    assert.equal(await t.continued("water"), "3");
+    await t.ask(set("water", 4));
+    await t.remove();
+    const reply = await server(t.root)({ source: { archive: await t.item() }, board: "week", request: get("water") });
+    assert.deepEqual(value(reply), { value: "4" });
+    assert.equal(await t.continued("water"), "4");
+  }
+});
+
+test("a recreated workspace with an older committed state.json continues with the newer stored data", async () => {
+  const t = await worktree(1);
+  await t.ask(set("water", 2));
+  await t.remove();
+  t.add();
+  assert.match(await readFile(t.file, "utf8"), /"water":1/);
+  assert.deepEqual(await t.ask(get("water")), { value: "2" });
+  await t.remove();
+  assert.equal(await t.continued("water"), "2");
+});
+
+test("a first save in a recreated workspace keeps the earlier keys", async () => {
+  const t = await worktree();
+  await t.ask(set("water", 3));
+  await t.remove();
+  t.add();
+  await t.ask(set("walk", 1));
+  assert.deepEqual(await t.ask({ op: "list" }), { value: '["water","walk"]' });
+});
+
+test("a live copy of a recreated workspace takes its stored data along", async () => {
+  const t = await worktree();
+  await t.ask(set("water", 3));
+  await t.remove();
+  t.add();
+  const dest = { root: await workspace(), project };
+  const { key } = await continueIn(t.source, dest, async () => true);
+  assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "3" });
+});
+
+test("data removed from a recreated workspace stays gone, also after archiving again", async () => {
+  const t = await worktree();
+  await t.ask(set("water", 3));
+  await t.remove();
+  t.add();
+  await t.ask(get("water"));
+  await rm(t.file);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await t.ask(get("water")), { value: "null" });
+  await t.remove();
+  assert.equal(await t.continued("water"), "null");
+  t.add();
+  assert.deepEqual(await t.ask(get("water")), { value: "null" });
+});
+
+test("a workspace whose folder stayed keeps its own state.json, or none, after archiving", async () => {
+  const { root, file, ask } = await tracker();
+  await ask(set("water", 3));
+  await archive(project, root, "Local");
+  const mine = '{"version":1,"data":{"water":1}}';
+  await writeFile(file, mine);
+  assert.deepEqual(await ask(get("water")), { value: "1" });
+  assert.equal(await readFile(file, "utf8"), mine);
+  await archive(project, root, "Local");
+  await rm(file);
+  assert.deepEqual(await ask(get("water")), { value: "null" });
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+});
+
+test("a recreated workspace never replaces a state.json that Git doesn't have or that is newer", async () => {
+  const t = await worktree(1);
+  await t.ask(set("water", 2));
+  await t.remove();
+  t.add();
+  // Uncommitted, so it may exist nowhere else.
+  const mine = '{"version":1,"data":{"water":9}}';
+  await writeFile(t.file, mine);
+  assert.deepEqual(await t.ask(get("water")), { value: "9" });
+  assert.equal(await readFile(t.file, "utf8"), mine);
+  const stored = await Promise.all((await copies()).map((name) => readFile(join(store, name), "utf8")));
+  assert.ok(stored.some((raw) => raw.includes('"water":2')), "the stored data is kept too");
+  await t.remove();
+  assert.equal(await t.continued("water"), "9");
+  // Delete leaves neither behind.
+  const all = (await copies()).length;
+  await confirmDelete(await prepareDelete({ archive: await t.item() }), true, async () => true);
+  assert.equal((await copies()).length, all - 2);
+
+  // Committed after the stored copy was made.
+  const newer = await worktree(1);
+  await newer.ask(set("water", 2));
+  for (const name of await copies())
+    if ((await readFile(join(store, name), "utf8")).includes('"water":2')) await utimes(join(store, name), 1, 1);
+  await newer.remove();
+  newer.add();
+  assert.deepEqual(await newer.ask(get("water")), { value: "1" });
+});
+
+test("a stored copy from a newer version is never overwritten", async () => {
+  const t = await worktree();
+  const others = await copies();
+  await t.ask(set("water", 3));
+  const [name] = (await copies()).filter((n) => !others.includes(n));
+  const newer = '{"version":9,"data":{}}';
+  await writeFile(join(store, name), newer);
+  await t.ask(set("water", 4));
+  assert.equal(await readFile(join(store, name), "utf8"), newer);
+  await t.remove();
+  t.add();
+  await assert.rejects(t.ask(set("water", 5)), RegExp(newerMessage));
+  const stored = await Promise.all((await copies()).map((n) => readFile(join(store, n), "utf8")));
+  assert.ok(stored.includes(newer));
 });

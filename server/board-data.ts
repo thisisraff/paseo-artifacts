@@ -1,9 +1,12 @@
+import { execFile } from "node:child_process";
+import { readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
 import type { ArchiveItem } from "../shared/library";
-import type { Source } from "./library";
+import type { Live, Source } from "./library";
 import { atomic, folder, read, serialize, sourceRevision } from "./files";
 import { archivedSnapshot, removeFile, stateDirectory } from "./revisions";
 import { designFile, NewerArtifacts, storedFile } from "./storage-format";
@@ -69,29 +72,92 @@ export function boardState(root: string, project: string, key: string, board: st
   return serialize(root, key, async () => {
     const dir = await folder(root, key);
     const design = requireBoard(await read(join(dir, "design.json")), board);
-    const raw = await readState(dir);
+    const { raw, keep } = await openState(dir, project, root, design.artifactId);
     const { value, next } = apply(raw, request);
     if (next !== undefined && next !== raw) await atomic(dir, stateName, next, raw);
     // Archiving gives no chance to read the folder first, so keep the copy current here. Reads
     // refresh it too, which picks up an agent's own edit or an earlier failure.
-    await keepState(project, root, design.artifactId, next ?? raw).catch(() => {});
+    await keep(next ?? raw).catch(() => {});
     return { value, before: dataRevision(raw), after: dataRevision(next ?? raw) };
   });
 }
+export const liveState = ({ root, project, key, artifactId }: Live) =>
+  serialize(root, key, async () => (await openState(await folder(root, key), project, root, artifactId)).raw);
 
-// The latest data of one workspace's copy, for after that workspace is gone.
-const copyName = (id: string, workspace: string) => sourceRevision(JSON.stringify([id, workspace])) + ".json";
-export async function keepState(project: string, root: string, id: string | undefined, raw: string | null) {
-  if (!id) return;
-  const name = copyName(id, sourceRevision(root));
-  // No file means no data. An old copy must not bring it back.
-  if (raw === null) return forgetCopy(project, name);
+// The latest data of one workspace's copy, for after that workspace is gone. The name also says
+// which folder it came from, because Paseo can recreate a removed worktree at the same path.
+// An empty copy records that the data was removed, so an older copy can't bring it back.
+const copyName = (id: string, workspace: string) => sourceRevision(JSON.stringify([id, workspace])) + "-";
+async function ownName(root: string, id: string) {
+  const { ino, birthtimeNs } = await stat(root, { bigint: true });
+  return copyName(id, sourceRevision(root)) + sourceRevision(`${ino}-${birthtimeNs}`) + ".json";
+}
+// Newest first.
+async function storedCopies(project: string, id: string, workspace: string) {
+  const dir = await stateDirectory(project, false).catch(orNull);
+  if (!dir) return [];
+  const copies = [];
+  for (const name of await readdir(dir))
+    if (name.startsWith(copyName(id, workspace)))
+      copies.push({ dir, name, time: (await stat(join(dir, name))).mtimeMs });
+  return copies.sort((a, b) => b.time - a.time);
+}
+
+// Whether Git has these exact bytes, from before the given time.
+async function committedBefore(dir: string, raw: string, time: number) {
+  const git = async (...args: string[]) =>
+    (await promisify(execFile)("git", args, { cwd: dir, timeout: 5000, maxBuffer: 4_000_000 })).stdout;
+  try {
+    if ((await git("cat-file", "blob", "HEAD:./" + stateName)) !== raw) return false;
+    const seconds = await git("log", "-1", "--no-show-signature", "--format=%at", "--", stateName);
+    return seconds !== "" && Number(seconds) * 1000 <= time;
+  } catch {
+    return false;
+  }
+}
+
+// A recreated folder first takes over the data stored for the removed one.
+async function openState(dir: string, project: string, root: string, id: string | undefined) {
+  const raw = await readState(dir);
+  if (!id) return { raw, keep: async () => {} };
+  const own = await ownName(root, id);
+  const copies = await storedCopies(project, id, sourceRevision(root)).catch(() => null);
+  // Without the store there's no telling what an earlier folder left, so record nothing yet.
+  if (!copies) return { raw, keep: async () => {} };
+  const keep = (next: string | null) => keepState(project, root, id, next, own);
+  const [last] = copies;
+  if (!last || copies.some(({ name }) => name === own)) return { raw, keep };
+  const stored = await read(join(last.dir, last.name));
+  if (!stored) return { raw, keep };
+  if (stored !== raw) {
+    // Only Git's older bytes may be replaced. Any other file may exist nowhere else, so keep both.
+    if (raw !== null && !(await committedBefore(dir, raw, last.time))) return { raw, keep };
+    await atomic(dir, stateName, stored, raw);
+  }
+  await rename(join(last.dir, last.name), join(last.dir, own));
+  return { raw: stored, keep };
+}
+
+export async function keepState(project: string, root: string, id: string, raw: string | null, own?: string) {
+  if (raw === null && !(await storedCopies(project, id, sourceRevision(root))).length) return;
+  const name = own ?? (await ownName(root, id));
   const dir = await stateDirectory(project, true);
-  if ((await read(join(dir, name)).catch(() => null)) !== raw) await atomic(dir, name, raw);
+  const stored = await read(join(dir, name)).catch(orNull);
+  if (stored === (raw ?? "")) return;
+  if (stored && isNewer(stored)) throw new NewerArtifacts();
+  await atomic(dir, name, raw ?? "");
+}
+function isNewer(raw: string) {
+  try {
+    stateFile.decode(raw);
+  } catch (error) {
+    return error instanceof NewerArtifacts;
+  }
+  return false;
 }
 export async function keptState({ project, artifactId, workspace }: ArchiveItem) {
-  const dir = await stateDirectory(project, false).catch(orNull);
-  return dir && read(join(dir, copyName(artifactId, workspace))).catch(orNull);
+  const [last] = await storedCopies(project, artifactId, workspace);
+  return last ? (await read(join(last.dir, last.name))) || null : null;
 }
 
 export async function forgetState(source: Source) {
@@ -99,11 +165,7 @@ export async function forgetState(source: Source) {
     "archive" in source
       ? [source.archive.project, source.archive.artifactId, source.archive.workspace]
       : [source.project, source.artifactId, sourceRevision(source.root)];
-  await forgetCopy(project, copyName(id, workspace));
-}
-async function forgetCopy(project: string, name: string) {
-  const dir = await stateDirectory(project, false).catch(orNull);
-  if (dir) await removeFile(join(dir, name));
+  for (const { dir, name } of await storedCopies(project, id, workspace)) await removeFile(join(dir, name));
 }
 
 async function archivedState(item: ArchiveItem, board: string, request: DataRequest) {
