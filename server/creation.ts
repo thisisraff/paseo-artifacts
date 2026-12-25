@@ -18,6 +18,8 @@ import {
   saveDocument as saveDocumentRpc,
 } from "../shared/document";
 import { operations } from "./formats";
+import { drawPicture } from "../shared/pictures";
+import { drawPicture as draw } from "./pictures";
 import { exportWord } from "./export";
 import { DocumentError, folder, serialize } from "./files";
 import { dataRevision, readState } from "./board-data";
@@ -1302,6 +1304,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       };
     }
   });
+  server.handle(drawPicture, ({ document, ...picture }) => draw(document, picture));
   server.handle(saveDocumentRpc, ({ workspaceId, key, base, markdown }, { paseo }) =>
     change(paseo, workspaceId, key, base, markdown),
   );
