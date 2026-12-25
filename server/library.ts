@@ -1,13 +1,15 @@
+import { runs } from "../shared/design";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { rmdir, unlink } from "node:fs/promises";
 import { designFile } from "./storage-format";
 import type { Format, ArchiveItem } from "../shared/library";
+import { requireApp } from "./app";
 import { validateBoard } from "./board";
 import { documentContent } from "./documents";
 import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
-import { cachedPoster } from "./posters";
+import { appPoster, cachedPoster } from "./posters";
 import { keepState, keptState, liveState, stateName } from "./board-data";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
@@ -59,15 +61,12 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
   const labels = design.boards.map((b) => b.title ?? b.id);
   let capture = null;
   if (html) {
-    if (board.mode === "interactive") {
+    if (runs(board.mode)) {
       if (snapshot.key)
-        capture = await cachedPoster(
-          snapshot.posterRoot,
-          snapshot.key,
-          board.id,
-          html,
-          () => keptState(item),
-        );
+        capture =
+          board.mode === "component"
+            ? await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)
+            : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item));
     } else {
       try {
         validateBoard(html);
@@ -119,7 +118,8 @@ export function continueIn(
     for (const board of design.boards) {
       const html = files[board.file];
       if (!html) throw new ChangedDesign();
-      validateBoard(html, undefined, undefined, board.mode);
+      if (board.mode === "component") await requireApp(html);
+      else validateBoard(html, undefined, undefined, board.mode);
       copy[board.file] = html;
     }
     // Saved data comes along, but it isn't part of the snapshot.

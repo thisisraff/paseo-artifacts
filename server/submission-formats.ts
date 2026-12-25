@@ -22,6 +22,9 @@ export const reject = (code: string, problem: string, fix: string, at: Partial<P
 
 const newScreen = {
   ...screenSchema.shape,
+  // An App is source, which these tools don't take. The tools of a brief or an Ask do.
+  mode: z.enum(["static", "interactive"]).optional()
+    .describe("Static by default. Only opt into interactive for an explicitly requested self-contained JavaScript prototype, or a page that must remember what a person enters."),
   width: screenSchema.shape.width.optional(),
   height: screenSchema.shape.height.optional(),
   notes: z.string().max(notesLimit).optional().describe("Speaker notes, for slides only"),
@@ -417,7 +420,7 @@ const spreadsheet: Adapter = {
 export const adapters: Record<StoredFormat, Adapter> = { design, document, spreadsheet };
 
 const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
-export const guides: Record<Format, string> = {
+export const guides: Record<Exclude<Format, "app">, string> = {
   design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts.\n${guidance.design.replace(revisionGuide + "\n", "")}`,
   slides: `Each slide is a screen of 1920×1080: ${page} Order the screens as the deck. One call takes about 100 KB. For a longer deck set planned to the full number of slides, send the first ones, then add the rest with ${reviseName} and op screen. The deck is unfinished until every planned slide is saved.\n${guidance.slides.replace(revisionGuide + " " + slideGuide + "\n", "").replace("On each new render include screen.notes", "On every slide include notes")}`,
   document: `Send complete plain Markdown. No front matter, wrapper fence or HTML.\n${guidance.document}`,

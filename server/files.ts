@@ -45,6 +45,8 @@ export async function folder(root: string, key: string, create = false) {
 }
 
 export class ChangedDesign extends Error {}
+// Only these fixed diagnostics may cross the tool boundary.
+export class BoardValidationError extends Error {}
 export function sourceRevision(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }

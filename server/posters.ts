@@ -1,8 +1,11 @@
+import { runs } from "../shared/design";
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
 import { realpath } from "node:fs/promises";
+import { parse, serialize as toHtml, type DefaultTreeAdapterTypes } from "parse5";
 import { usesData } from "../shared/board-data";
-import { snapshot, type Snapshot } from "../shared/poster";
+import { snapshot, type Poster, type Snapshot } from "../shared/poster";
+import { checkApp } from "./app";
 import { validateBoard } from "./board";
 import { atomic, folder, read, sourceRevision, serialize, ChangedDesign } from "./files";
 import { dataRevision, readState, stateName } from "./board-data";
@@ -11,8 +14,32 @@ import { designFile } from "./storage-format";
 
 function validate(value: unknown) {
   const data = snapshot.parse(value);
-  validateBoard(data.html);
+  // Only an agent's own HTML needs a data-art-id. An empty one, which no page can have, stands in.
+  validateBoard(data.html, new Set([""]));
   return data;
+}
+
+// An App may draw what a board can't have, such as a form, an outside link or an ID used twice.
+// None of it does anything in a still, so leave it out instead of refusing the picture.
+function inert(html: string) {
+  const document = parse(html);
+  const ids = new Set<string>();
+  function visit(node: DefaultTreeAdapterTypes.Node) {
+    if ("tagName" in node) {
+      if (node.tagName === "form") node.tagName = node.nodeName = "div";
+      node.attrs = node.attrs.filter(({ name, value }) => {
+        if (name === "data-art-id") return value.trim() && value.length <= 120 && !ids.has(value) && ids.add(value);
+        if (name === "href") return value.startsWith("#");
+        if (name === "src") return value.startsWith("data:image/");
+        return !/^(on.*|srcdoc|srcset|action|formaction|ping|poster|background|target|data-art-to)$/i.test(name);
+      });
+    }
+    if (!("childNodes" in node)) return;
+    node.childNodes = node.childNodes.filter((child) => !/^(animate.*|set)$/i.test(child.nodeName));
+    node.childNodes.forEach(visit);
+  }
+  visit(document);
+  return toHtml(document);
 }
 
 // One bounded cache file per board. Preserve recent source versions
@@ -25,16 +52,16 @@ async function boardSource(root: string, key: string, id: string, allowStatic = 
   const path = await folder(root, key);
   const design = designFile.read(await read(join(path, "design.json")));
   const board = design.boards.find((b) => b.id === id);
-  if (allowStatic && board === design.boards[0] && board.mode !== "interactive")
+  if (allowStatic && board === design.boards[0] && !runs(board.mode))
     return { path, file: board.file, still: board };
-  if (board?.mode !== "interactive") throw new ChangedDesign();
-  return { path, file: board.file };
+  if (!board || !runs(board.mode)) throw new ChangedDesign();
+  return { path, file: board.file, app: board.mode === "component" };
 }
 
-export async function loadPoster(root: string, key: string, board: string, expected?: string) {
+export async function loadPoster(root: string, key: string, board: string, expected?: string): Promise<Poster | null> {
   // A source-change notification may beat the studio's next design read.
   // A stale request must never signal that the old HTML needs to run.
-  const { path, file, still } = await boardSource(root, key, board, expected === undefined);
+  const { path, file, still, app } = await boardSource(root, key, board, expected === undefined);
   if (still) {
     // Static covers need no capture or cache. Apply the same inert snapshot limits.
     try {
@@ -44,9 +71,20 @@ export async function loadPoster(root: string, key: string, board: string, expec
       return null;
     }
   }
-  const html = await read(join(path, file));
-  if (expected && sourceRevision(html) !== expected) throw new ChangedDesign();
-  return cachedPoster(sourceRevision(await realpath(root)), key, board, html, () => readState(path));
+  const source = await read(join(path, file));
+  if (expected && sourceRevision(source) !== expected) throw new ChangedDesign();
+  const workspace = sourceRevision(await realpath(root));
+  return app
+    ? appPoster(workspace, key, board, source)
+    : cachedPoster(workspace, key, board, source, () => readState(path));
+}
+// One file holds the latest still, then the ones before it. An App's can also name the
+// version that crashed on its last run.
+type Still = Snapshot & { revision: string; state?: string };
+async function stills(dir: string, name: string) {
+  const { edits = [], crashed, ...latest } = JSON.parse(await read(join(dir, name)));
+  // An App that crashed before its first still leaves a file with only that.
+  return { crashed, entries: [latest, ...edits].filter((entry) => entry.html) as Still[] };
 }
 
 // With `state`, a still taken with other saved data doesn't count as current.
@@ -60,9 +98,8 @@ export async function cachedPoster(
   try {
     const dir = await posterDirectory(workspace, false);
     const name = sourceRevision(JSON.stringify([key, board])) + ".json";
-    const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
     const hash = sourceRevision(html);
-    const match = [latest, ...edits].find((entry) => entry.revision === hash);
+    const match = (await stills(dir, name)).entries.find((entry) => entry.revision === hash);
     if (!match) return null;
     const { revision: _revision, state: taken, ...data } = match;
     if (state && usesData(html) && taken !== dataRevision(await state())) return null;
@@ -71,6 +108,42 @@ export async function cachedPoster(
     // Old unversioned caches, removed boards and invalid captures have no still.
     return null;
   }
+}
+// An App keeps its last good still while a newer version is broken or hasn't run yet.
+export async function appPoster(workspace: string, key: string, board: string, source: string): Promise<Poster | null> {
+  try {
+    const hash = sourceRevision(source);
+    const dir = await posterDirectory(workspace, false);
+    const { crashed, entries } = await stills(dir, sourceRevision(JSON.stringify([key, board])) + ".json");
+    const { revision: _revision, state: _state, ...data } = entries.find((entry) => entry.revision === hash) ?? entries[0];
+    return { ...validate(data), ...(crashed === hash || (await checkApp(source)).problem ? { needsFix: true } : {}) };
+  } catch {
+    return null;
+  }
+}
+// What the Library shows. An App that has never worked has no still, but says so.
+export async function readStill(root: string, key: string, id: string): Promise<Poster | null> {
+  const still = await loadPoster(root, key, id);
+  const { path, file, app } = await boardSource(root, key, id, true);
+  if (still || !app) return still;
+  const source = await read(join(path, file));
+  const { dir, name } = await location(root, key, id, false).catch(() => ({ dir: "", name: "" }));
+  const crashed = await stills(dir, name).then((saved) => saved.crashed, () => undefined);
+  return crashed === sourceRevision(source) || (await checkApp(source)).problem
+    ? { html: "", width: 1, height: 1, needsFix: true }
+    : null;
+}
+// The studio saw this version crash. Its next good run stores a still, which drops the mark.
+export async function crashPoster(root: string, key: string, id: string, revision: string) {
+  return serialize(root, key, async () => {
+    const { path, file, app } = await boardSource(root, key, id);
+    if (!app || sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
+    const { dir, name } = await location(root, key, id, true);
+    const saved = await read(join(dir, name)).then((raw) => JSON.parse(raw)).catch(() => ({}));
+    await atomic(dir, name, JSON.stringify({ ...saved, crashed: revision }));
+    captures.get(JSON.stringify([path, id]))?.forEach((changed) => changed());
+    return true;
+  });
 }
 // Watch the containing directory so atomic replacement does not leave the
 // subscription on a detached inode. Only a hint crosses the wire. Every
@@ -142,11 +215,12 @@ export async function storePoster(
   state?: string,
 ) {
   return serialize(root, key, async () => {
-    const { path, file } = await boardSource(root, key, id);
+    const { path, file, app } = await boardSource(root, key, id);
+    const still = app ? { ...data, html: inert(data.html) } : data;
     if (sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
     // Another window saved data since this capture. Keep the still that shows it.
     if (state && state !== dataRevision(await readState(path))) return false;
-    await keepPoster(root, key, id, revision, data, state);
+    await keepPoster(root, key, id, revision, still, state);
     return true;
   });
 }
@@ -168,10 +242,9 @@ export async function keepPoster(
   const current = { ...checked, revision, state };
   let value = JSON.stringify(current);
   try {
-    const { edits = [], ...latest } = JSON.parse(await read(join(dir, name)));
     const previous = [];
     const seen = new Set([revision]);
-    for (const entry of [latest, ...edits]) {
+    for (const entry of (await stills(dir, name)).entries) {
       if (seen.has(entry.revision)) continue;
       if (previous.length >= (handEdit ? 16 : 4)) break;
       seen.add(entry.revision);

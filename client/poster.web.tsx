@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { posterChanged, readPoster, type Snapshot } from "../shared/poster";
+import { posterChanged, readPoster, type Poster as Capture } from "../shared/poster";
 import type { PosterRef, PickerProps } from "./canvas-types";
 import { useImages, type ImageSource } from "./images";
 import { still } from "./still.web";
@@ -50,7 +50,7 @@ export function StillImage({
   children,
 }: {
   height: number | string;
-  capture: Snapshot;
+  capture: Capture;
   // Where the page's pictures are, when not on this computer.
   images?: ImageSource;
   children: React.ReactNode;
@@ -58,7 +58,7 @@ export function StillImage({
   const html = useImages(capture.html, images);
   const src = useMemo(() => {
     try {
-      return html === undefined ? null : still({ ...capture, html });
+      return html ? still({ ...capture, html }) : null;
     } catch {
       return null;
     }
@@ -81,7 +81,7 @@ export function StillImage({
     observer.observe(box);
     return () => observer.disconnect();
   }, [sourceWidth, sourceHeight, src]);
-  if (!src) return <>{children}</>;
+  if (!src) return <>{children}{capture.needsFix && <NeedsFix height={height} />}</>;
   return (
     <span
       style={{
@@ -114,6 +114,22 @@ export function StillImage({
           height: capture.height,
         }}
       />
+      {capture.needsFix && <NeedsFix height={height} />}
+    </span>
+  );
+}
+
+// Its own colors, readable over any picture in both themes. A small picture has no room for it.
+function NeedsFix({ height }: { height: number | string }) {
+  if (typeof height === "number" && height < 100) return null;
+  return (
+    <span
+      style={{
+        position: "absolute", left: 8, bottom: 8, padding: "2px 7px", borderRadius: 5,
+        font: "600 11px -apple-system, sans-serif", color: "#fff", background: "#b42318",
+      }}
+    >
+      Needs a fix
     </span>
   );
 }

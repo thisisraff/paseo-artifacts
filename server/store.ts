@@ -11,6 +11,7 @@ import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
 import { sizeError, slideLimit, slideSize } from "../shared/slides";
+import { checkApp, requireApp } from "./app";
 import { BoardValidationError, boardProblems, validateBoard } from "./board";
 import { dataRevision, readState } from "./board-data";
 import { keepPoster, loadPoster } from "./posters";
@@ -20,7 +21,7 @@ import { followHeading, patchPage } from "./html-patch";
 import type { FeedbackAction, Pin } from "../shared/feedback";
 import { editSchema, type Edit } from "../shared/edit";
 import { read, folder, sourceRevision, serialize, ChangedDesign } from "./files";
-import { available, commit, discardCreated, version, type Files } from "./revisions";
+import { available, commit, discardCreated, previewHistory, version, type Files } from "./revisions";
 export { ChangedDesign, read, sourceRevision, designRoot } from "./files";
 
 const placeholder = "<!doctype html><html><body></body></html>";
@@ -384,7 +385,11 @@ export function publish(
       const before = files[previous.file];
       const expected = typeof input === "string" ? baseRevision : input.baseRevision;
       if (!before || expected !== sourceRevision(before)) throw new ChangedDesign();
-      validateBoard(before, undefined, undefined, previous.mode);
+      const app = previous.mode === "component";
+      // An App broken by a hand edit has to stay patchable. The result is checked below.
+      if (!app) validateBoard(before, undefined, undefined, previous.mode);
+      else if (typeof input !== "string" && input.ops.some((op) => "element" in op))
+        throw new BoardValidationError("An App has no HTML elements to replace. Patch it with find and replace.");
       html = typeof input === "string" ? input : applyOps(before, input.ops);
     } else {
       if (baseRevision && !previous)
@@ -393,15 +398,31 @@ export function publish(
       html = input;
     }
     const mode = typeof input === "string" ? screen?.mode : details.mode;
+    const app = mode === "component";
+    if (app && design.kind === "deck")
+      throw new BoardValidationError("Slides can't be Apps. Use a static slide.");
+    if (previous && !initial && app !== (previous.mode === "component"))
+      throw new BoardValidationError(
+        "A screen can't switch between HTML and an App. Render it with a new screen.id.",
+      );
     const ids = new Set<string>();
-    const links = validateBoard(html, ids, undefined, mode);
-    const others = design.boards.filter((item) => item !== previous);
-    const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
-    if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
-    const candidate = details.id + ".html";
-    const file =
-      previous?.file ??
-      (candidate in files ? details.id + "_" + randomUUID() + ".html" : candidate);
+    if (app) await requireApp(html);
+    const links = app ? [] : validateBoard(html, ids, undefined, mode);
+    if (!app) {
+      const others = design.boards.filter((item) => item !== previous);
+      const [picture] = [...(await imageProblems(html)), ...(await pixelProblems([html, ...pagesOf(others, files)]))];
+      if (picture) throw new BoardValidationError(picture.problem + " " + picture.fix);
+    }
+    const extension = app ? ".tsx" : ".html";
+    const candidate = details.id + extension;
+    const file = previous?.file.endsWith(extension)
+      ? previous.file
+      : candidate in files
+        ? details.id + "_" + randomUUID() + extension
+        : candidate;
+    // An App can't take over the HTML placeholder's file.
+    const unused = previous && file !== previous.file ? previous.file : undefined;
+    if (unused) delete files[unused];
     const board = {
       ...previous,
       ...details,
@@ -427,11 +448,12 @@ export function publish(
       { [file]: html },
       batch,
     );
+    if (unused) await unlink(join(state.dir, unused));
     return {
       title: design.title,
       revision,
       sourceRevision: board.sourceRevision,
-      warnings: boardWarnings(html, board),
+      warnings: app ? [] : boardWarnings(html, board),
       missing: [
         ...new Set(
           design.pins
@@ -499,7 +521,7 @@ export async function edit(
     if ("element" in action) {
       const board = state.design.boards.find((b) => b.id === action.board);
       const html = board && state.files[board.file];
-      if (!board || !html) throw Error("Check the board file.");
+      if (!board || !html || board.mode === "component") throw Error("Check the board file.");
       const updated = patchPage(html, action, board.mode);
       validateBoard(updated, undefined, undefined, board.mode);
       if (board.mode === "interactive") {
@@ -529,9 +551,19 @@ export async function edit(
 export async function preview(root: string, key: string, project = root) {
   const { design, revision, files } = await checked(root, key);
   const names = new Map<string, Set<string>>();
-  const boards = design.boards.map((board) => {
+  const boards = await Promise.all(design.boards.map(async (board) => {
     try {
       const html = files[board.file];
+      if (board.mode === "component") {
+        const source = html ?? "";
+        return {
+          ...board,
+          source,
+          sourceRevision: sourceRevision(source),
+          html: null,
+          error: source ? ((await checkApp(source)).problem ?? null) : `${board.file} is missing or empty.`,
+        };
+      }
       if (!html) throw Error();
       if (html === placeholder) return { ...board, html: null, error: null };
       const ids = new Set<string>();
@@ -560,7 +592,7 @@ export async function preview(root: string, key: string, project = root) {
               : "Check " + board.file + " for missing or invalid HTML.",
       };
     }
-  });
+  }));
   return {
     kind: design.kind,
     planned: design.planned && design.planned > design.boards.length ? design.planned : undefined,
@@ -582,6 +614,31 @@ export async function preview(root: string, key: string, project = root) {
       ),
     ...(await available(project, root, design.artifactId, revision)),
   };
+}
+
+// What the studio runs for an App: the saved source or, when that doesn't compile, the last
+// version in History that does. `savedAt` marks the older one.
+export async function openApp(root: string, key: string, id: string, expected: string, project = root) {
+  const { design, files } = await checked(root, key);
+  const board = design.boards.find((b) => b.id === id);
+  if (board?.mode !== "component") throw new ChangedDesign();
+  const source = files[board.file] ?? "";
+  if (sourceRevision(source) !== expected) throw new ChangedDesign();
+  const { code } = await checkApp(source);
+  if (code !== undefined) return { code, revision: expected, savedAt: undefined };
+  const history = design.artifactId
+    ? await previewHistory(project, design.artifactId, sourceRevision(root))
+    : undefined;
+  const seen = new Set([source]);
+  for (const entry of history?.entries.toReversed() ?? []) {
+    const older = (await history!.files(entry.after))[board.file];
+    if (!older || seen.has(older)) continue;
+    seen.add(older);
+    const { code } = await checkApp(older);
+    if (code !== undefined)
+      return { code, revision: sourceRevision(older), savedAt: Date.parse(entry.at) };
+  }
+  return { code: null, revision: undefined, savedAt: undefined };
 }
 
 type Receipt = {
