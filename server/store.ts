@@ -150,6 +150,10 @@ export function reviseDesign(
       };
       if (existing.has(id)) changed ??= { change: index + 1, screen: id };
       let board = boards.find((item) => item.id === id);
+      if (board?.mode === "component" && (change.op === "screen" || change.op === "element")) {
+        fail("app-source", "This screen is an App, not HTML.", "Change its source with op replace. For an HTML page use a new screen ID.");
+        continue;
+      }
       if (change.op === "screen") {
         const { op: _, html, ...details } = change;
         if (details.title) retitled.add(id);
@@ -209,6 +213,15 @@ export function reviseDesign(
     const patch: Files = {};
     for (const [id, { change, html }] of pages) {
       const board = boards.find((item) => item.id === id)!;
+      if (board.mode === "component" && !failed.has(id)) {
+        const { problem } = await checkApp(html);
+        if (problem) problems.push({ code: "app", change, screen: id, problem, fix: "Correct the source and send the change again." });
+        else {
+          board.sourceRevision = sourceRevision(html);
+          patch[board.file] = html;
+        }
+        continue;
+      }
       const found = failed.has(id) ? [] : [...boardProblems(html, board.mode), ...(await imageProblems(html))];
       problems.push(...found.map((problem) => ({ ...problem, change, screen: id })));
       if (failed.has(id) || found.length) continue;

@@ -4702,3 +4702,101 @@ test("a copy of an App is an App, and only an App", async (t) => {
   assert.notEqual(copy.key, key);
   assert.equal((await f.view(copy.key)).boards[0].source, source);
 });
+
+// The tools every chat has came from another branch than Apps, so check them together.
+async function savedApp(t: TestContext) {
+  const f = await setup(t);
+  const { key } = await f.submit("A counter", undefined, "agent", "app");
+  const tools = (await f.open())!;
+  const call = async (name: string, input: object) => {
+    const tool = tools.find((item) => item.name === "paseo_artifacts_" + name)!;
+    return tool.execute(tool.input.parse(input), f.context);
+  };
+  const source = 'export default function App() {\n  return <p data-art-id="total">North</p>;\n}';
+  const screen = { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" };
+  const saved = await call("render", { screen, source, title: "Sales" });
+  assert.ok(!saved.isError, saved.text);
+  const artifact = formatSchema.enum.design + "/" + key;
+  const run = async (name: string, input: object) => JSON.parse((await call(name, input)).text!);
+  const revise = async (...changes: object[]) =>
+    run("revise", { artifact, revision: (await f.view(key)).revision, changes });
+  const file = f.file(key, "sales.tsx");
+  return { ...f, key, artifact, source, call, run, revise, file, saved };
+}
+
+test("any chat’s tools read an App as source, also a broken one", async (t) => {
+  const { artifact, source, run, file, key, view } = await savedApp(t);
+  const overview = await run("inspect", { artifact });
+  assert.deepEqual(overview.screens.map(({ id, mode, bytes }: Record<string, unknown>) => [id, mode, bytes]), [["sales", "component", source.length]]);
+  const whole = await run("inspect", { artifact, screen: "sales" });
+  assert.deepEqual([whole.source, whole.html, whole.problem], [source, undefined, undefined]);
+  assert.equal((await run("inspect", { artifact, screen: "sales", find: "North" })).matches.length, 1);
+  assert.equal((await run("inspect", { artifact, screen: "sales", element: "total" })).problems[0].code, "app-source");
+  await writeFile(file, source.replace("</p>", ""));
+  const broken = await run("inspect", { artifact, screen: "sales" });
+  assert.match(broken.source, /North/);
+  assert.match(broken.problem, /line 2/);
+  assert.equal((await view(key)).boards.length, 1);
+});
+
+test("any chat can change an App’s source, and never into HTML or a broken App", async (t) => {
+  const { source, revise, file, run, artifact } = await savedApp(t);
+  const saved = await revise({ op: "replace", screen: "sales", find: "North", replace: "South" });
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+  const south = source.replace("North", "South");
+  assert.equal(await readFile(file, "utf8"), south);
+  const html = '<html><body><h1 data-art-id="title">Page</h1></body></html>';
+  const size = { title: "Sales", width: 900, height: 600 };
+  for (const [change, code] of [
+    [{ op: "replace", screen: "sales", find: "</p>", replace: "" }, "app"],
+    [{ op: "element", screen: "sales", element: "total", outerHTML: '<p data-art-id="total">West</p>' }, "app-source"],
+    [{ op: "screen", id: "sales", ...size, html }, "app-source"],
+  ] as const) {
+    const refused = await revise(change);
+    assert.deepEqual([refused.status, refused.problems[0].code, refused.problems[0].screen], ["rejected", code, "sales"], JSON.stringify(refused));
+    assert.equal(await readFile(file, "utf8"), south);
+  }
+  // A page beside the App is a screen like any other.
+  assert.equal((await revise({ op: "screen", id: "about", ...size, html })).status, "saved");
+  assert.deepEqual((await run("inspect", { artifact })).screens.map(({ id }: { id: string }) => id), ["sales", "about"]);
+});
+
+test("no tool writes over a change to an App that its chat hasn’t read", async (t) => {
+  const { source, revise, file, call, key, artifact, view } = await savedApp(t);
+  const theirs = source.replace("North", "Mine");
+  await writeFile(file, theirs);
+  const baseRevision = (await view(key)).boards[0].sourceRevision;
+  const patch = () => call("patch", { design: key, id: "sales", baseRevision, ops: [{ find: "Mine", replace: "Agent" }] });
+  const render = () => call("render", { screen: { id: "sales", title: "Sales", width: 1000, height: 700, mode: "component" }, source, baseRevision });
+  for (const refused of [await patch(), await render()]) assert.match(refused.text!, /read-first/);
+  assert.equal((await revise({ op: "replace", screen: "sales", find: "Mine", replace: "Agent" })).problems[0].code, "read-first");
+  assert.equal(await readFile(file, "utf8"), theirs);
+  await call("inspect", { artifact, screen: "sales" });
+  assert.ok(!(await patch()).isError);
+  assert.match(await readFile(file, "utf8"), /Agent/);
+});
+
+test("a check says that it can’t draw an App, and the tools for any chat don’t offer to make one", async (t) => {
+  const { artifact, run, view, key, saved, open, revise } = await savedApp(t);
+  assert.doesNotMatch(saved.text!, /paseo_artifacts_check/);
+  const { revision } = await view(key);
+  for (const input of [{}, { screens: ["sales"] }]) {
+    const result = await run("check", { artifact, revision, ...input });
+    assert.equal(result.status, "validated", JSON.stringify(result));
+    assert.match(result.preview, /can’t draw an App/);
+  }
+  // Beside a page, the page is drawn and the App still counts as not checked.
+  const page = '<html><body><h1 data-art-id="title">Page</h1></body></html>';
+  assert.equal((await revise({ op: "screen", id: "about", title: "About", width: 900, height: 600, html: page })).status, "saved");
+  const mixed = await run("check", { artifact, revision: (await view(key)).revision });
+  assert.equal(mixed.status, "validated", JSON.stringify(mixed));
+  if (mixed.screens) {
+    assert.deepEqual(mixed.screens.map(({ screen }: { screen: string }) => screen), ["about"]);
+    assert.match(mixed.next, /can’t draw an App/);
+  } else assert.match(mixed.preview, /unavailable/); // No Chrome here.
+  const create = (await open())!.find(({ name }) => name === "paseo_artifacts_create")!;
+  const screens = (mode?: string) => [{ id: "one", title: "One", html: "<html><body></body></html>", mode }];
+  const input = { request: "one", format: formatSchema.enum.design, title: "One" };
+  assert.ok(create.input.safeParse({ ...input, screens: screens("interactive") }).success);
+  assert.ok(!create.input.safeParse({ ...input, screens: screens("component") }).success);
+});

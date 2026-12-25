@@ -134,6 +134,8 @@ const rowOf = (part: string) => {
 };
 const tooLong = (fix: string) => reject("too-long", "This is too long for one read.", fix);
 
+// What a screen's file holds: HTML, or an App's source, which stays readable when it can't run.
+const textOf = (board: Awaited<ReturnType<typeof preview>>["boards"][number]) => ("source" in board && board.source) || board.html;
 const design: Adapter = {
   content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
   ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
@@ -163,7 +165,7 @@ const design: Adapter = {
     }),
   async describe({ root, project }, key) {
     const { kind, title, revision, boards, planned } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     const ids = saved.map(({ id }) => id);
     const warnings = saved.flatMap((board) =>
       [
@@ -187,16 +189,18 @@ const design: Adapter = {
   },
   async read({ root, project }, key, input) {
     const { title, revision, controls, boards, planned } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     if (input.screen === undefined) {
       if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
       const shown = saved.slice((input.start ?? 1) - 1, input.end);
       const result = {
         title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
         ...(shown.length < saved.length && { order: saved.map(({ id }) => id) }),
-        screens: shown.map(({ id, title, width, height, mode, group, notes, html, error }) => ({
-          id, title, width, height, mode, group, notes, ...(html ? { bytes: Buffer.byteLength(html) } : { error }),
-        })),
+        screens: shown.map((board) => {
+          const { id, title, width, height, mode, group, notes, error } = board;
+          const text = textOf(board);
+          return { id, title, width, height, mode, group, notes, ...(text && { bytes: Buffer.byteLength(text) }), ...(error && { error }) };
+        }),
       };
       if (JSON.stringify(result).length > readLimit) throw tooLong(`Read parts of its ${saved.length} screens with start and end.`);
       return {
@@ -210,9 +214,12 @@ const design: Adapter = {
     const board = saved.find(({ id }) => id === input.screen);
     if (!board)
       throw reject("unknown-screen", `${JSON.stringify(title)} has no screen ${JSON.stringify(input.screen)}.`, "Use one of: " + saved.map(({ id }) => id).join(", ") + ".");
-    const { id, html } = board;
+    const { id } = board;
+    const app = "source" in board;
+    const html = textOf(board);
     if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
     const part = { title, revision, screen: id };
+    if (app && input.element) throw reject("app-source", "An App has no HTML elements.", "Read it whole or with find.", { screen: id });
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);
       if (endOffset - startOffset > readLimit) throw tooLong("Read a smaller element, or use find.");
@@ -220,16 +227,20 @@ const design: Adapter = {
     }
     if (input.find) return { saw: [{ part: "screen " + id, content: html, ranges: excerptRanges(html, input.find) }], result: { ...part, ...excerpts(html, input.find) } };
     if (html.length > readLimit) throw tooLong("Read parts of it with element or find.");
-    return { saw: [{ part: "screen " + id, content: html }], result: { ...part, html } };
+    return { saw: [{ part: "screen " + id, content: html }], result: { ...part, ...(app ? { source: html, ...(board.error && { problem: board.error }) } : { html }) } };
   },
   async contents({ root, project }, key) {
     const { revision, boards } = await preview(root, key, project);
-    const saved = boards.filter((board) => board.html || board.error);
+    const saved = boards.filter((board) => textOf(board) || board.error);
     return {
       revision,
       parts: Object.fromEntries([
         ["order", JSON.stringify(saved.map(({ id }) => id))],
-        ...saved.flatMap(({ id, html, notes }) => [...(html ? [["screen " + id, html]] : []), ["notes " + id, notes ?? ""]]),
+        ...saved.flatMap((board) => {
+          const { id, notes } = board;
+          const text = textOf(board);
+          return [...(text ? [["screen " + id, text]] : []), ["notes " + id, notes ?? ""]];
+        }),
       ]),
     };
   },

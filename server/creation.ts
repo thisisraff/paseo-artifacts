@@ -1086,7 +1086,8 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               JSON.stringify(missing) +
               ". Restore these exact IDs on their elements in this turn. Read this board again before rendering."
             : ". Verify the edit and resolve any handled pins.") +
-          ` ${checkTool} needs artifact design/${job.key} and artifactRevision ${revision}.` +
+          // An App has nothing that the check can draw.
+          ((screen ?? old)?.mode === "component" ? "" : ` ${checkTool} needs artifact design/${job.key} and artifactRevision ${revision}.`) +
           ("ops" in input || baseRevision ? " " + tellRemoved : "") +
           (warnings.length ? " Layout warning: " + warnings.join(" ") : ""),
       };
