@@ -127,7 +127,7 @@ export function useFeedback(
     open: Open | undefined;
     show: (next?: Open) => void;
     pane: Pane;
-    reveal: (board: string, tip?: { x: number; y: number }, element?: string) => void;
+    reveal: (board: string, tip?: { x: number; y: number }, element?: string, pin?: number) => void;
     refocus: (name?: string) => void;
   },
 ) {
@@ -710,7 +710,7 @@ export function useFeedback(
     whiteSpace: "nowrap",
   };
   function list() {
-    const { groups, done } = listPins(pins, boards);
+    const { groups, done } = listPins(pins, [...boards, ...(props.apps ?? [])]);
     const line = (p: CanvasPin) => {
       const gone = removed(p);
       return (
@@ -721,7 +721,7 @@ export function useFeedback(
           title={p.text}
           onClick={() => {
             openPin(p);
-            reveal(p.board, gone ? undefined : find(p)?.tip, p.element);
+            reveal(p.board, gone ? undefined : find(p)?.tip, p.element, p.pin);
           }}
         >
           <span style={mark(p, gone)}>{glyph(c, p)}</span>
@@ -753,7 +753,7 @@ export function useFeedback(
             style={rowStyle}
             onClick={() => {
               show({ kind: "write" });
-              reveal(draft.board, find(draft)?.tip, draft.element);
+              reveal(draft.board, find(draft)?.tip, draft.element, draft.pin);
             }}
           >
             <span style={mark(undefined)}>{draft.pin ?? "+"}</span>

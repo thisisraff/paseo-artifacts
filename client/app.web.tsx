@@ -22,7 +22,8 @@ type Props = CanvasProps & { files: PickerProps };
 // Designs that hold an App. Their HTML screens, if any, keep the canvas.
 export function Apps(props: Props) {
   const { boards, theme } = props;
-  const [chosen, choose] = useState<string>();
+  const [{ id: chosen, pin: openedPin }, set] = useState<{ id?: string; pin?: number }>({});
+  const choose = (id: string, pin?: number) => set({ id, pin });
   const apps = boards.filter((b) => b.mode === "component");
   const others = boards.filter((b) => b.mode !== "component");
   const page = chosen === "" && others.length ? undefined : (apps.find((b) => b.id === chosen) ?? apps[0]);
@@ -49,13 +50,13 @@ export function Apps(props: Props) {
     </>
   );
   return page ? (
-    <AppView {...props} key={page.id} page={page} picker={picker} go={(id) => choose(apps.some((b) => b.id === id) ? id : "")} />
+    <AppView {...props} key={page.id} page={page} picker={picker} openedPin={openedPin} go={(id, pin) => choose(apps.some((b) => b.id === id) ? id : "", pin)} />
   ) : (
-    <Canvas {...props} boards={others} apps={apps} openApp={choose} picker={picker} />
+    <Canvas {...props} boards={others} apps={apps} openApp={choose} openedPin={openedPin} picker={picker} />
   );
 }
 
-function AppView(props: Props & { page: Page; go: (board: string) => void }) {
+function AppView(props: Props & { page: Page; go: (board: string, pin?: number) => void }) {
   const { page, picker, status, theme, revision, hostId } = props;
   const c = theme.colors;
   const place = address(props, page);

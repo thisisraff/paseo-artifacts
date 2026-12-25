@@ -145,15 +145,17 @@ const appError = (board: string) =>
 
 // The real Canvas and playback, showing one running board in full Preview. `settle` ends the wait
 // for the change that board just made. With `mixed` screens, the design holds Apps too.
-function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: ReturnType<typeof chatBox>) {
+function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: ReturnType<typeof chatBox>, more: Props = {}) {
   const board = (id: string) => ({ id, title: id, mode: "interactive", x: 0, y: 0, width: 800, height: 600, html: `<p>${id}</p>`, error: null, sourceRevision: "1" });
   let boards: Props[] = mixed?.map((b) => ({ ...board(b.id), ...b })) ?? [board("week"), board("month")];
   const waits: (() => void)[] = [];
   const keys = new Set<(event: unknown) => void>();
   let show: (entries: unknown) => void = () => {};
+  let remembered: Props = {};
+  let canvas: Props = {};
   const props = {
-    hostId: "h", workspaceId: "w", fileKey: "k", revision: "1", controls: null, pins: [], remember() {}, files: { options: [], theme: { colors: {} } },
-    initial: { history }, theme: { colors: {} },
+    hostId: "h", workspaceId: "w", fileKey: "k", revision: "1", controls: null, pins: more.pins ?? [], remember: (state: Props) => void (remembered = state), files: { options: [], theme: { colors: {} } },
+    initial: { history, editing: more.editing }, theme: { colors: {} },
   };
   const module = { exports: {} as { Apps: unknown; Canvas: unknown } };
   const tree = renderer(() => ({ type: mixed ? module.exports.Apps : module.exports.Canvas, props: { ...props, boards } }));
@@ -167,7 +169,7 @@ function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: Ret
     "./images": { useImages: (html: string) => html },
     "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }), StillImage: "img" },
     "./recovery.web": { FrameGate: through, LiveSlot: through, HoldLoad: ({ children }: Props) => children(() => {}) },
-    "./editing.web": { useEditing: () => ({ state: {}, deselect() {}, forget() {} }) },
+    "./editing.web": { useEditing: (...args: any[]) => (canvas = { opened: args[0].openedPin, reveal: args[6] }, { state: {}, deselect() {}, forget() {} }) },
     "./live-board.web": {
       dataBridge: "",
       useLiveBoard: () => () => ({ instance: "i", receive() {}, settled: () => new Promise<void>((done) => waits.push(done)) }),
@@ -186,7 +188,7 @@ function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: Ret
     removeEventListener: (_: string, run: (event: unknown) => void) => keys.delete(run),
   };
   new Function("module", "require", "window", "document", "ResizeObserver", "IntersectionObserver", "cancelAnimationFrame", outputFiles[0]!.text)(
-    module, (name: string) => modules[name], window, { body: {}, activeElement: {} }, Resize, Intersection, () => {},
+    module, (name: string) => modules[name], window, { ...window, body: {}, activeElement: {} }, Resize, Intersection, () => {},
   );
   t.after(tree.close);
   const frame = () => tree.find((h) => h.props.testID === "interactive-preview");
@@ -223,6 +225,13 @@ function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: Ret
     // The App on screen, or "" for the canvas.
     screen: () => select("Screen")!.value,
     open: (id: string) => act(() => select("Screen")!.onChange({ target: { value: id } })),
+    remembered: () => remembered,
+    canvas: () => canvas,
+    choosePin(text: string) {
+      act(() => tree.find((h) => h.props["data-art-opener"] === "list")!.onClick());
+      act(() => tree.find((h) => h.props.className === "artifacts-pin-row" && h.props.title === text)!.onClick());
+    },
+    card: () => tree.find((h) => h.props.role === "dialog")?.["aria-label"],
     // The HTML screen in Preview.
     previewed: () => select("Preview screen")?.value,
     press: (element: string) => act(() => tree.find((h) => h.type === "HtmlFrame")!.onMessage({ type: "navigate", board: "home", element })),
@@ -352,6 +361,34 @@ test("a link in an HTML screen opens the App it names, also a broken one", (t) =
   }
   view.press("to-plan");
   assert.deepEqual([view.screen(), view.previewed()], ["", "plan"]);
+});
+
+const both = [
+  { id: "home", mode: undefined, links: [] },
+  { id: "stock", mode: "component", html: null, links: [] },
+  { id: "sales", mode: "component", html: null, links: [] },
+];
+test("choosing a pin of another board opens it there, from an App and from the canvas", (t) => {
+  const pin = (n: number, board: string) => ({ pin: n, board, element: "title", u: 0, v: 0, text: "On " + board, generation: 0, missing: false });
+  const view = preview(t, [], both, undefined, { pins: [pin(1, "home"), pin(2, "stock"), pin(3, "sales")] });
+  assert.equal(view.screen(), "stock");
+  view.choosePin("On sales");
+  assert.deepEqual([view.screen(), view.card()], ["sales", "Pin 3"]);
+  view.choosePin("On home");
+  assert.deepEqual([view.screen(), view.canvas().opened], ["", 1]);
+  view.act(() => view.canvas().reveal("stock", undefined, "title", 2));
+  assert.deepEqual([view.screen(), view.card()], ["stock", "Pin 2"]);
+  // Going there by hand opens nothing.
+  view.open("sales");
+  assert.equal(view.card(), undefined);
+});
+
+test("an App keeps a canvas edit that isn't saved yet", (t) => {
+  const pending = { phase: "failed", action: { kind: "text", board: "home", element: "title", text: "New" }, message: "Offline" };
+  const target = { board: "home", element: "title" };
+  const view = preview(t, [], both, undefined, { editing: { pending, target } });
+  assert.equal(view.screen(), "stock");
+  assert.deepEqual(view.remembered().editing, { pending, target, comment: undefined });
 });
 
 // The real Running, as an App or an interactive board, before its imported pictures have arrived.

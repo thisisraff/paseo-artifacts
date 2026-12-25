@@ -27,6 +27,12 @@ export function close(next: Open | undefined, comment: Comment | undefined, pins
   return { open: next, comment: next?.kind === "write" ? comment : leave(comment, pins) };
 }
 
+// What is open when a view starts: the pin it was opened for, or else a comment that was being written.
+export function firstOpen(pin: number | undefined, comment: Comment | undefined): Open | undefined {
+  if (pin && pin !== comment?.pin) return { kind: "pin", pin };
+  return comment?.text ? { kind: "write" } : undefined;
+}
+
 type Status = {
   label: string;
   tone: "send" | "agent" | "check" | "danger" | "done";

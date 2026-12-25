@@ -431,7 +431,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
   const [manual, setManual] = useState<View | null>(initial?.manual ?? null);
   const [fitSingle, setFitSingle] = useState(initial?.fitSingle ?? false);
   const [previewView, setPreviewView] = useState<View | null>(initial?.previewView ?? null);
-  const [history, setHistory] = useState<string[]>(initial?.history ?? []);
+  const [history, setHistory] = useState<string[]>(props.openedPin ? [] : (initial?.history ?? []));
   const [commenting, setCommenting] = useState(false);
   const [focused, setFocused] = useState<string>();
   const [selected, select] = useState<string | undefined>(initial?.selected);
@@ -585,7 +585,8 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     singleLive,
   );
   // Leave the canvas alone when the pin is already in sight.
-  function revealPin(id: string, tip?: { x: number; y: number }) {
+  function revealPin(id: string, tip?: { x: number; y: number }, _element?: string, pin?: number) {
+    if (props.apps?.some((b) => b.id === id)) return props.openApp?.(id, pin);
     if (singleLive) playback.stop();
     if (tip && tip.x >= 32 && tip.x <= size.width && tip.y >= 0 && tip.y <= size.height - 60) return;
     if (single) {
@@ -597,6 +598,14 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     choose(id);
     setManual(fit([target]));
   }
+  // Opened for a pin, so bring its screen into view once the canvas has a size.
+  const seeking = useRef(props.openedPin);
+  useEffect(() => {
+    const pin = size.width && props.pins.find((p) => p.pin === seeking.current);
+    if (!pin) return;
+    seeking.current = undefined;
+    revealPin(pin.board);
+  });
   function inspect(comment: boolean) {
     if (singleLive) playback.stop();
     setCommenting(comment);

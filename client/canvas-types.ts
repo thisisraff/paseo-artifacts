@@ -33,7 +33,9 @@ export type CanvasProps = {
   boards: Page[];
   // The design's Apps, which its HTML screens can link to. They open outside the canvas.
   apps?: Page[];
-  openApp?: (id: string) => void;
+  openApp?: (id: string, pin?: number) => void;
+  // A pin chosen in another view's list, which opened this one.
+  openedPin?: number;
   theme: PluginTheme;
   revision: string;
   save: (move: Move, revision: string) => Promise<void>;

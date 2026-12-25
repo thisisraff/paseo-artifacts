@@ -4,7 +4,7 @@ import { fromApp, type AppBlock } from "../shared/app-pins";
 import type { ElementInfo } from "../shared/runtime-protocol";
 import type { CanvasProps, Page } from "./canvas-types";
 import { useFeedback } from "./feedback.web";
-import { close, type Open } from "./pins";
+import { close, firstOpen, type Open } from "./pins";
 import { isPopup, srOnly } from "./popover.web";
 import type { Editing } from "./workspace";
 
@@ -29,15 +29,15 @@ export function useAppPins(
     live: boolean;
     root: React.RefObject<HTMLDivElement | null>;
     stage: React.RefObject<HTMLDivElement | null>;
-    go: (board: string) => void;
+    go: (board: string, pin?: number) => void;
   },
 ) {
   const { initial, remember, pins, theme: { colors: c } } = props;
   const [state, update] = useState<Editing>(() => ({ comment: initial?.editing?.comment }));
   // A pin can be half written when Paseo closes this view.
   const [before] = useState(initial);
-  useEffect(() => remember({ history: [], ...before, editing: { comment: state.comment } }), [remember, before, state.comment]);
-  const [open, setOpen] = useState<Open | undefined>(() => (state.comment?.text ? { kind: "write" } : undefined));
+  useEffect(() => remember({ history: [], ...before, editing: { ...before?.editing, comment: state.comment } }), [remember, before, state.comment]);
+  const [open, setOpen] = useState(() => firstOpen(props.openedPin, state.comment));
   const [wanted, setCommenting] = useState(false);
   const commenting = wanted && live;
   const [measured, setMeasured] = useState<{ run: string; blocks: AppBlock[] }>();
@@ -78,8 +78,8 @@ export function useAppPins(
     open,
     show,
     pane: { ...size, titled: false, compact: size.width <= 560, app: true },
-    reveal: (board, tip, element) => {
-      if (board !== page.id) go(board);
+    reveal: (board, tip, element, pin) => {
+      if (board !== page.id) go(board, pin);
       else if (tip && (tip.y < 0 || tip.y > size.height - 60 || tip.x < 0 || tip.x > size.width))
         send.current?.({ type: "app-reveal", element });
     },
@@ -90,6 +90,16 @@ export function useAppPins(
   });
   const now = useRef({ open, show, commenting, start: feedback.startPin });
   now.current = { open, show, commenting, start: feedback.startPin };
+
+  // Opened for a pin, so scroll to its part once the App draws it.
+  const seeking = useRef(props.openedPin);
+  useEffect(() => {
+    if (open?.kind !== "pin" || open.pin !== seeking.current) return void (seeking.current = undefined);
+    const element = pins.find((p) => p.pin === open.pin)?.element;
+    if (!element || !blocks?.some((b) => b.element === element)) return;
+    seeking.current = undefined;
+    send.current?.({ type: "app-reveal", element });
+  }, [open, blocks, pins]);
 
   // Close what is open when the person goes on elsewhere, also inside the App.
   const isOpen = !!open;
