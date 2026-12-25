@@ -21,7 +21,7 @@ Only the list of cards, and the saved pictures on them, cross from one computer 
 | Reading each computer, the filter, the status lines and saving the cache | `client/one-library.tsx` |
 | Another computer's saved picture | `client/remote-poster.web.tsx` |
 
-**Shared list.** Paseo runs one copy of the plugin's client per computer, all in the same window. Each copy adds an entry to a list on `globalThis`: `{ v1: { serverId, cards, open, poster } }`. The copy drawing the Library asks every other entry for its cards, checks them one by one and drops any it can't read. It gives each computer 30 seconds, and tries again 5 seconds after a failure. A slow computer holds up only its own cards.
+**Shared list.** Paseo runs one copy of the plugin's client per computer, all in the same window. Each copy adds an entry to a list on `globalThis`: `{ v1: { serverId, cards, open, poster, image } }`. The copy drawing the Library asks every other entry for its cards, checks them one by one and drops any it can't read. It gives each computer 30 seconds, and tries again 5 seconds after a failure. A slow computer holds up only its own cards.
 
 **Opening a card** switches Paseo to the card's workspace on its computer, then calls that entry's `open`.
 

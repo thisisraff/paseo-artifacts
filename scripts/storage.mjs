@@ -34,9 +34,9 @@ export async function verifyStorage(page, choose) {
   // Runs in a board that has just started: read everything it can see, then write a new mark.
   async function visit(id, when) {
     const frame = page.locator(`[data-art-board="${id}"]`).getByTestId("interactive-preview");
-    const body = frame.contentFrame().locator("body[data-ran]");
+    const body = frame.contentFrame().frameLocator("iframe").locator("body[data-ran]");
     // A frame that is being replaced still carries the note of its own visit.
-    await frame.contentFrame().locator("body[data-ran]:not([data-visited])").waitFor();
+    await frame.contentFrame().frameLocator("iframe").locator("body[data-ran]:not([data-visited])").waitFor();
     await page.getByText("Starting preview…").waitFor({ state: "detached" });
     assert.equal(await live.count(), 1);
     assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");

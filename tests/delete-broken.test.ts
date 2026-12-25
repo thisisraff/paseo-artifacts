@@ -1,7 +1,8 @@
 import { home } from "./home";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { initialize } from "../server/store";
 import { exportSpreadsheet, initializeSpreadsheet } from "../server/spreadsheet";
@@ -26,10 +27,15 @@ test("a design with a broken design.json deletes exactly its own files, and refu
   await writeFile(join(dir, "notes.txt"), "mine");
   await assert.rejects(prepareBrokenDelete({ root, project, type: formatSchema.enum.design, key }), refuses("notes.txt"));
   await unlink(join(dir, "notes.txt"));
+  const previews = join(root, "artifacts/.previews");
+  await mkdir(previews);
+  for (const name of [createHash("sha256").update(JSON.stringify([key])).digest("hex").slice(0, 6), "other"])
+    await writeFile(join(previews, name + "-000000.png"), "");
   const { ticket, files } = await prepareBrokenDelete({ root, project, type: formatSchema.enum.design, key });
   assert.deepEqual(files, ["design.json", "first.html"]);
   await confirmDelete(ticket, true, async () => false);
   await assert.rejects(readdir(dir), { code: "ENOENT" });
+  assert.deepEqual(await readdir(previews), ["other-000000.png"]);
   assert.deepEqual(await gallery(root, project), []);
 });
 

@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { build } from "esbuild";
+
+type Props = Record<string, any>;
+type Element = { type: unknown; props: Props; key?: string };
+type Hook = { value?: any; deps?: unknown[]; run?: () => void | (() => void); clean?: void | (() => void) };
+
+// Enough of React to keep a tree's state between draws: keys, effects with cleanup, and state set while drawing.
+function renderer(draw: () => Element) {
+  let live = new Map<string, { type: unknown; hooks: Hook[] }>();
+  let hosts: Element[] = [];
+  let hooks: Hook[] = [];
+  let at = 0;
+  let dirty = true;
+  const slot = (make: () => Hook) => (hooks[at] ??= make(), hooks[at++]);
+  const same = (a?: unknown[], b?: unknown[]) => !!a && !!b && a.every((v, i) => Object.is(v, b[i]));
+  const useState = (first: any) => {
+    const s = slot(() => ({ value: typeof first === "function" ? first() : first }));
+    const set = (next: any) => {
+      const value = typeof next === "function" ? next(s.value) : next;
+      if (Object.is(value, s.value)) return;
+      s.value = value;
+      dirty = true;
+    };
+    return [s.value, set];
+  };
+  const memo = (make: () => unknown, deps: unknown[]) => {
+    const s = slot(() => ({}));
+    if (!same(s.deps, deps)) Object.assign(s, { value: make(), deps });
+    return s.value;
+  };
+  const useEffect = (run: Hook["run"], deps?: unknown[]) => {
+    const s = slot(() => ({}));
+    if (!same(s.deps, deps)) Object.assign(s, { run, deps });
+  };
+  const useRef = (current: unknown) => slot(() => ({ value: { current } })).value;
+  const jsx = (type: unknown, props: Props, key?: string) => ({ type, props, key });
+  function flush() {
+    for (let turns = 0; dirty; turns++) {
+      assert.ok(turns < 50, "the tree settles");
+      const before = live;
+      live = new Map();
+      hosts = [];
+      const visit = (node: any, path: string): void => {
+        if (Array.isArray(node)) return node.forEach((n, i) => visit(n, path + "/" + (n?.key ?? i)));
+        if (node === null || typeof node !== "object") return;
+        const { type, props } = node as Element;
+        path += ":" + (node.key ?? "");
+        const old = before.get(path);
+        const fiber = old?.type === type ? old! : { type, hooks: [] };
+        live.set(path, fiber);
+        if (typeof type !== "function") {
+          hosts.push(node);
+          return visit(props.children, path);
+        }
+        let result;
+        do {
+          dirty = false;
+          [hooks, at] = [fiber.hooks, 0];
+          result = type(props);
+        } while (dirty);
+        visit(result, path);
+      };
+      visit(draw(), "");
+      dirty = false;
+      for (const [path, old] of before)
+        if (live.get(path) !== old) for (const h of old.hooks) h.clean?.();
+      for (const { props } of hosts) if (props.ref) props.ref.current ??= element();
+      for (const { hooks } of [...live.values()].reverse())
+        for (const h of hooks) {
+          const run = h.run;
+          if (!run) continue;
+          h.run = undefined;
+          h.clean?.();
+          h.clean = run();
+        }
+    }
+  }
+  return {
+    react: { useState, useMemo: memo, useEffect, useLayoutEffect: useEffect, useRef, useCallback: (f: unknown, deps: unknown[]) => memo(() => f, deps), useReducer: (_: unknown, first: unknown) => useState(first) },
+    jsx: { jsx, jsxs: jsx, Fragment: ({ children }: Props) => children },
+    act(run: () => void) {
+      run();
+      flush();
+    },
+    redraw() {
+      dirty = true;
+      flush();
+    },
+    find: (match: (host: Element) => unknown) => hosts.find(match)?.props,
+    close: () => live.forEach(({ hooks }) => hooks.forEach((h) => h.clean?.())),
+  };
+}
+const focus = { inside: true, taken: 0 };
+const element = () => ({
+  clientWidth: 1000,
+  clientHeight: 800,
+  getClientRects: () => [1],
+  focus: () => focus.taken++,
+  closest: () => ({ contains: () => focus.inside }),
+  contains: () => focus.inside,
+  addEventListener() {},
+  removeEventListener() {},
+});
+
+const { outputFiles } = await build({
+  entryPoints: ["client/canvas.web.tsx"],
+  bundle: true, write: false, format: "cjs", platform: "browser", jsx: "automatic",
+  plugins: [{
+    name: "stubs",
+    setup: (b) =>
+      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client\/ui|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
+  }],
+});
+
+// The real Canvas and playback, showing one running board in full Preview. `settle` ends the wait
+// for the change that board just made.
+function preview(t: TestContext, history = ["week"]) {
+  const board = (id: string) => ({ id, title: id, mode: "interactive", x: 0, y: 0, width: 800, height: 600, html: `<p>${id}</p>`, error: null, sourceRevision: "1" });
+  let boards = [board("week"), board("month")];
+  const waits: (() => void)[] = [];
+  const keys = new Set<(event: unknown) => void>();
+  let show: (entries: unknown) => void = () => {};
+  const props = {
+    hostId: "h", workspaceId: "w", fileKey: "k", revision: "1", controls: null, remember() {}, files: { options: [], theme: { colors: {} } },
+    initial: { history }, theme: { colors: {} },
+  };
+  const module = { exports: {} as { Canvas: unknown } };
+  const tree = renderer(() => ({ type: module.exports.Canvas, props: { ...props, boards } }));
+  const through = ({ children }: Props) => children;
+  const modules: Props = {
+    react: tree.react,
+    "react/jsx-runtime": tree.jsx,
+    "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame", Icon: "Icon" },
+    "./images": { useImages: (html: string) => html },
+    "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }) },
+    "./recovery.web": { FrameGate: through, LiveSlot: through, HoldLoad: ({ children }: Props) => children(() => {}) },
+    "./editing.web": { useEditing: () => ({ state: {}, deselect() {}, forget() {} }) },
+    "./live-board.web": {
+      dataBridge: "",
+      useLiveBoard: () => () => ({ instance: "i", receive() {}, settled: () => new Promise<void>((done) => waits.push(done)) }),
+    },
+  };
+  class Resize {
+    constructor(private run: () => void) {}
+    observe() { this.run(); }
+    disconnect() {}
+  }
+  class Intersection extends Resize {
+    constructor(run: typeof show) { super(() => {}); show = run; }
+  }
+  const window = {
+    addEventListener: (_: string, run: (event: unknown) => void) => keys.add(run),
+    removeEventListener: (_: string, run: (event: unknown) => void) => keys.delete(run),
+  };
+  new Function("module", "require", "window", "document", "ResizeObserver", "IntersectionObserver", outputFiles[0]!.text)(
+    module, (name: string) => modules[name], window, { body: {}, activeElement: {} }, Resize, Intersection,
+  );
+  t.after(tree.close);
+  const frame = () => tree.find((h) => h.props.testID === "interactive-preview");
+  const button = (label: string) => tree.find((h) => h.type === "button" && h.props["aria-label"] === label)!;
+  const act = tree.act;
+  const visible = (isIntersecting: boolean) => act(() => show([{ isIntersecting }]));
+  tree.redraw();
+  visible(true);
+  act(() => frame()!.onLoad());
+  Object.assign(focus, { inside: true, taken: 0 });
+  return {
+    showing: () => /p>(week|month)/.exec(frame()?.html ?? "")?.[1],
+    error: () => act(() => frame()!.onError({ type: "script" })),
+    update() {
+      boards = boards.map((b) => ({ ...b, sourceRevision: "2" }));
+      tree.redraw();
+    },
+    async settle() {
+      waits.splice(0).forEach((done) => done());
+      await new Promise((done) => setImmediate(done));
+      act(() => {});
+    },
+    ways: {
+      Stop: () => act(() => button("Stop").onClick()),
+      Canvas: () => act(() => button("Canvas").onClick()),
+      Escape: () => act(() => [...keys].forEach((run) => run({ key: "Escape", target: { closest: () => null }, stopPropagation() {}, preventDefault() {} }))),
+      "Escape in the page": () => act(() => frame()!.onMessage(/send\(\\"([\da-f-]{36})/.exec(frame()!.html)![1])),
+    },
+    restart: () => act(() => button("Restart").onClick()),
+    back: () => act(() => button("Back").onClick()),
+    pick: (value: string) => act(() => tree.find((h) => h.type === "select")!.onChange({ target: { value } })),
+    hide: () => visible(false),
+  };
+}
+const ways = ["Stop", "Canvas", "Escape", "Escape in the page"] as const;
+
+for (const way of ways) {
+  test(`${way} in full Preview waits for a change that was just made`, async (t) => {
+    const view = preview(t);
+    assert.equal(view.showing(), "week");
+    view.ways[way]();
+    assert.equal(view.showing(), "week", "the page stays until its change is saved");
+    await view.settle();
+    assert.equal(view.showing(), undefined);
+  });
+  test(`a second press, ${way}, leaves full Preview at once`, (t) => {
+    for (const first of ways) {
+      const view = preview(t);
+      view.ways[first]();
+      assert.equal(view.showing(), "week", first);
+      view.ways[way]();
+      assert.equal(view.showing(), undefined, first);
+    }
+  });
+}
+
+test("going to another screen, or hiding the tab, waits too", async (t) => {
+  const picked = preview(t);
+  picked.pick("month");
+  assert.equal(picked.showing(), "week");
+  await picked.settle();
+  assert.equal(picked.showing(), "month");
+
+  const back = preview(t, ["month", "week"]);
+  back.back();
+  assert.equal(back.showing(), "week");
+  await back.settle();
+  assert.equal(back.showing(), "month");
+
+  const hidden = preview(t);
+  hidden.pick("month");
+  hidden.hide();
+  assert.equal(hidden.showing(), "week", "hiding isn't a second press");
+  await hidden.settle();
+  assert.equal(hidden.showing(), undefined, "a hidden tab starts no other screen");
+});
+
+test("hiding the tab during an inline Stop keeps waiting, and a second Stop doesn't", async (t) => {
+  const inline = () => {
+    const view = preview(t, []);
+    assert.equal(view.showing(), "week");
+    return view;
+  };
+  const stopped = inline();
+  stopped.ways.Stop();
+  stopped.hide();
+  assert.equal(stopped.showing(), "week", "hiding isn't a second press");
+  await stopped.settle();
+  assert.equal(stopped.showing(), undefined);
+
+  const running = inline();
+  running.hide();
+  assert.equal(running.showing(), "week");
+  await running.settle();
+  assert.equal(running.showing(), undefined, "hiding a running board stops it");
+
+  const twice = inline();
+  twice.ways.Stop();
+  twice.ways.Stop();
+  assert.equal(twice.showing(), undefined);
+});
+
+test("leaving still happens when the page fails or is updated during the wait, and Restart cancels it", async (t) => {
+  for (const event of ["error", "update"] as const) {
+    const view = preview(t);
+    view.ways.Stop();
+    assert.equal(view.showing(), "week");
+    view[event]();
+    assert.equal(view.showing(), undefined, event);
+  }
+  const view = preview(t);
+  view.ways.Stop();
+  view.restart();
+  await view.settle();
+  assert.equal(view.showing(), "week");
+});
+
+test("the end of the wait doesn't take focus from another part of the app", async (t) => {
+  for (const inside of [true, false]) {
+    const view = preview(t);
+    view.ways.Stop();
+    focus.inside = inside;
+    await view.settle();
+    assert.equal(view.showing(), undefined);
+    assert.equal(focus.taken, inside ? 1 : 0);
+  }
+});

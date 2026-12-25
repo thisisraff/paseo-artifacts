@@ -23,6 +23,7 @@ import {
 } from "./layout";
 import { destination, fromRuntimeSchema } from "../shared/runtime-protocol";
 import { frameDocument } from "./runtime";
+import { useImages } from "./images";
 export { Poster } from "./poster.web";
 import { PosterPicker, usePoster } from "./poster.web";
 import { usePlayback, address } from "./interactive.web";
@@ -37,6 +38,7 @@ type Gesture = {
   y: number;
   view: View;
   board?: Placed;
+  missed: boolean; // A comment was meant for a board, but nothing there takes one.
   pointer: number;
 };
 
@@ -56,23 +58,25 @@ export function Frame({
   onMessage: (event: unknown) => void;
 }) {
   const [{ phase, attempt }, dispatch] = useReducer(frameState, initialFrame);
+  const shown = useImages(html);
+  const waiting = shown === undefined;
   useEffect(() => {
-    if (phase !== "loading" && phase !== "retrying") return;
+    if (waiting || (phase !== "loading" && phase !== "retrying")) return;
     const retry = phase === "retrying";
     const timer = setTimeout(
       () => dispatch({ type: retry ? "retry" : "timeout", attempt }),
       retry ? 250 : 8000,
     );
     return () => clearTimeout(timer);
-  }, [phase, attempt]);
+  }, [phase, attempt, waiting]);
   return (
     <>
-      {phase !== "failed" && (
+      {phase !== "failed" && !waiting && (
         <HtmlFrame
           key={attempt}
           testID={sourceIds ? "inspect-preview" : undefined}
           csp={{ resourceDomains: [], connectDomains: [] }}
-          html={frameDocument(html, id, controls, sourceIds)}
+          html={frameDocument(shown, id, controls, sourceIds)}
           fill
           onMessage={onMessage}
           onError={({ type }) =>
@@ -349,6 +353,7 @@ function InspectBoard({
           position: "absolute",
           inset: 0,
           display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
           placeItems: "center",
           overflow: "hidden",
           background: c.surface0,
@@ -515,7 +520,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
   );
   const navigation = active && (
     <>
-      <button aria-label="Canvas" title="Canvas" style={btn} onClick={() => navigate([])}>
+      <button aria-label="Canvas" title="Canvas" style={btn} onClick={() => leave([])}>
         <Icon name="ArrowLeft" size={15} color={c.foreground} />
         {(size.width > 675 || (livePreview && boards.length === 1)) && "Canvas"}
       </button>
@@ -524,7 +529,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
           aria-label="Back"
           title="Back"
           style={btn}
-          onClick={() => navigate(history.slice(0, -1))}
+          onClick={() => leave(history.slice(0, -1))}
         >
           {size.width > 675 ? "Back" : "↶"}
         </button>
@@ -564,7 +569,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       </>
     ) : undefined,
     livePreview ? scale : view.zoom,
-    livePreview ? () => navigate([]) : undefined,
+    livePreview ? () => leave([]) : undefined,
     !!single && compact,
   );
   const singleLive = !!single && playback.playing;
@@ -609,8 +614,8 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
   // oxlint-disable react-hooks/exhaustive-deps -- Only visibility and playback state matter. The rebuilt playback object stops via a stable state setter.
   useEffect(() => {
     if (shown === false && playback.playing) {
-      playback.stop();
-      if (livePreview) setHistory([]);
+      if (livePreview) playback.leave(() => setHistory([]), false);
+      else playback.stop(false);
     }
   }, [shown, playback.playing, livePreview]);
   // oxlint-enable react-hooks/exhaustive-deps
@@ -659,9 +664,17 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
   const setView = active ? setPreviewView : setManual;
   const zoomStep = (direction: 1 | -1) =>
     setView(zoomAt(view, stepZoom(view.zoom, direction), size.width / 2, size.height / 2));
+  function leave(ids: string[]) {
+    playback.leave(() => navigate(ids));
+  }
   function navigate(ids: string[]) {
     setNotice("");
-    viewport.current?.focus({ preventScroll: true });
+    // Leaving Preview can take a moment. Don't take focus back from chat by then.
+    if (
+      document.activeElement === document.body ||
+      viewport.current?.closest(".artifacts-studio")?.contains(document.activeElement)
+    )
+      viewport.current?.focus({ preventScroll: true });
     // Preview navigation never changes canvas selection or pan/zoom.
     setFitWidth(false);
     setHistory(ids);
@@ -675,18 +688,18 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       if (el.closest("input,textarea,[contenteditable=true]")) return;
       e.stopPropagation();
       e.preventDefault();
-      navigate([]);
+      leave([]);
     }
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
-  }, [active]);
+  });
   function follow(id: string) {
     const target = boards.find((b) => b.id === id);
     if (!target?.html || target.error) {
       setNotice("This screen is missing or broken. Choose another screen.");
       return;
     }
-    navigate([...history, id]);
+    leave([...history, id]);
   }
   function wheel(dx: number, dy: number, zoom: boolean, px: number, py: number) {
     if (gesture.current) return;
@@ -725,7 +738,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       return;
     }
     if (active?.id !== board.id) return;
-    if (m.type === "exit") navigate([]);
+    if (m.type === "exit") leave([]);
     if (m.type === "wheel")
       wheel(
         0,
@@ -749,9 +762,12 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const clicked = (e.target as HTMLElement).closest<HTMLElement>("[data-art-board]")?.dataset
       .artBoard;
     if (!board && clicked && boards.some((b) => b.mode === "interactive")) choose(clicked);
-    if (!board && editor.start(e, commenting)) return;
+    if (!board && editor.start(e, commenting)) {
+      if (commenting) setNotice("");
+      return;
+    }
     if (board) editor.deselect();
-    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board };
+    gesture.current = { revision, pointer: e.pointerId, view, x: e.clientX, y: e.clientY, board, missed: commenting && !!clicked };
   }
   function move(e: PointerEvent) {
     if (editor.pointer(e)) return;
@@ -782,7 +798,11 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
     const g = gesture.current;
     if (!g || g.pointer !== e.pointerId) return;
     gesture.current = null;
-    if (!g.board) return;
+    if (!g.board) {
+      if (g.missed && e.type === "pointerup" && Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) < 3)
+        setNotice("This part can’t be commented on. Choose another part.");
+      return;
+    }
     if (e.type === "pointercancel") {
       setDraft(undefined);
       return;
@@ -802,7 +822,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
         if (active && e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          navigate([]);
+          leave([]);
         }
       }}
       style={{
@@ -931,6 +951,8 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       )}
       {playback.toolbar}
       {(conflict || notice) && (
+        // A notice lies over the canvas, so the page stays under the pointer.
+        <div style={conflict ? undefined : { position: "relative", height: 0, zIndex: 6 }}>
         <div
           role="alert"
           style={{
@@ -939,6 +961,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
             alignItems: "center",
             gap: 6,
             color: c.statusDanger,
+            background: c.surface0,
             flexWrap: "wrap",
           }}
         >
@@ -966,6 +989,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
               </button>
             </>
           )}
+        </div>
         </div>
       )}
       <div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -6,16 +7,25 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import type { Snapshot } from "../shared/poster";
-import type { Page } from "./canvas-types";
+import type { LiveBoard } from "./board-data";
+import { dataBridge, useLiveBoard } from "./live-board.web";
+import type { CanvasProps, Page } from "./canvas-types";
 import { begin, step, navigationTokens, presentationKeys } from "./present";
-import { BoardView } from "./board-view";
-import { interactiveDocument } from "./frame";
+import { BoardView, type SlideStatus } from "./board-view";
+import { contained, interactiveDocument } from "./frame";
 import { StillImage } from "./poster.web";
-import { LiveSlot } from "./recovery.web";
+import { HoldLoad, LiveSlot } from "./recovery.web";
 
-export function usePresentation(boards: Page[], at: number, style: CSSProperties) {
+type Open = (page: Page) => LiveBoard;
+export function usePresentation(
+  { hostId, workspaceId, fileKey, boards }: CanvasProps,
+  at: number,
+  style: CSSProperties,
+) {
+  const open = useLiveBoard({ hostId, workspaceId, key: fileKey });
   // Keep a fixed running order. Neither stepping nor exit changes the editor's selection.
   const [show, setShow] = useState<{ pages: Page[]; start: number }>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -30,7 +40,7 @@ export function usePresentation(boards: Page[], at: number, style: CSSProperties
         Present
       </button>
     ),
-    presentation: show && <Presentation {...show} exit={() => setShow(undefined)} />,
+    presentation: show && <Presentation {...show} open={open} exit={() => setShow(undefined)} />,
   };
 }
 
@@ -46,13 +56,61 @@ const control: CSSProperties = {
   cursor: "pointer",
 };
 
-function Presentation({ pages, start, exit }: { pages: Page[]; start: number; exit: () => void }) {
+function Presentation({
+  pages,
+  start,
+  open,
+  exit,
+}: {
+  pages: Page[];
+  start: number;
+  open: Open;
+  exit: () => void;
+}) {
   const surface = useRef<HTMLDivElement>(null);
-  const [{ index, active }, move] = useReducer(step, begin(pages.length, start));
+  const [{ index, active }, go] = useReducer(step, begin(pages.length, start));
   const [visible, setVisible] = useState(true);
   const label = "Slide " + (index + 1) + " of " + pages.length;
   const page = pages[index];
-  const slide = useMemo(() => display(page, move), [page, move]);
+  const [attempt, retry] = useReducer((n: number) => n + 1, 0);
+  const live = useMemo(
+    () => (page.mode === "interactive" && page.html && !page.error ? open(page) : undefined),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Retry starts a new page, which needs its own run.
+    [page, open, attempt],
+  );
+  // Leaving a slide closes its page. Let a change that was just made reach its still, but
+  // never wait for a page that hasn't started or has already stopped. A press inside the page
+  // arrives before the data it saves, so any running page that uses boardData gets a short wait.
+  const running = useRef(false);
+  const pending = useRef<{ key: string }>(undefined);
+  const move = useCallback(
+    (pressed: string) => {
+      // One move waits at a time. The last press decides it, except that nothing undoes Escape.
+      const key = pending.current?.key === "Escape" ? "Escape" : pressed;
+      if (!running.current || !live?.remembers) {
+        pending.current = undefined;
+        go(key);
+      } else if (pending.current) {
+        pending.current.key = key;
+      } else {
+        const wait = (pending.current = { key });
+        void live.settled().then(() => {
+          if (pending.current !== wait) return;
+          pending.current = undefined;
+          go(wait.key);
+        });
+      }
+    },
+    [live],
+  );
+  const leave = useRef(move);
+  useLayoutEffect(() => {
+    leave.current = move;
+  }, [move]);
+  const slide = useMemo(
+    () => display(page, move, live, (value) => (running.current = value), retry),
+    [page, move, live],
+  );
   const previous = index > 0;
   const next = index + 1 < pages.length;
 
@@ -61,7 +119,7 @@ function Presentation({ pages, start, exit }: { pages: Page[]; start: number; ex
     let entered = false;
     const check = () => {
       if (document.fullscreenElement === element) entered = true;
-      else if (entered) move("Escape");
+      else if (entered) leave.current("Escape");
     };
     document.addEventListener("fullscreenchange", check);
     try {
@@ -211,30 +269,94 @@ const Still = (props: { capture: Snapshot; height: string }) => (
   <StillImage {...props}>{unavailable}</StillImage>
 );
 
-function display({ id, width, height, html, error, mode }: Page, move: (key: string) => void) {
+function display(
+  { id, width, height, html, error }: Page,
+  move: (key: string) => void,
+  live: LiveBoard | undefined,
+  onRunning: (running: boolean) => void,
+  retry: () => void,
+) {
   if (!html || error) return unavailable;
-  if (mode !== "interactive")
+  if (!live)
     return <BoardView key={id} slide={{ width, height, html }} still={Still} />;
   const { script, receive } = navigation();
-  const onMessage = (message: unknown) => {
+  const source = contained(
+    interactiveDocument(script + dataBridge + html, live.remembers ? live.instance : undefined),
+  );
+  const onMessage = (message: unknown, reply: (value: unknown) => void) => {
+    live.receive(message, true, reply);
     const key = receive(message);
     if (key) move(key);
   };
   return (
-    <Session key={id}>
-      <BoardView
-        slide={{ width, height, html: interactiveDocument(script + html) }}
-        onMessage={onMessage}
-      />
+    <Session key={live.instance} onRunning={onRunning} retry={retry}>
+      {(onStatus) => (
+        <HoldLoad key={source}>
+          {(ready) => (
+            <BoardView
+              slide={{ width, height, html: source }}
+              onMessage={onMessage}
+              onReady={ready}
+              onStatus={onStatus}
+            />
+          )}
+        </HoldLoad>
+      )}
     </Session>
   );
 }
 
-function Session({ children }: { children: React.ReactNode }) {
-  const [failure, stop] = useState<string>();
-  return failure ? (
-    <div role="alert">Slide stopped. Go back and return to retry.</div>
-  ) : (
-    <LiveSlot stop={stop}>{children}</LiveSlot>
+function Session({
+  children,
+  onRunning,
+  retry,
+}: {
+  children: (onStatus: (status: SlideStatus) => void) => ReactNode;
+  onRunning: (running: boolean) => void;
+  retry: () => void;
+}) {
+  const [phase, set] = useState<"starting" | "running" | "stopped">("starting");
+  const onStatus = useCallback(
+    (status: SlideStatus) => {
+      onRunning(status === "ready");
+      if (status === "ready") set("running");
+      if (status === "failed") set("stopped");
+    },
+    [onRunning],
+  );
+  if (phase === "stopped")
+    return (
+      <div role="alert" style={{ ...cover, position: "static", flex: 1 }}>
+        <span>Slide stopped.</span>
+        <button
+          style={control}
+          onClick={(event) => {
+            event.stopPropagation();
+            retry();
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  return (
+    <LiveSlot stop={set}>
+      {children(onStatus)}
+      {phase === "starting" && (
+        <div role="status" style={cover}>
+          Starting…
+        </div>
+      )}
+    </LiveSlot>
   );
 }
+
+const cover: CSSProperties = {
+  position: "absolute",
+  inset: 0,
+  display: "grid",
+  placeContent: "center",
+  justifyItems: "center",
+  gap: 12,
+  background: "white",
+};
