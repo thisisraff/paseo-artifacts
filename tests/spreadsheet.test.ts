@@ -205,7 +205,7 @@ test("a stale base or bad input keeps the source and explains how to recover", a
   const { json } = await f.read({});
   const before = await f.file("budget.jsonl");
   await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "C2", values: [["Coffee"]] }] });
-  const stale = await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "C3", values: [["Tea"]] }] });
+  const stale = await f.edit({ base: json.revision, ops: [{ op: "set", sheet: "Budget", cell: "D2", values: [["3"]] }] });
   assert.equal(stale.isError, true);
   assert.match(stale.text, /read_spreadsheet again/);
   const fresh = (await f.read({})).json.revision;

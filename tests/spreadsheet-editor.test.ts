@@ -552,13 +552,9 @@ test("a resize during an agent edit loses neither the agent's values nor the wid
   const base = (await f.view()).revision; // The agent read this revision.
   assert.equal((await f.resize("C", 50)).status, "saved");
   const ops = [{ op: "set", sheet: "Budget", cell: "C2", values: [["Agent text"]] }];
-  const refused = await f.agentEdit(base, ops);
-  assert.equal(refused.isError, true);
-  assert.match(refused.text ?? "", /changed.*again/);
+  // A width touches no row, so the edit goes on top of it.
+  assert.ok(!(await f.agentEdit(base, ops)).isError);
   let view = await f.view();
-  assert.equal(cell(view, "C2")?.value, "Pastel de nata at the bakery");
-  assert.ok(!(await f.agentEdit(view.revision, ops)).isError);
-  view = await f.view();
   assert.equal(cell(view, "C2")?.value, "Agent text");
   assert.equal(view.widths.C, 50);
 
@@ -567,14 +563,14 @@ test("a resize during an agent edit loses neither the agent's values nor the wid
   assert.equal((await f.resize("C", 18)).status, "saved");
   // Both at the same moment: whichever is first, the width is kept and no value is half-written.
   const now = (await f.view()).revision;
-  const [edit] = await Promise.all([
+  await Promise.all([
     f.agentEdit(now, [{ op: "set", sheet: "Budget", cell: "C4", values: [["Third"]] }]),
     f.resize("C", 22),
   ]);
   view = await f.view();
   assert.equal(view.widths.C, 22);
   assert.equal(cell(view, "C3")?.value, "Second");
-  assert.equal(cell(view, "C4")?.value === "Third", !edit.isError);
+  assert.equal(cell(view, "C4")?.value, "Third");
 });
 
 test("a drag rounds to whole characters within the limits, and an unmoved one saves nothing", () => {

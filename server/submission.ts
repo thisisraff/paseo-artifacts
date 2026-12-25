@@ -290,7 +290,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const revise = defineAgentTool({
     name: reviseName,
-    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again. ${tellRemoved}`,
+    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again. Only a set on spreadsheet rows that nobody else changed is still saved. ${tellRemoved}`,
     input: reviseInput,
     execute: (input, context) =>
       answer(async () => {
@@ -319,11 +319,11 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           const asked = active.get(agent.id);
           const own = type !== "document" && asked?.key === key && storedFormat(asked.format ?? "design") === type && asked.workspaceId === agent.workspaceId ? asked : undefined;
           const batch = own?.revising ? own.batch : batchOf(agent.id);
-          let saved: string;
+          let saved: string, others: string | undefined;
           try {
-            ({ revision: saved } = await guarded(agent.id, at, type, key, revision, changes, async () => ({
-              revision: await withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch, planned })),
-            })));
+            ({ revision: saved, others } = await guarded(agent.id, at, type, key, revision, changes, () =>
+              withSummary(summary, () => adapter.revise(at, key, revision, changes, { batch, planned })),
+            ));
           } catch (error) {
             const now = await describe(at, type, key);
             if (!(error instanceof ChangedDesign)) {
@@ -355,7 +355,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
           applied.set(call, saved);
           if (applied.size > 500) applied.delete(applied.keys().next().value!);
           await show(context, at, type, key);
-          return { status: "saved", ...(await missing(agent.id)), reply: tellRemoved, ...(await describe(at, type, key, saved)) };
+          return { status: "saved", ...(await missing(agent.id)), reply: tellRemoved, others, ...(await describe(at, type, key, saved)) };
         });
       }, notChanged),
   });
