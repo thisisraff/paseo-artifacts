@@ -49,39 +49,50 @@ export const pictureBlocks = (markdown: string) =>
 
 export type Part = { text: string; picture?: Picture; over?: boolean };
 
-const lines = (text: string, first: string, rest: string) =>
-  text.replace(/^(?=[^\n])/gm, (_, at: number) => (at ? rest : first));
-
 // Split where a preview draws a picture. Text between pictures stays together. A picture ends the
 // list item or quote it is in, and what follows continues below it with its own numbers.
 function split(tokens: Token[]): Part[] {
   const parts: Part[] = [];
-  const add = (part: Part) => {
+  // The last piece ends in a nested list, which a later item or list outside it would join.
+  let nested = false;
+  const add = (part: Part, list = false) => {
     const last = parts.at(-1);
-    if (last && !last.picture && !part.picture) last.text += part.text;
+    if (last && !last.picture && !part.picture && !(list && nested)) last.text += part.text;
     else if (part.picture || part.text.trim()) parts.push(part);
+    if (part.picture || part.text.trim()) nested = false;
   };
   for (const token of tokens as MarkedToken[]) {
     const kind = pictureKind(token);
     if (kind) add({ text: token.raw, picture: { kind, source: (token as Tokens.Code).text } });
-    else if (token.type === "def") continue;
+    else if (token.type === "def") {
+      // Its links are defined at the end of each piece. Here an empty one keeps the lists around it apart.
+      if (parts.length && !parts.at(-1)!.picture) add({ text: "\n[//]: #\n\n" });
+    }
     else if (token.type === "blockquote" && blocks([token]).length)
-      for (const part of split(token.tokens))
-        add(part.picture ? part : { text: lines(part.text, "> ", "> ") + "\n\n" });
+      split(token.tokens).forEach((part, i) => {
+        // Blank lines are quoted too, or each would start another quote and another list.
+        const text = part.text.trimEnd().replace(/^/gm, "> ") + "\n\n";
+        if (part.picture || i) parts.push(part.picture ? part : { text });
+        else add({ text });
+      });
     else if (token.type === "list" && blocks([token]).length)
-      for (const item of token.items) {
-        const [marker] = /^\s*(?:[-*+]|\d+[.)])[ \t]*/.exec(item.raw) ?? [""];
-        if (!blocks([item]).length) add({ text: item.raw.trimEnd() + "\n" });
-        else
-          split(item.tokens).forEach((part, i) => {
-            if (part.picture) {
-              if (!i) add({ text: marker.trimEnd() + "\n" });
-              add(part);
-            } else if (i) add({ text: part.text.trimEnd() + "\n\n" });
-            else add({ text: lines(part.text, marker, " ".repeat(marker.length)) + "\n" });
-          });
-      }
-    else add({ text: token.raw });
+      token.items.forEach((item, at) => {
+        // A renderer numbers only from the first item of a piece, so write the number each item has.
+        const [, sign = "-"] = /^\s*\d*([-*+.)])/.exec(item.raw) ?? [];
+        // As far in as the list, or what follows it as far in would become part of its last item.
+        const marker = /^ */.exec(token.raw)![0] + (token.ordered ? Number(token.start) + at : "") + sign + " ";
+        const write = (text: string) =>
+          add({ text: (marker + text.replace(/\n(?=[^\n])/g, "\n" + " ".repeat(marker.length))).trimEnd() + "\n" }, true);
+        if (!blocks([item]).length) return write(item.tokens.map((t) => t.raw).join(""));
+        split(item.tokens).forEach((part, i) => {
+          // Right under text, an empty first item would be read as that text, or make it a heading.
+          if (!i) write(!part.picture ? part.text : !at && parts.length ? "&nbsp;" : "");
+          if (part.picture) parts.push(part);
+          else if (i) parts.push({ text: part.text.trimEnd() + "\n\n" });
+        });
+        nested = item.tokens.filter((t) => t.type !== "space" && t.type !== "def").at(-1)?.type === "list";
+      });
+    else add({ text: token.raw }, token.type === "list");
   }
   return parts;
 }
@@ -103,12 +114,18 @@ export function documentParts(markdown: string): Part[] {
 const attribute = (tag: string, name: string) =>
   new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").exec(tag)?.slice(1).find((v) => v !== undefined);
 const positive = (value?: string) => {
-  const size = /^\s*[\d.]+(?:px)?\s*$/.test(value ?? "") ? parseFloat(value!) : 0;
+  const size = /^\s*[\d.]+(?:e[-+]?\d+)?(?:px)?\s*$/i.test(value ?? "") ? parseFloat(value!) : 0;
   return size > 0 && size < 100_000 ? size : undefined;
 };
+const perInch: Record<string, number> = { in: 1, cm: 2.54, mm: 25.4, q: 101.6, pt: 72, pc: 6 };
+const length = (value?: string) => {
+  const [, size, unit] = /^\s*([\d.]+(?:e[-+]?\d+)?)(in|cm|mm|q|pt|pc)\s*$/i.exec(value ?? "") ?? [];
+  return positive(unit ? String((parseFloat(size) / perInch[unit.toLowerCase()]) * 96) : value);
+};
 
-// A renderer needs sized XML, so supply what markup written for HTML leaves out.
-export function svgImage(source: string) {
+// A renderer needs sized XML, so supply what markup written for HTML leaves out. css: the sizes its
+// CSS gives the whole picture, which replace those of the attributes.
+export function svgImage(source: string, css: { width?: string; height?: string } = {}) {
   // This can't be interrupted, so every step reads the source once, whatever it holds.
   const start = source.search(/<svg[\s/>]/);
   if (start < 0) return null;
@@ -117,9 +134,23 @@ export function svgImage(source: string) {
   const box = attribute(root, "viewBox")?.trim().split(/[\s,]+/) ?? [];
   const [w, h] = [positive(box[2]), positive(box[3])];
   const ratio = w && h ? w / h : 2;
-  const [givenWidth, givenHeight] = [positive(attribute(root, "width")), positive(attribute(root, "height"))];
-  const width = givenWidth ?? (givenHeight ? givenHeight * ratio : w && h ? w : 300);
-  const height = givenHeight ?? width / ratio;
+  const [givenWidth, givenHeight] = (["width", "height"] as const).map((name) => length(css[name]) ?? length(attribute(root, name)));
+  // Without a viewBox, one side says nothing about the other.
+  const width = givenWidth ?? (w && h ? (givenHeight ? givenHeight * ratio : w) : 300);
+  const height = givenHeight ?? (w && h ? width / ratio : 150);
+  // Only a viewBox shows everything whatever the size, so without one, name a size that can't be read.
+  let [size, unread] = [w && h ? undefined : "", undefined as string | undefined];
+  for (const name of ["width", "height"] as const) {
+    const value = (css[name] ?? attribute(root, name))?.trim();
+    if (value === undefined || length(value)) continue;
+    const label = css[name] ? `CSS ${name}: ${value.slice(0, 20)}` : `${name}="${value.slice(0, 20)}"`;
+    // Nothing shows at this size, even with a viewBox.
+    if (/^(?:-[\d.]+|0+\.?0*|\.0+)(?:[a-z]+|%)?$/i.test(value)) unread ??= label;
+    else if (size === undefined) continue;
+    // A percentage is of a page that isn't known, and a browser skips what isn't a length.
+    else if (css[name] || /^[\d.]+(?:e[-+]?\d+)?[a-z]+$|\(/i.test(value)) unread ??= label + " without a viewBox";
+    else size ||= label;
+  }
   const names =
     (/\sxmlns\s*=/.test(root) ? "" : ' xmlns="http://www.w3.org/2000/svg"') +
     (/\sxmlns:xlink\s*=/.test(root) ? "" : ' xmlns:xlink="http://www.w3.org/1999/xlink"');
@@ -127,5 +158,6 @@ export function svgImage(source: string) {
   const svg = `<svg${names} width="${width}" height="${height}"${rest}` + source.slice(start + root.length);
   // Still escaped, as in the source.
   const [, title = ""] = /^[^>]*>([^<]*)</.exec(source.split(/<title(?=[\s>])/, 2)[1] ?? "") ?? [];
-  return { svg, width, height, title: title.trim() };
+  // root: the attributes the source gives the picture as a whole, for the rules that read them.
+  return { svg, width, height, size, unread, root: root.slice(4, -1), title: title.trim() };
 }

@@ -277,6 +277,26 @@ test("document cards and search show readable text across old caches and archive
   );
 });
 
+test("archived document search drops SVG source that an older cache still holds", async () => {
+  const root = await mkdtemp(join(home, "badge-"));
+  const project = "badge";
+  await documentRoot(root, true);
+  const svg = '<svg><rect fill="red"/></svg>';
+  const markdown = "# Badge\n\nHarbour pass\n\n```svg\n" + svg + "\n```\n";
+  await writeDocument(root, "pending-12345678.md", markdown, project, "synthetic");
+  await archive(project, root, "Studio");
+  await rm(root, { recursive: true });
+  const [item] = await archived(project);
+  const cache = join(home, "plugin-data/paseo-artifacts/gallery");
+  await mkdir(cache, { recursive: true });
+  await writeFile(
+    join(cache, "search-" + sourceRevision(item.artifactId) + ".txt"),
+    sourceRevision("text-v3:" + item.snapshot) + "\nHarbour pass\n" + svg,
+  );
+  assert.deepEqual(await searchArchives("rect"), []);
+  assert.equal((await searchArchives("harbour pass"))[0]?.snippet, "Harbour pass");
+});
+
 test("a 0.3 MB document of unclosed * markers doesn't stall search", async () => {
   const root = await mkdtemp(join(home, "unclosed-"));
   const docs = join(root, "artifacts/documents");

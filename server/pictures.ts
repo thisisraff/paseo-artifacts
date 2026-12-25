@@ -24,7 +24,8 @@ const documentTime = 15_000;
 // A few hundred nested layers can ask for 4 GB well within that time.
 const pictureMemory = 1_000_000_000;
 
-type Reply = { svg?: string; png?: Uint8Array; missing?: string; unsupported?: string; error?: string; broken?: boolean };
+type Size = { width?: string; height?: string };
+type Reply = { svg?: string; png?: Uint8Array; css?: Size; missing?: string; unsupported?: string; error?: string; broken?: boolean };
 let worker: Worker | undefined;
 let idle: ReturnType<typeof setTimeout>;
 
@@ -79,7 +80,7 @@ const slow = "It takes too long to draw. Simplify it.";
 
 async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
   const start = performance.now();
-  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean }) {
+  async function ask(job: { source: string } | { svg: string; width: number; handwritten: boolean; root: string; size?: string; unread?: string; css?: Size }) {
     const answer = reply(worker!, ms - (performance.now() - start));
     worker!.postMessage(job);
     const result = await answer;
@@ -95,25 +96,31 @@ async function draw({ kind, source }: Picture, ms: number): Promise<Drawn> {
       return refused(kind, "Artifacts can’t draw it: " + (result.error?.trim().split("\n")[0].slice(0, 240) || "check its syntax."));
     svg = result.svg;
   }
-  const image = svgImage(svg);
+  let image = svgImage(svg);
   const invalid = refused(kind, "Check that the SVG is complete and valid.");
   if (!image) return invalid;
-  const { width, height } = image;
   // A Gantt chart's 11 px labels stay about 9. Other diagrams have larger ones. A picture's can be any
   // size, so it is always shown whole.
   const least = kind === "svg" ? 0 : /^<svg[^>]*\saria-roledescription="gantt"/.test(image.svg) ? 0.8 : 0.6;
-  const minWidth = Math.round(width * least);
-  // Twice the size it has in Preview, and 4 million pixels.
-  const shown = Math.max(760, minWidth);
-  const scale = Math.min(2, (2 * shown) / width, 8000 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
-  const result = await ask({ svg: image.svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg" });
+  const render = ({ svg, width, height, size, unread, root }: NonNullable<typeof image>, css?: Size) => {
+    // Twice the size it has in Preview, and 4 million pixels.
+    const shown = Math.max(760, width * least);
+    const scale = Math.min(2, (2 * shown) / width, 8000 / width, 8000 / height, Math.sqrt(4e6 / (width * height)));
+    return ask({ svg, width: Math.max(1, Math.round(width * scale)), handwritten: kind === "svg", root, size, unread, css });
+  };
+  let result = await render(image);
+  // Only the worker reads CSS. A size it finds there needs the picture laid out again.
+  if (result?.css) result = await render((image = svgImage(svg, result.css)!), result.css);
   if (!result) return refused(kind, slow);
   if (result.missing) return refused(kind, "Artifacts has no font for: " + result.missing);
   if (result.unsupported) return refused(kind, "Artifacts can’t draw what it uses: " + result.unsupported);
+  // A crash says nothing about time.
+  if (result.broken) return refused(kind, "The renderer stopped on it. Simplify it.");
   // The renderer refuses the largest ones itself, before drawing.
-  if (!result.png) return result.broken || result.error?.includes("limit") ? refused(kind, slow) : invalid;
+  if (!result.png) return result.error?.includes("limit") ? refused(kind, slow) : invalid;
   const title = decodeHTMLStrict(image.title) || (kind === "svg" ? "Picture" : "Diagram");
-  return { png: Buffer.from(result.png).toString("base64"), width, height, minWidth, title };
+  const { width, height } = image;
+  return { png: Buffer.from(result.png).toString("base64"), width, height, minWidth: Math.round(width * least), title };
 }
 
 // By the document's text. Preview and Export share one, so Word gets what Preview shows.
