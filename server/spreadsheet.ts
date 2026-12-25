@@ -443,28 +443,33 @@ function apply(workbook: Workbook, model: Model, ops: SpreadsheetOp[]) {
   }
 }
 
-// The rows each save wrote, by the revision it made. A revision names exact content, so a step stays true
+// The last header row of each sheet: the first row with two cells, or else the first row.
+const headersOf = (sheets: Sheet[]) =>
+  sheets.map((sheet) => [...sheet].find(([, cells]) => Object.keys(cells).length > 1)?.[0] ?? sheet.keys().next().value ?? 0);
+// The rows each save wrote and the headers it found, by the revision it made. A revision names exact content, so a step stays true
 // whatever happens to the sheet later. Only saves that keep every row in its place are here: an insert,
 // an undo or a change on disk leaves a gap, and nothing is merged across one.
 // shortcut: kept in memory, so an edit based on a revision from before a restart is a conflict
 type Row = { s: number; row: number };
-const steps = new Map<string, { from: string; rows: Row[] }>();
-function remember(from: string, to: string, rows: Row[]) {
+const steps = new Map<string, { from: string; headers: number[]; rows: Row[] }>();
+function remember(from: string, to: string, headers: number[], rows: Row[]) {
   steps.delete(to);
-  steps.set(to, { from, rows: [...new Map(rows.map(({ s, row }) => [s + ":" + row, { s, row }])).values()] });
+  steps.set(to, { from, headers, rows: [...new Map(rows.map(({ s, row }) => [s + ":" + row, { s, row }])).values()] });
   if (steps.size > 500) steps.delete(steps.keys().next().value!);
 }
 function writtenSince(base: string, now: string) {
   const rows: Row[] = [];
+  let headers: number[] = [];
   const passed = new Set<string>();
   for (let at = now; at !== base; ) {
     const step = steps.get(at);
     if (!step || passed.has(at)) return undefined;
     passed.add(at);
     rows.push(...step.rows);
+    headers = step.headers;
     at = step.from;
   }
-  return rows;
+  return { rows, headers };
 }
 // The rows a formula refers to, or undefined when its text alone doesn't tell.
 function references(formula: string) {
@@ -482,12 +487,13 @@ function references(formula: string) {
   return /[:!#[]|\b(?:INDIRECT|OFFSET)\b/i.test(rest) ? undefined : found;
 }
 // Whether these changes stay clear of rows that others wrote: the rows they replace, the rows their
-// formulas refer to and the header above them, which is everything through the first row with two cells.
+// formulas refer to and the header above them, as it was at the base and as it is now.
 // The rows that others' formulas refer to are theirs too.
-function clear({ manifest, sheets }: Workbook, others: Row[], ops: SpreadsheetOp[]) {
+function clear({ manifest, sheets }: Workbook, { rows: others, headers }: { rows: Row[]; headers: number[] }, ops: SpreadsheetOp[]) {
   const index = (name: string) => manifest.sheets.findIndex((info) => info.name.toLowerCase() === name.toLowerCase());
   const written = (s: number, from: number, to: number) => others.some((item) => item.s === s && item.row >= from && item.row <= to);
-  const headerOf = (s: number) => [...sheets[s]].find(([, cells]) => Object.keys(cells).length > 1)?.[0] ?? sheets[s].keys().next().value ?? 0;
+  const latest = headersOf(sheets);
+  const headerOf = (s: number) => Math.max(headers[s], latest[s]);
   if (!ops.every((op) => op.op === "set")) return false;
   // Nor may they change what a formula that others wrote points at, or it would quietly use another row.
   const mine = ops.map((op) => ({ s: index(op.sheet), from: parseCell(op.cell).row, to: parseCell(op.cell).row + op.values.length - 1 }));
@@ -530,8 +536,8 @@ export async function editSpreadsheet(
   return serialize(dir, manifestName, async () => {
     const workbook = await load(dir);
     const now = version(workbook.files);
-    const others = writtenSince(base, now);
-    if (now !== base && !(others && clear(workbook, others, ops))) throw new ChangedDesign();
+    const since = writtenSince(base, now);
+    if (now !== base && !(since && clear(workbook, since, ops))) throw new ChangedDesign();
     const before = { ...workbook.files };
     // Like a design's first render, the first edit of a sheet made from a brief names it.
     // A sheet emptied later still has history, so it keeps its name.
@@ -544,6 +550,7 @@ export async function editSpreadsheet(
       workbook.manifest.title = title;
       workbook.files[manifestName] = serializeManifest(workbook.manifest);
     }
+    const headers = headersOf(workbook.sheets);
     const model = build(workbook);
     const touched = apply(workbook, model, ops);
     styleColumns(model, workbook);
@@ -555,11 +562,11 @@ export async function editSpreadsheet(
     const revision = version(next);
     if (revision !== now) {
       await commit(dir, project, root, workbook.manifest.artifactId, kind, before, next);
-      if (ops.every(({ op }) => op === "set")) remember(now, revision, touched);
+      if (ops.every(({ op }) => op === "set")) remember(now, revision, headers, touched);
     }
     return {
       revision,
-      ...(others?.length && {
+      ...(since?.rows.length && {
         others: "Someone changed other rows after the revision you sent. Their changes are kept. Read the sheet again before you mention a total or another value.",
       }),
       title: workbook.manifest.title,
@@ -583,7 +590,7 @@ export async function resizeSpreadsheetColumn(
 ) {
   const dir = await spreadsheetFolder(root, key);
   return serialize(dir, manifestName, async () => {
-    const { manifest, files } = await load(dir);
+    const { manifest, files, sheets } = await load(dir);
     const previous = version(files);
     const info = manifest.sheets[sheetIndex(manifest, sheet)];
     const { width: current, ...rest } = info.columns?.[column] ?? {};
@@ -594,7 +601,7 @@ export async function resizeSpreadsheetColumn(
     if (!Object.keys(columns).length) delete info.columns;
     const next = { ...files, [manifestName]: serializeManifest(manifest) };
     await commit(dir, project, root, manifest.artifactId, "text", files, next);
-    remember(previous, version(next), []);
+    remember(previous, version(next), headersOf(sheets), []);
     return { revision: version(next), previous };
   });
 }

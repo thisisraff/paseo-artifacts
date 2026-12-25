@@ -1191,6 +1191,28 @@ test("a stale edit can't change the rows another's new formula points at", async
   assert.equal((await unknown.change("b", unknown.start, unknown.set("B7", 5))).status, "conflict");
 });
 
+test("a header someone cleared still counts for a stale edit", async (t) => {
+  // A title, two headings and rows whose second column is still empty.
+  const titled = async () => {
+    const c = await shared(t);
+    const { revision } = await c.change("a", c.start, { op: "set", sheet: "Rates", cell: "A1", values: [["Rates", null], ["Name", "Rate"], ["Tip", null], ["Tax", null], ["Fee", null]] });
+    for (const id of ["a", "b"]) await c.as(id, inspect, { artifact: "spreadsheet/" + c.name, sheet: "Rates" });
+    return { ...c, base: revision as string };
+  };
+  const c = await titled();
+  const wide = await c.rpc("artifacts.spreadsheet.width", { key: c.name, sheet: "Rates", column: "A", width: 30 });
+  assert.equal((await c.change("a", wide.revision, { sheet: "Rates", ...c.set("B2", null) })).status, "saved");
+  assert.equal((await c.change("b", c.base, { sheet: "Rates", ...c.set("B3", 5) })).status, "conflict");
+  assert.equal((await c.person(c.base, "B3", "5", "Rates")).status, "conflict");
+  assert.equal((await c.change("b", c.base, c.set("F12", "=Rates!B4*2"))).status, "conflict");
+  assert.equal((await c.change("b", c.base, c.set("F12", "=B4*2"))).status, "saved");
+  // Under a header nobody touched, both still merge.
+  const same = await titled();
+  assert.equal((await same.change("a", same.base, { sheet: "Rates", ...same.set("A5", "Fees") })).status, "saved");
+  assert.equal((await same.change("b", same.base, { sheet: "Rates", ...same.set("B3", 5) })).status, "saved");
+  assert.equal((await same.change("b", same.base, same.set("F12", "=Rates!B4*2"))).status, "saved");
+});
+
 test("a width someone sets doesn't hold up an edit", async (t) => {
   const c = await shared(t);
   const wide = await c.rpc("artifacts.spreadsheet.width", { key: c.name, sheet: "Costs", column: "A", width: 30 });
