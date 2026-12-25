@@ -13,6 +13,7 @@ import * as boards from "../server/board-data";
 import { loadPoster, storePoster, watchPoster } from "../server/posters";
 import { confirmDelete, prepareBrokenDelete, prepareDelete } from "../server/delete";
 import { gallery } from "../server/gallery";
+import { browse } from "../server/gallery-marks";
 import { continueIn, readArchive } from "../server/library";
 import { quickLook } from "../server/quick-look";
 import { folder, sourceRevision } from "../server/files";
@@ -832,4 +833,97 @@ test("a stored copy from a newer version is never overwritten", async () => {
   await assert.rejects(t.ask(set("water", 5)), RegExp(newerMessage));
   const stored = await Promise.all((await copies()).map((n) => readFile(join(store, n), "utf8")));
   assert.ok(stored.includes(newer));
+});
+
+// A fresh checkout of a design whose history belongs to another workspace.
+async function checkout(change: (dir: string) => Promise<void> = async () => {}) {
+  const t = await tracker();
+  const root = await workspace();
+  await cp(t.root, root, { recursive: true });
+  const dir = join(root, "artifacts/designs", t.key);
+  await change(dir);
+  const log = join(home, "plugin-data/paseo-artifacts", sourceRevision(project), t.source.artifactId, "log.json");
+  const entries = async (of = root) =>
+    JSON.parse(await readFile(log, "utf8")).entries.filter((e: { workspace: string }) => e.workspace === sourceRevision(of));
+  const ask = (request: DataRequest) => boardState(root, project, t.key, "week", request);
+  return { key: t.key, artifactId: t.source.artifactId, original: t.root, root, dir, log, entries, ask };
+}
+
+test("data saved in a checkout without history comes back with Continue in… after archiving", async () => {
+  // Also a manifest from before explicit versions, which must keep its exact bytes.
+  for (const unversioned of [false, true]) {
+    const t = await checkout(async (dir) => {
+      if (!unversioned) return;
+      const path = join(dir, "design.json");
+      const { version: _, ...design } = JSON.parse(await readFile(path, "utf8"));
+      await writeFile(path, JSON.stringify(design));
+    });
+    const manifest = await readFile(join(t.dir, "design.json"), "utf8");
+    // The Library marks a change made on disk after its first scan.
+    await browse(t.root, project);
+    await writeFile(join(t.dir, "notes.html"), still.replace("Notes", "Changed"));
+    const state = async () => {
+      const { revision, undo, redo } = await preview(t.root, t.key, project);
+      const [{ updated }] = await browse(t.root, project);
+      return { revision, undo, redo, updated };
+    };
+    const before = await state();
+    assert.deepEqual([before.undo, before.updated], [false, true]);
+    await t.ask(get("water"));
+    assert.equal((await t.entries()).length, 0, "a read records nothing");
+    await t.ask(set("water", 3));
+    await t.ask(set("water", 4));
+    assert.deepEqual(await state(), before);
+    assert.equal(await readFile(join(t.dir, "design.json"), "utf8"), manifest);
+
+    await archive(project, t.root, "Checkout");
+    await rm(t.root, { recursive: true });
+    const item = (await archived(project)).find((x) => x.artifactId === t.artifactId);
+    assert.ok(item, "the checkout has an archived card");
+    assert.deepEqual([item.name, item.damage], ["Checkout", undefined]);
+    const dest = { root: await workspace(), project };
+    const { key } = await continueIn({ archive: item }, dest, async () => true);
+    assert.deepEqual(await boardState(dest.root, project, key, "week", get("water")), { value: "4" });
+    assert.equal(key, t.key);
+  }
+});
+
+test("the first save in a checkout adds one entry and pushes no change out of history", async () => {
+  const t = await checkout();
+  const log = JSON.parse(await readFile(t.log, "utf8"));
+  const last = log.entries.at(-1);
+  while (log.entries.length < 100) log.entries.push({ ...last, kind: "text", before: last.after });
+  await writeFile(t.log, JSON.stringify(log));
+  await Promise.all([1, 2, 3].map((n) => t.ask(set("k" + n, n))));
+  assert.deepEqual([(await t.entries()).length, (await t.entries(t.original)).length], [1, 100]);
+});
+
+test("a first save and a design edit at the same time both stay, and Undo reverts only the edit", async () => {
+  const t = await checkout();
+  const { revision } = await preview(t.root, t.key, project);
+  await Promise.all([
+    t.ask(set("water", 1)),
+    edit(t.root, t.key, revision, { kind: "text", board: "week", element: "title", text: "Second" }, project),
+    t.ask(set("walk", 2)),
+  ]);
+  assert.deepEqual(await t.ask({ op: "list" }), { value: '["water","walk"]' });
+  const edited = await preview(t.root, t.key, project);
+  assert.match(edited.boards[0].html!, /Second/);
+  await edit(t.root, t.key, edited.revision, { kind: "undo" }, project);
+  const undone = await preview(t.root, t.key, project);
+  assert.deepEqual([undone.revision, undone.undo], [revision, false]);
+  assert.deepEqual(await t.ask({ op: "list" }), { value: '["water","walk"]' });
+});
+
+test("a history that can't be written doesn't reject the save, and the next save records it", async () => {
+  const t = await checkout();
+  const log = await readFile(t.log, "utf8");
+  await writeFile(t.log, '{"version":9}');
+  await t.ask(set("water", 1));
+  assert.equal(await readFile(t.log, "utf8"), '{"version":9}');
+  await writeFile(t.log, log);
+  assert.deepEqual(await t.ask(get("water")), { value: "1" });
+  assert.equal((await t.entries()).length, 0);
+  await t.ask(set("water", 2));
+  assert.equal((await t.entries()).length, 1);
 });

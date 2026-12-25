@@ -8,7 +8,7 @@ import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from
 import type { ArchiveItem } from "../shared/library";
 import type { Live, Source } from "./library";
 import { atomic, ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
-import { archivedSnapshot, removeFile, stateDirectory } from "./revisions";
+import { archivedSnapshot, commit, previewHistory, removeFile, stateDirectory, type Files } from "./revisions";
 import { designFile, NewerArtifacts, storedFile } from "./storage-format";
 
 // What a design's interactive boards saved. It travels with the design but stays out of its
@@ -71,15 +71,25 @@ function requireBoard(manifest: string, id: string) {
 export function boardState(root: string, project: string, key: string, board: string, request: DataRequest) {
   return serialize(root, key, async () => {
     const dir = await folder(root, key);
-    const design = requireBoard(await read(join(dir, "design.json")), board);
+    const manifest = await read(join(dir, "design.json"));
+    const design = requireBoard(manifest, board);
     const { raw, keep } = await openState(dir, project, root, design.artifactId);
     const { value, next } = apply(raw, request);
     if (next !== undefined && next !== raw) await atomic(dir, stateName, next, raw);
     // Archiving gives no chance to read the folder first, so keep the copy current here. Reads
     // refresh it too, which picks up an agent's own edit or an earlier failure.
     await keep(next ?? raw).catch(() => {});
+    if (request.op === "set" && next !== raw && design.artifactId)
+      await recordDesign(dir, project, root, design.artifactId, manifest).catch(() => {});
     return { value, before: dataRevision(raw), after: dataRevision(next ?? raw) };
   });
+}
+// An archived card needs a snapshot of the design, which a fresh checkout doesn't have yet.
+async function recordDesign(dir: string, project: string, root: string, id: string, manifest: string) {
+  if (await previewHistory(project, id, sourceRevision(root))) return;
+  const files: Files = { "design.json": manifest };
+  for (const { file } of designFile.read(manifest).boards) files[file] = await read(join(dir, file));
+  await commit(dir, project, root, id, "create", files, files, undefined, { observed: true });
 }
 export const liveState = ({ root, project, key, artifactId }: Live) =>
   serialize(root, key, async () => (await openState(await folder(root, key), project, root, artifactId)).raw);
