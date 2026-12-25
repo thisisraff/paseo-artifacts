@@ -356,7 +356,7 @@ export const inspectArchive = defineRpc({
     labels: z.array(z.string()).optional(),
     controls: controlsSchema.optional(),
     capture: z
-      .object({ html: z.string().max(512000), width: z.number(), height: z.number() })
+      .object({ html: z.string().max(512000), width: z.number(), height: z.number(), needsFix: z.literal(true).optional() })
       .nullable()
       .optional(),
   }),

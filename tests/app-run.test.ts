@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { readArchive } from "../server/library";
 import { crashPoster, loadPoster, readStill, storePoster } from "../server/posters";
-import { formatSchema } from "../shared/library";
+import { formatSchema, inspectArchive } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
 import { archive, archived } from "../server/revisions";
@@ -140,9 +140,23 @@ test("Quick look and archives show the last good still, never the source", async
   assert.equal((await quickLook(source as never, true)).capture, null, "the previous version never ran");
   await archive(root, root, "Studio");
   const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
-  const kept = await readArchive(item, 0);
-  assert.equal(kept.capture?.width, 1000);
+  const kept = inspectArchive.output.parse(await readArchive(item, 0));
+  assert.deepEqual([kept.capture?.needsFix, kept.capture?.width], [true, 1000]);
   assert.doesNotMatch(JSON.stringify([look, kept]), /export default/);
+});
+
+test("an archived App that never worked says so on its card and in its dialog", async () => {
+  const capture = async (crash: boolean, cover: boolean) => {
+    const { root, key } = await studio(app("One"));
+    if (crash) await crashPoster(root, key, "sales", sourceRevision(app("One")));
+    const { artifactId } = JSON.parse(await readFile(join(root, "artifacts/designs", key, "design.json"), "utf8"));
+    await archive(root, root, "Studio");
+    const item = (await archived()).find((entry) => entry.artifactId === artifactId)!;
+    return inspectArchive.output.parse(await readArchive(item, 0, cover)).capture;
+  };
+  assert.equal(await capture(false, true), null, "it never ran");
+  assert.deepEqual(await capture(true, true), neverWorked, "it crashed");
+  assert.deepEqual(await capture(true, false), neverWorked, "its dialog says so too");
 });
 
 test("an App's still leaves out what only works while it runs", async () => {

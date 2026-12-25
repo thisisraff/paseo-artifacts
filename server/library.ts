@@ -9,7 +9,7 @@ import { validateBoard } from "./board";
 import { documentContent } from "./documents";
 import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
-import { appPoster, cachedPoster } from "./posters";
+import { appPoster, cachedPoster, neverWorked } from "./posters";
 import { keepState, keptState, liveState, stateName } from "./board-data";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
@@ -65,7 +65,8 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
       if (snapshot.key)
         capture =
           board.mode === "component"
-            ? await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)
+            ? ((await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)) ??
+              (await neverWorked(snapshot.posterRoot, snapshot.key, board.id, html)))
             : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item));
     } else {
       try {
