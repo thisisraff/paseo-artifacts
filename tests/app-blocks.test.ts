@@ -102,6 +102,19 @@ test("a removed block is known only when every ID in the source is readable", as
   const page = (body: string) => `export default function App() { return <main>${body}</main>; }`;
   assert.deepEqual(await appBlocks(page('<p data-art-id="a">A</p>'), ["b"]), { b: null });
   assert.deepEqual(await appBlocks(page("{[1].map((n) => <p data-art-id={'row-' + n}>{n}</p>)}"), ["card-1"]), { "card-1": null });
+  // An ID in an object can reach an element without an attribute, so nothing proves that one is gone.
+  const attrs = 'const attrs = { "data-art-id": "a", title: "T" };\n';
+  for (const [before, body] of [[attrs, "<p {...attrs}>A</p>"], ["", '{createElement("p", { "data-art-id": "a", title: "T" })}'], [attrs, '{createElement("p", attrs)}']]) {
+    const source = before + page(body!);
+    const found = (await appBlocks(source, ["a", "b"]))!;
+    assert.ok(found.a && found.b, body);
+    assert.notEqual((await appBlocks(source.replace('"T"', '"U"'), ["a"]))!.a!.hash, found.a.hash, body);
+    assert.equal((await appBlocks(source.replace("<main>", "<main>Hi"), ["a"]))!.a!.hash, found.a.hash, body);
+  }
+  assert.ok((await appBlocks('const key = "data-art-id";\n' + page('{createElement("p", { [key]: "a" })}'), ["a"]))!.a);
+  // Spreading something else says nothing about IDs, and neither does a spread inside an attribute.
+  assert.deepEqual(await appBlocks(page("<p {...{ title: 'T' }}>A</p>"), ["a"]), { a: null });
+  assert.deepEqual((await appBlocks(attrs + page("<i style={{ ...x }} /><p {...attrs}>A</p>"), ["a"]))!.a!.lines, [{ line: 2, endLine: 2 }, { line: 1, endLine: 1 }]);
   assert.equal(await appBlocks(page("<p"), ["a"]), undefined);
   assert.equal(await appBlocks(page("a"), []), undefined);
   assert.equal(await appBlocks("(".repeat(20000), ["a"]), undefined);

@@ -93,12 +93,16 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
   const pair = new Map<number, number>();
   const brackets: number[] = [];
   const elements: Element[] = [];
-  const open: (Element & { tag: boolean })[] = [];
+  const open: (Element & { tag: boolean; depth: number })[] = [];
+  // Elements with {...props}, and the brackets around each "data-art-id" that is a string, such as an object's key.
+  const spreads: Element[] = [];
+  const mentions: { i: number; around: number[] }[] = [];
   let closing = false;
   for (let i = 0; i < tokens.length; i++) {
     const top = open.at(-1);
     switch (type(i)) {
       case TokenType.braceL: case TokenType.parenL: case TokenType.bracketL: case TokenType.dollarBraceL:
+        if (top?.tag && brackets.length === top.depth && text(i + 1) === "...") spreads.push(top);
         brackets.push(i);
         break;
       case TokenType.braceR: case TokenType.parenR: case TokenType.bracketR: {
@@ -110,7 +114,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       case TokenType.jsxTagStart:
         closing = type(i + 1) === TokenType.slash;
         if (closing) break;
-        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", strings: [], tag: true });
+        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", strings: [], tag: true, depth: brackets.length });
         elements.push(open.at(-1)!);
         break;
       case TokenType.jsxTagEnd:
@@ -130,7 +134,10 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
         if (text(i) !== "data-art-id") break;
         if (whole && quoted !== undefined) top.id = quoted;
         else top.prefix = quoted ?? "";
+        break;
       }
+      default:
+        if (unquote(text(i)) === "data-art-id") mentions.push({ i, around: brackets.slice(-3) });
     }
   }
   const elementAt = new Map(elements.map((e) => [e.start, e]));
@@ -270,14 +277,22 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       }),
     };
   }
+  // An ID in an object reaches its element through a spread or createElement, so it can be on any of these.
+  const loose = mentions.length ? [...spreads, ...mentions.map(({ i, around }) => {
+    if (text(around.at(-1)!) === "[") around.pop();
+    const start = around.at(-1);
+    const paren = text(start!) === "(" ? start : text(around.at(-2)!) === "(" ? around.at(-2) : undefined;
+    if (start === undefined) return { start: i, end: i };
+    return paren === undefined ? { start, end: pair.get(start)! } : { start: callee(paren), end: pair.get(paren)! };
+  })] : [];
   return Object.fromEntries(ids.map((id) => {
-    let own = elements.filter((e) => e.id === id);
+    let own: Range[] = elements.filter((e) => e.id === id);
     const computed = elements.filter((e) => e.prefix !== undefined);
     // <Kpi id="revenue" /> around <article data-art-id={id}>.
-    if (!own.length && computed.length) own = elements.filter((e) => /^[A-Z]/.test(e.name) && e.strings.includes(id));
+    if (!own.length && (computed.length || loose.length)) own = elements.filter((e) => /^[A-Z]/.test(e.name) && e.strings.includes(id));
     if (!own.length) own = computed.filter((e) => e.prefix && id.startsWith(e.prefix));
     // Nothing tells these apart, so they share one answer.
-    if (!own.length) own = computed.filter((e) => !e.prefix);
+    if (!own.length) own = [...computed.filter((e) => !e.prefix), ...loose];
     return [id, own.length ? describe(own) : null];
   }));
 }
