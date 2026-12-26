@@ -143,6 +143,12 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["a JSX comment after a value", "const d = 1;", "{d}", "{d}", "{d}{/* explained */}{/* twice */}", false],
   ["a line break around text", "", "<b>1</b>", "<b>1</b>", "\n  <b>\n    1\n  </b>\n", false],
   ["a space between two words of markup", "", "<b>1</b><i>2</i>", "</b><i>", "</b> <i>", true],
+  // Spaces in strings are drawn.
+  ["a space between two template values", "const v = 1;", "{`${v}${v}`}", "}${", "} ${", true],
+  ["a space before a unit", "const v = 1;", "{`${v} kg`}", " kg", "kg", true],
+  ["a space after a label in a helper", "const f = (v: number) => `Total ${v}`;", "{f(1)}", "Total ", "Total", true],
+  ["a second space in a string", "", '{"a b"}', "a b", "a  b", true],
+  ["a space between code", "const v = 1;", "{v+1}", "v+1", "v + 1", false],
   ["an empty function", "const d = () => {/* nothing */};", "{String(d)}", "() =>", "async () =>", true],
   // Later writes to what the part draws.
   ["a push in a loop", "const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i * 2);", "{r.join()}", "i * 2", "i * 3", true],
@@ -198,9 +204,9 @@ const places: [name: string, code: string, id: string, lines: number[] | null][]
   ["another component's string", '<p data-art-id={k.id} />\n<Bar dataKey="sales" />', "sales", [2]],
   ["another component's string, and a prefix", '<p data-art-id={"sales-" + k.id} />\n<Bar dataKey="sales-1" />', "sales-1", [2]],
   ["the wrong prop", '<Tile id="a" label="sales" />\n<p data-art-id={k.id} />', "sales", [3, 6]],
-  ["the right prop", '<Tile id="sales" label="a" />', "sales", [2]],
-  ["the right prop beside a list", '<Tile id="sales" label="a" />\n<p data-art-id={k.id} />', "sales", [2, 3]],
-  ["the right prop of props", '<Card id="sales" />', "sales", [2]],
+  ["the right prop", '<Tile id="sales" label="a" />', "sales", [2, 6]],
+  ["the right prop beside a list", '<Tile id="sales" label="a" />\n<p data-art-id={k.id} />', "sales", [2, 3, 6]],
+  ["the right prop of props", '<Card id="sales" />', "sales", [2, 7]],
   ["a prop with the name of an inner variable", '<List id="sales" />', "sales", [8]],
   ["a prefix beside a component whose IDs are all known", '<Tile id="a" />\n<p data-art-id={"kpi-" + k.id} />', "kpi-1", [3]],
   ["a prefix beside a component that can get any ID", '<Tile id={k.id} />\n<p data-art-id={"kpi-" + k.id} />', "kpi-1", [3, 6]],
@@ -232,18 +238,22 @@ const given: [name: string, component: string, counts: string[]][] = [
   ["every prop", 'function Box(props) { return <p data-art-id="p" {...props} />; }', []],
   ["the other props", 'function Box({ title, children, ...rest }) { return <main>{title}<p data-art-id="p" {...rest} />{children}</main>; }', []],
   ["a prop in a wrapped function", 'const Box = memo(function Inner({ title, note }) { return <main><h1 data-art-id="p">{title}</h1>{note}</main>; });', ["Title"]],
+  ["a prop, beside an ID it gets", 'function Box({ id = "", title, note, children }) { return <main><h1 data-art-id={id}>{title}</h1>{note}{children}</main>; }', ["Title"]],
+  ["children, beside an ID it gets", 'function Box({ id, children }) { return <main><p data-art-id={id}>{children}</p></main>; }', ["Child", "Data"]],
+  ["props.title, beside props.id", 'function Box(props) { return <main><h1 data-art-id={props.id}>{props.title}</h1>{props.note}{props.children}</main>; }', ["Title"]],
+  ["every prop, beside an ID it gets", 'function Box({ id, ...rest }) { return <p data-art-id={id} {...rest} />; }', []],
   ["no prop", 'function Box({ title, children }) { return <main><h1 data-art-id="p">Plain</h1>{title}{children}</main>; }', []],
 ];
 for (const [name, component, counts] of given)
   test(`a part that draws ${name} of its component: ${counts.join(", ") || "nothing"} counts`, async () => {
     const source = `const rows = ["Data"];
 ${component}
-export default () => <Box title={"Title"} note="Note"><footer data-art-id="footer">Child {rows[0]}</footer></Box>;`;
+export default () => <><Box id="p" title={"Title"} note="Note"><footer data-art-id="footer">Child {rows[0]}</footer></Box>${component.includes('"p"') ? "" : '<Box id="q" title="Second" note="Second">Second</Box>'}</>;`;
     const read = async (s: string) => (await appBlocks(s, ["p"]))!.p!;
     const old = await read(source);
     const changed = [];
-    for (const value of ["Default", "Title", "Note", "Child", "Data"])
-      if (source.includes(value) && (await read(source.replace(new RegExp(`\\b${value}\\b`), "Other"))).hash !== old.hash) changed.push(value);
+    for (const value of ["Default", "Title", "Note", "Child", "Data", "Second"])
+      if (source.includes(value) && (await read(source.replace(new RegExp(`\\b${value}\\b`, "g"), "Other"))).hash !== old.hash) changed.push(value);
     assert.deepEqual(changed, counts);
     assert.deepEqual(old.uses.map((use) => use.name), counts.includes("Data") ? ["rows"] : []);
   });

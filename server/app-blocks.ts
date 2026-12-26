@@ -248,7 +248,8 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     return text(name - 1) === ":" ? text(name - 2) : text(name);
   }
   // What a use of a declared name stands for. A parameter gets its value where its function is used.
-  function sources(name: number, use: number): Range[] {
+  // Of a component in via, only those uses count.
+  function sources(name: number, use: number, via: Element[]): Range[] {
     if (/^(function|\*|class)$/.test(text(name - 1))) {
       if (text(name - 1) !== "class") return [definition(name)];
       let i = name;
@@ -262,7 +263,8 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const { component, call } = user(start);
     if (call) found.push(call);
     const prop = component && propAt(use, name);
-    for (const e of prop ? elements : []) {
+    const chosen = via.filter((e) => e.name === component);
+    for (const e of !prop ? [] : chosen.length ? chosen : elements) {
       const given = e.name === component && e.props.get(prop!);
       if (given) found.push({ start: given.start, end: given.end ?? pair.get(given.start + 2) ?? elementAt.get(given.start + 2)?.end ?? given.start + 2 });
     }
@@ -303,12 +305,12 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
   }
   const lineOf = (i: number) => source.slice(0, tokens[i].start).split("\n").length;
   const lines = ({ start, end }: Range): Lines => ({ line: lineOf(start), endLine: lineOf(end) });
-  function describe(own: Range[]): Block {
+  function describe(own: Range[], via: Element[] = []): Block {
     const parts = new Map(own.map((range) => [range.start, range]));
     for (const { start, end } of parts.values())
       for (const { i, from } of uses) {
         if (i < start || i > end || (from! >= start && from! <= end)) continue;
-        for (const range of [...sources(from!, i), ...(writes.get(from!) ?? [])])
+        for (const range of [...sources(from!, i, via), ...(writes.get(from!) ?? [])])
           // Never what the block itself is part of, or a change beside it would count.
           if (!own.some((o) => o.start >= range.start && o.end <= range.end) && !parts.has(range.start))
             parts.set(range.start, range);
@@ -322,12 +324,12 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
           // A comment splits text in two. Line breaks around text draw nothing.
           while (i < end && jsxText.includes(type(i + 1))) part += text(++i);
           part = part.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/\s+/g, " ");
-        } else part = part.replace(/\s+/g, " ").trim();
+        }
         if (part) hash.update(part + "\n");
       }
     return {
       hash: hash.digest("hex"),
-      lines: own.map(lines),
+      lines: [...via, ...own].map(lines),
       uses: all.flatMap((range) => {
         const variable = /^(const|let|var)$/.test(text(range.start));
         const name = text(range.start + (variable ? 1 : 0));
@@ -368,11 +370,12 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
   return Object.fromEntries(ids.map((id) => {
     const exact = elements.filter((e) => e.id === id);
     if (exact.length) return [id, describe(exact)];
-    const sure = computed.flatMap(({ element, prefix, prop, users }) =>
-      prefix ? (id.startsWith(prefix) ? [element] : []) : prop ? users.filter((e) => e.props.get(prop.name)?.value === id) : []);
+    // <Kpi id="revenue" /> only says which part is pinned, and what it gets.
+    const found = computed.map((c) => ({ ...c, via: c.users.filter((e) => !c.prefix && e.props.get(c.prop!.name)?.value === id) }));
+    const sure = found.filter((c) => c.via.length || (c.prefix && id.startsWith(c.prefix)));
     // Any of these can have the ID too, and nothing tells them apart, so they share one answer.
-    const open = computed.filter((c) => !c.prefix && (sure.length ? !c.known && !c.users.some((e) => sure.includes(e)) : true));
-    const own = [...new Set<Range>([...sure, ...open.map((c) => c.element), ...loose])];
-    return [id, own.length ? describe(own) : null];
+    const open = found.filter((c) => !c.prefix && !sure.includes(c) && !(sure.length && c.known));
+    const own = [...new Set<Range>([...[...sure, ...open].map((c) => c.element), ...loose])];
+    return [id, own.length ? describe(own, sure.flatMap((c) => c.via)) : null];
   }));
 }
