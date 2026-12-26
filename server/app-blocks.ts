@@ -75,8 +75,8 @@ type Element = Range & {
   id?: string;
   // Where the expression of its computed ID starts.
   computed?: number;
-  // The props it gets as plain strings.
-  props: Map<string, string>;
+  // The props it gets, each with its value if that is a plain string.
+  props: Map<string, { start: number; end?: number; value?: string }>;
   spread?: true;
 };
 type Lines = { line: number; endLine: number };
@@ -127,6 +127,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       }
       case TokenType.jsxTagStart:
         closing = type(i + 1) === TokenType.slash;
+        if (closing && top) top.props.set("children", { start: top.props.get("children")!.start, end: i - 1 });
         if (closing) break;
         open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", props: new Map(), tag: true, depth: brackets.length });
         elements.push(open.at(-1)!);
@@ -136,7 +137,10 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
         if (closing || type(i - 1) === TokenType.slash) {
           top.end = i;
           open.pop();
-        } else top.tag = false;
+        } else {
+          top.tag = false;
+          top.props.set("children", { start: i + 1 });
+        }
         closing = false;
         break;
       case TokenType.jsxName: {
@@ -144,7 +148,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
         const at = text(i + 2) === "{" ? i + 3 : i + 2;
         const whole = at === i + 2 || text(text(at) === "`" ? at + 3 : at + 1) === "}";
         const value = whole ? literal(at) : undefined;
-        if (value !== undefined) top.props.set(text(i), value);
+        top.props.set(text(i), { start: i, value });
         if (text(i) !== "data-art-id") break;
         if (value !== undefined) top.id = value;
         else top.computed = at;
@@ -223,17 +227,28 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
   // What uses the function whose parameters start here: the component it is, and the call it is passed to.
   function user(start: number): { component?: string; call?: Range } {
     let name = text(start - 2) === "function" ? text(start - 1) : "";
+    if (name) start--;
     while (/^(async|function)$/.test(text(start - 1))) start--;
     let call: Range | undefined;
     if (text(start - 1) === "(" && /^[\w$)\]]+$/.test(text(start - 2))) {
       call = { start: callee(start - 1), end: start - 2 };
       start = call.start;
     }
-    if (text(start - 1) === "=") name ||= text(origin(start - 1) + 1);
+    if (text(start - 1) === "=") name = text(origin(start - 1) + 1);
     return { component: /^[A-Z]/.test(name) ? name : undefined, call };
   }
-  // What a declared name stands for. A parameter gets its value where its function is used.
-  function sources(name: number): Range[] {
+  // The prop that a use of a component's parameter reads. shortcut: only { title }, { title: name } and
+  // props.title are followed, and updatePins says for others that the part may have changed.
+  function propAt(use: number, name: number) {
+    const start = text(name + 1) === "=>" ? name : origin(name);
+    if (name <= start + 1) return /^\??\.$/.test(text(use + 1)) ? text(use + 2) : undefined;
+    let i = name - 1;
+    while (i > start + 1 && !/^[{[(]$/.test(text(i))) i = Math.min(i, pair.get(i) ?? i) - 1;
+    if (i !== start + 1 || text(i) !== "{" || text(name - 1) === "...") return;
+    return text(name - 1) === ":" ? text(name - 2) : text(name);
+  }
+  // What a use of a declared name stands for. A parameter gets its value where its function is used.
+  function sources(name: number, use: number): Range[] {
     if (/^(function|\*|class)$/.test(text(name - 1))) {
       if (text(name - 1) !== "class") return [definition(name)];
       let i = name;
@@ -246,7 +261,11 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const found: Range[] = [];
     const { component, call } = user(start);
     if (call) found.push(call);
-    if (component) found.push(...elements.filter((e) => e.name === component));
+    const prop = component && propAt(use, name);
+    for (const e of prop ? elements : []) {
+      const given = e.name === component && e.props.get(prop!);
+      if (given) found.push({ start: given.start, end: given.end ?? pair.get(given.start + 2) ?? elementAt.get(given.start + 2)?.end ?? given.start + 2 });
+    }
     return found;
   }
 
@@ -289,7 +308,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     for (const { start, end } of parts.values())
       for (const { i, from } of uses) {
         if (i < start || i > end || (from! >= start && from! <= end)) continue;
-        for (const range of [...sources(from!), ...(writes.get(from!) ?? [])])
+        for (const range of [...sources(from!, i), ...(writes.get(from!) ?? [])])
           // Never what the block itself is part of, or a change beside it would count.
           if (!own.some((o) => o.start >= range.start && o.end <= range.end) && !parts.has(range.start))
             parts.set(range.start, range);
@@ -331,19 +350,18 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const last = text(at + 1) === "." ? at + 2 : at;
     const from = uses.find((use) => use.i === at)?.from;
     if (from === undefined || text(last + 1) !== "}") return;
-    const start = origin(from);
-    // Only { id } itself, neither renamed nor inside another object, or props in props.id.
-    let first = from - 1;
-    if (last === at) for (; first > start + 1 && text(first) !== "{" && text(first) !== ":"; first--) first = Math.min(first, pair.get(first) ?? first);
-    if (text(start) !== "(" || first !== (last === at ? start + 1 : start) || text(from - 1) === ":") return;
+    const start = text(from + 1) === "=>" ? from : origin(from);
+    const name = propAt(at, from);
+    // A field of a prop, as in item.id, isn't the prop itself.
+    if (!name || (last !== at && from > start + 1) || (start !== from && text(start) !== "(")) return;
     const { component } = user(start);
-    return component ? { component, name: text(last) } : undefined;
+    return component ? { component, name } : undefined;
   }
   const computed = elements.filter((e) => e.computed !== undefined).map((element) => {
     const prop = idProp(element.computed!);
     const users = prop ? elements.filter((e) => e.name === prop.component) : [];
     // Every use of the component names its ID, so it can't have another one.
-    const known = prop !== undefined && users.every((e) => e.props.has(prop.name) && !e.spread) &&
+    const known = prop !== undefined && users.every((e) => e.props.get(prop.name)?.value !== undefined && !e.spread) &&
       tokens.every((_, i) => text(i) !== prop.component || isDeclaration(tokens[i]) || /^[</]$/.test(text(i - 1)));
     return { element, prefix: prefix(element.computed!), prop, users, known };
   });
@@ -351,7 +369,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const exact = elements.filter((e) => e.id === id);
     if (exact.length) return [id, describe(exact)];
     const sure = computed.flatMap(({ element, prefix, prop, users }) =>
-      prefix ? (id.startsWith(prefix) ? [element] : []) : prop ? users.filter((e) => e.props.get(prop.name) === id) : []);
+      prefix ? (id.startsWith(prefix) ? [element] : []) : prop ? users.filter((e) => e.props.get(prop.name)?.value === id) : []);
     // Any of these can have the ID too, and nothing tells them apart, so they share one answer.
     const open = computed.filter((c) => !c.prefix && (sure.length ? !c.known && !c.users.some((e) => sure.includes(e)) : true));
     const own = [...new Set<Range>([...sure, ...open.map((c) => c.element), ...loose])];

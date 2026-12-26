@@ -218,3 +218,32 @@ for (const [name, code, id, expected] of places)
     const block = (await appBlocks(source, [id]))![id];
     assert.deepEqual(block && block.lines.map((l) => l.line).sort(), expected);
   });
+
+// Each case: a component that holds the part "p", and which of its props' values count as a change to the part.
+// Other ways to read a prop aren't followed, which counts nothing rather than everything.
+const given: [name: string, component: string, counts: string[]][] = [
+  ["a prop", 'function Box({ title, note, children }) { return <main><h1 data-art-id="p">{title}</h1>{note}{children}</main>; }', ["Title"]],
+  ["children", 'function Box({ title, children }) { return <main>{title}<p data-art-id="p">{children}</p></main>; }', ["Child", "Data"]],
+  ["a renamed prop", 'function Box({ title: t, note }) { return <main><h1 data-art-id="p">{t}</h1>{note}</main>; }', ["Title"]],
+  ["part of a prop", 'function Box({ note, title: { length } }) { return <main><h1 data-art-id="p">{length}</h1>{note}</main>; }', []],
+  ["a prop's default", 'function Box({ size = "Default", note }) { return <main><h1 data-art-id="p">{size}</h1>{note}</main>; }', []],
+  ["props.title", 'function Box(props) { return <main><h1 data-art-id="p">{props.title}</h1>{props.children}</main>; }', ["Title"]],
+  ["props taken apart later", 'function Box(props) { const { title, note, children } = props; return <main><h1 data-art-id="p">{title}</h1>{note}{children}</main>; }', []],
+  ["every prop", 'function Box(props) { return <p data-art-id="p" {...props} />; }', []],
+  ["the other props", 'function Box({ title, children, ...rest }) { return <main>{title}<p data-art-id="p" {...rest} />{children}</main>; }', []],
+  ["a prop in a wrapped function", 'const Box = memo(function Inner({ title, note }) { return <main><h1 data-art-id="p">{title}</h1>{note}</main>; });', ["Title"]],
+  ["no prop", 'function Box({ title, children }) { return <main><h1 data-art-id="p">Plain</h1>{title}{children}</main>; }', []],
+];
+for (const [name, component, counts] of given)
+  test(`a part that draws ${name} of its component: ${counts.join(", ") || "nothing"} counts`, async () => {
+    const source = `const rows = ["Data"];
+${component}
+export default () => <Box title={"Title"} note="Note"><footer data-art-id="footer">Child {rows[0]}</footer></Box>;`;
+    const read = async (s: string) => (await appBlocks(s, ["p"]))!.p!;
+    const old = await read(source);
+    const changed = [];
+    for (const value of ["Default", "Title", "Note", "Child", "Data"])
+      if (source.includes(value) && (await read(source.replace(new RegExp(`\\b${value}\\b`), "Other"))).hash !== old.hash) changed.push(value);
+    assert.deepEqual(changed, counts);
+    assert.deepEqual(old.uses.map((use) => use.name), counts.includes("Data") ? ["rows"] : []);
+  });
