@@ -49,10 +49,17 @@ const typeOnly = new Set([
   TokenType.nonNullAssertion, TokenType._abstract, TokenType._declare, TokenType._override,
   TokenType._private, TokenType._protected, TokenType._public, TokenType._readonly,
 ]);
+const jsxText = [TokenType.jsxText, TokenType.jsxEmptyText];
 function withoutTypes({ tokens, scopes }: File) {
   const kept: typeof tokens = [];
+  // The braces of a comment in JSX, after a tag, text or other braces.
+  const comment = (i: number) =>
+    tokens[i]?.type === TokenType.braceL && tokens[i + 1]?.type === TokenType.braceR &&
+    [TokenType.jsxTagEnd, ...jsxText, TokenType.braceR].includes(tokens[i - 1]?.type);
   // How many tokens are kept before each one.
-  const at = tokens.map((token) => (token.isType || typeOnly.has(token.type) ? kept.length : kept.push(token) - 1));
+  const at = tokens.map((token, i) =>
+    token.isType || typeOnly.has(token.type) || comment(i) || comment(i - 1) ? kept.length : kept.push(token) - 1,
+  );
   at.push(kept.length);
   return {
     tokens: kept,
@@ -66,9 +73,11 @@ type Range = { start: number; end: number; write?: true };
 type Element = Range & {
   name: string;
   id?: string;
-  // What its computed ID starts with, such as "kpi-" for {"kpi-" + name}.
-  prefix?: string;
-  strings: string[];
+  // Where the expression of its computed ID starts.
+  computed?: number;
+  // The props it gets as plain strings.
+  props: Map<string, string>;
+  spread?: true;
 };
 type Lines = { line: number; endLine: number };
 export type Block = {
@@ -89,20 +98,25 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
   const text = (i: number) => (tokens[i] ? source.slice(tokens[i].start, tokens[i].end) : "");
   const type = (i: number) => tokens[i]?.type;
 
+  // A plain string, unless escapes or entities make its value differ from its source.
+  function literal(i: number) {
+    const found = text(i) === "`" ? (type(i + 1) === TokenType.template ? text(i + 1) : "") : unquote(text(i));
+    return found === undefined || /[\\&\n]/.test(found) ? undefined : found;
+  }
+
   // Matching brackets, and the elements with their IDs.
   const pair = new Map<number, number>();
   const brackets: number[] = [];
   const elements: Element[] = [];
   const open: (Element & { tag: boolean; depth: number })[] = [];
-  // Elements with {...props}, and the brackets around each "data-art-id" that is a string, such as an object's key.
-  const spreads: Element[] = [];
+  // The brackets around each "data-art-id" that is a string, such as an object's key.
   const mentions: { i: number; around: number[] }[] = [];
   let closing = false;
   for (let i = 0; i < tokens.length; i++) {
     const top = open.at(-1);
     switch (type(i)) {
       case TokenType.braceL: case TokenType.parenL: case TokenType.bracketL: case TokenType.dollarBraceL:
-        if (top?.tag && brackets.length === top.depth && text(i + 1) === "...") spreads.push(top);
+        if (top?.tag && brackets.length === top.depth && text(i + 1) === "...") top.spread = true;
         brackets.push(i);
         break;
       case TokenType.braceR: case TokenType.parenR: case TokenType.bracketR: {
@@ -114,7 +128,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       case TokenType.jsxTagStart:
         closing = type(i + 1) === TokenType.slash;
         if (closing) break;
-        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", strings: [], tag: true, depth: brackets.length });
+        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", props: new Map(), tag: true, depth: brackets.length });
         elements.push(open.at(-1)!);
         break;
       case TokenType.jsxTagEnd:
@@ -128,17 +142,30 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       case TokenType.jsxName: {
         if (!top?.tag || text(i + 1) !== "=") break;
         const at = text(i + 2) === "{" ? i + 3 : i + 2;
-        const quoted = text(at) === "`" ? (type(at + 1) === TokenType.template ? text(at + 1) : "") : unquote(text(at));
         const whole = at === i + 2 || text(text(at) === "`" ? at + 3 : at + 1) === "}";
-        if (quoted !== undefined && whole) top.strings.push(quoted);
+        const value = whole ? literal(at) : undefined;
+        if (value !== undefined) top.props.set(text(i), value);
         if (text(i) !== "data-art-id") break;
-        if (whole && quoted !== undefined) top.id = quoted;
-        else top.prefix = quoted ?? "";
+        if (value !== undefined) top.id = value;
+        else top.computed = at;
         break;
       }
       default:
         if (unquote(text(i)) === "data-art-id") mentions.push({ i, around: brackets.slice(-3) });
     }
+  }
+  // What a computed ID surely starts with, such as "kpi-" for {"kpi-" + name}. Only + may join the rest to it.
+  function prefix(at: number) {
+    let i = at;
+    if (text(at) === "`") for (i++; i < tokens.length && text(i) !== "`"; i++) i = Math.max(i, pair.get(i) ?? i);
+    const start = literal(at);
+    if (!start || (text(at) !== "`" && text(i + 1) !== "+")) return "";
+    for (i++; i < tokens.length && text(i) !== "}"; i++) {
+      if (i > at && text(i - 1) === text(at) && text(at) === "`" && text(i) !== "+") return "";
+      if (/^([?:,=!<>&|^-](?!\.)|(in|instanceof)$)/.test(text(i))) return "";
+      i = Math.max(i, pair.get(i) ?? i);
+    }
+    return start;
   }
   const elementAt = new Map(elements.map((e) => [e.start, e]));
 
@@ -193,6 +220,18 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       else return i;
     }
   }
+  // What uses the function whose parameters start here: the component it is, and the call it is passed to.
+  function user(start: number): { component?: string; call?: Range } {
+    let name = text(start - 2) === "function" ? text(start - 1) : "";
+    while (/^(async|function)$/.test(text(start - 1))) start--;
+    let call: Range | undefined;
+    if (text(start - 1) === "(" && /^[\w$)\]]+$/.test(text(start - 2))) {
+      call = { start: callee(start - 1), end: start - 2 };
+      start = call.start;
+    }
+    if (text(start - 1) === "=") name ||= text(origin(start - 1) + 1);
+    return { component: /^[A-Z]/.test(name) ? name : undefined, call };
+  }
   // What a declared name stands for. A parameter gets its value where its function is used.
   function sources(name: number): Range[] {
     if (/^(function|\*|class)$/.test(text(name - 1))) {
@@ -205,16 +244,9 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     if (start < 0 || text(start) === "import") return [];
     if (/^(const|let|var)$/.test(text(start))) return [declarator(start, name)];
     const found: Range[] = [];
-    let component = text(start - 2) === "function" ? text(start - 1) : "";
-    while (/^(async|function)$/.test(text(start - 1))) start--;
-    let call = start - 1;
-    if (text(call) === "(" && /^[\w$)\]]+$/.test(text(call - 1))) {
-      const first = callee(call);
-      found.push({ start: first, end: call - 1 });
-      start = first;
-    }
-    if (text(start - 1) === "=") component ||= text(origin(start - 1) + 1);
-    if (/^[A-Z]/.test(component)) found.push(...elements.filter((e) => e.name === component));
+    const { component, call } = user(start);
+    if (call) found.push(call);
+    if (component) found.push(...elements.filter((e) => e.name === component));
     return found;
   }
 
@@ -228,6 +260,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     return names;
   }
 
+  const spreads = elements.filter((e) => e.spread);
   const uses = readNames(file, text).filter((use) => use.from !== undefined);
   // Where a declared name gets another value later: an assignment, a method that changes it, or its state setter.
   // shortcut: a write through another name, or what decides if one runs, isn't found. updatePins then
@@ -264,7 +297,15 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const hash = createHash("sha256");
     const all = [...parts.values()].sort((a, b) => a.start - b.start);
     for (const { start, end } of all)
-      for (let i = start; i <= end; i++) hash.update(text(i).replace(/\s+/g, " ").trim() + "\n");
+      for (let i = start; i <= end; i++) {
+        let part = text(i);
+        if (jsxText.includes(type(i))) {
+          // A comment splits text in two. Line breaks around text draw nothing.
+          while (i < end && jsxText.includes(type(i + 1))) part += text(++i);
+          part = part.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/\s+/g, " ");
+        } else part = part.replace(/\s+/g, " ").trim();
+        if (part) hash.update(part + "\n");
+      }
     return {
       hash: hash.digest("hex"),
       lines: own.map(lines),
@@ -285,14 +326,35 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     if (start === undefined) return { start: i, end: i };
     return paren === undefined ? { start, end: pair.get(start)! } : { start: callee(paren), end: pair.get(paren)! };
   })] : [];
+  // The component prop that is an element's whole ID, such as id for <article data-art-id={id}> in Kpi({ id }).
+  function idProp(at: number) {
+    const last = text(at + 1) === "." ? at + 2 : at;
+    const from = uses.find((use) => use.i === at)?.from;
+    if (from === undefined || text(last + 1) !== "}") return;
+    const start = origin(from);
+    // Only { id } itself, neither renamed nor inside another object, or props in props.id.
+    let first = from - 1;
+    if (last === at) for (; first > start + 1 && text(first) !== "{" && text(first) !== ":"; first--) first = Math.min(first, pair.get(first) ?? first);
+    if (text(start) !== "(" || first !== (last === at ? start + 1 : start) || text(from - 1) === ":") return;
+    const { component } = user(start);
+    return component ? { component, name: text(last) } : undefined;
+  }
+  const computed = elements.filter((e) => e.computed !== undefined).map((element) => {
+    const prop = idProp(element.computed!);
+    const users = prop ? elements.filter((e) => e.name === prop.component) : [];
+    // Every use of the component names its ID, so it can't have another one.
+    const known = prop !== undefined && users.every((e) => e.props.has(prop.name) && !e.spread) &&
+      tokens.every((_, i) => text(i) !== prop.component || isDeclaration(tokens[i]) || /^[</]$/.test(text(i - 1)));
+    return { element, prefix: prefix(element.computed!), prop, users, known };
+  });
   return Object.fromEntries(ids.map((id) => {
-    let own: Range[] = elements.filter((e) => e.id === id);
-    const computed = elements.filter((e) => e.prefix !== undefined);
-    // <Kpi id="revenue" /> around <article data-art-id={id}>.
-    if (!own.length && (computed.length || loose.length)) own = elements.filter((e) => /^[A-Z]/.test(e.name) && e.strings.includes(id));
-    if (!own.length) own = computed.filter((e) => e.prefix && id.startsWith(e.prefix));
-    // Nothing tells these apart, so they share one answer.
-    if (!own.length) own = [...computed.filter((e) => !e.prefix), ...loose];
+    const exact = elements.filter((e) => e.id === id);
+    if (exact.length) return [id, describe(exact)];
+    const sure = computed.flatMap(({ element, prefix, prop, users }) =>
+      prefix ? (id.startsWith(prefix) ? [element] : []) : prop ? users.filter((e) => e.props.get(prop.name) === id) : []);
+    // Any of these can have the ID too, and nothing tells them apart, so they share one answer.
+    const open = computed.filter((c) => !c.prefix && (sure.length ? !c.known && !c.users.some((e) => sure.includes(e)) : true));
+    const own = [...new Set<Range>([...sure, ...open.map((c) => c.element), ...loose])];
     return [id, own.length ? describe(own) : null];
   }));
 }

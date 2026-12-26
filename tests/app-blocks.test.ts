@@ -136,6 +136,14 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["as, satisfies and !", "const d = [1] as number[];", "{d[0]}", " as number[]", " satisfies {\n}", false],
   ["a parameter's type and a return type", "function f(a: number): number { return a; }", "{f(1)}", "(a: number): number", "(a?: any): unknown", false],
   ["a type inside the part", "", "{[1].map((n: number) => n)}", "n: number", "n: any", false],
+  // Neither do comments and line breaks in JSX.
+  ["a JSX comment after text", "", "Total", "Total", "Total{/* explained */}", false],
+  ["a JSX comment inside text", "", "Total sales", "Total sales", "Total{/* explained */} sales", false],
+  ["a JSX comment on its own line", "", "<b>1</b><i>2</i>", "</b><i>", "</b>\n  {/* explained */}\n  <i>", false],
+  ["a JSX comment after a value", "const d = 1;", "{d}", "{d}", "{d}{/* explained */}{/* twice */}", false],
+  ["a line break around text", "", "<b>1</b>", "<b>1</b>", "\n  <b>\n    1\n  </b>\n", false],
+  ["a space between two words of markup", "", "<b>1</b><i>2</i>", "</b><i>", "</b> <i>", true],
+  ["an empty function", "const d = () => {/* nothing */};", "{String(d)}", "() =>", "async () =>", true],
   // Later writes to what the part draws.
   ["a push in a loop", "const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i * 2);", "{r.join()}", "i * 2", "i * 3", true],
   ["a later assignment", 'let d = "a"; if (1) d = "b";', "{d}", '"b"', '"c"', true],
@@ -173,3 +181,40 @@ export default function App() {
   for (const [find, replace] of [["n < 9", "n < 5"], ["Hi", "Hello"]])
     assert.equal((await read(page.replace(find!, replace!))).hash, old.hash);
 });
+
+// Each case: how an App gives its IDs, one ID, and the lines it can be drawn on. null means that no part can have it.
+const places: [name: string, code: string, id: string, lines: number[] | null][] = [
+  ["a method on a literal", '<p data-art-id={"Sales".toLowerCase()} />', "sales", [2]],
+  ["a method on a template", "<p data-art-id={`Kpi-${1}`.toLowerCase()} />", "kpi-1", [2]],
+  ["a choice of literals", '<p data-art-id={"a" === x ? "b" : "c"} />', "b", [2]],
+  ["a choice after a joined literal", '<p data-art-id={"a" + x === "ab" ? "b" : "c"} />', "b", [2]],
+  ["a literal with a fallback", '<p data-art-id={"" || "b"} />', "b", [2]],
+  ["an entity", '<p data-art-id="a&amp;b" />', "a&b", [2]],
+  ["an escape", '<p data-art-id={"\\x61"} />', "a", [2]],
+  ["a joined literal", '<p data-art-id={"kpi-" + k?.id + "-" + (x ? 1 : 2)} />', "sales", null],
+  ["a joined literal that fits", '<p data-art-id={"kpi-" + k.id} />', "kpi-1", [2]],
+  ["a template that fits", "<p data-art-id={`kpi-${k.id}`} />", "kpi-1", [2]],
+  ["a template that doesn't", "<p data-art-id={`kpi-${k.id}`} />", "sales", null],
+  ["another component's string", '<p data-art-id={k.id} />\n<Bar dataKey="sales" />', "sales", [2]],
+  ["another component's string, and a prefix", '<p data-art-id={"sales-" + k.id} />\n<Bar dataKey="sales-1" />', "sales-1", [2]],
+  ["the wrong prop", '<Tile id="a" label="sales" />\n<p data-art-id={k.id} />', "sales", [3, 6]],
+  ["the right prop", '<Tile id="sales" label="a" />', "sales", [2]],
+  ["the right prop beside a list", '<Tile id="sales" label="a" />\n<p data-art-id={k.id} />', "sales", [2, 3]],
+  ["the right prop of props", '<Card id="sales" />', "sales", [2]],
+  ["a prop with the name of an inner variable", '<List id="sales" />', "sales", [8]],
+  ["a prefix beside a component whose IDs are all known", '<Tile id="a" />\n<p data-art-id={"kpi-" + k.id} />', "kpi-1", [3]],
+  ["a prefix beside a component that can get any ID", '<Tile id={k.id} />\n<p data-art-id={"kpi-" + k.id} />', "kpi-1", [3, 6]],
+];
+for (const [name, code, id, expected] of places)
+  test(`${name}: ${JSON.stringify(id)} is ${expected ? "on line " + expected.join(" and ") : "nowhere"}`, async () => {
+    const [first, second = ""] = code.split("\n");
+    const parts = [
+      [/<Tile/, "const Tile = memo(({ id, label }: { id: string; label?: string }) => <article data-art-id={id}>{label}</article>);"],
+      [/<Card/, "function Card(props: any) { return <article data-art-id={props.id} />; }"],
+      [/<List/, "function List({ id }: any) { return rows.map(({ id }) => <li data-art-id={id} />); }"],
+    ] as const;
+    // Lines 6 to 8 hold the components.
+    const source = `export default () => <main>\n${first}\n${second}\n</main>;\n\n${parts.map(([used, part]) => (used.test(code) ? part : "")).join("\n")}`;
+    const block = (await appBlocks(source, [id]))![id];
+    assert.deepEqual(block && block.lines.map((l) => l.line).sort(), expected);
+  });

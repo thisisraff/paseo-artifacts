@@ -17,7 +17,7 @@ declare module "sucrase/dist/parser/tokenizer/index.js" {
 declare module "sucrase/dist/parser/tokenizer/types.js" {
   export const TokenType: Record<
     | "braceL" | "braceR" | "bracketL" | "bracketR" | "dollarBraceL" | "jsxName" | "jsxTagEnd" | "jsxTagStart"
-    | "parenL" | "parenR" | "slash" | "template" | "nonNullAssertion" | "_abstract" | "_declare" | "_override"
+    | "parenL" | "parenR" | "slash" | "template" | "nonNullAssertion" | "jsxText" | "jsxEmptyText" | "_abstract" | "_declare" | "_override"
     | "_private" | "_protected" | "_public" | "_readonly",
     number
   >;
