@@ -71,6 +71,7 @@ function withoutTypes({ tokens, scopes }: File) {
 
 type Range = { start: number; end: number; write?: true };
 type Element = Range & {
+  // Empty for a fragment and for <Card.Row>, which isn't Card.
   name: string;
   id?: string;
   // Where the expression of its computed ID starts.
@@ -128,9 +129,14 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
       }
       case TokenType.jsxTagStart:
         closing = type(i + 1) === TokenType.slash;
-        if (closing && top) top.props.set("children", { start: top.props.get("children")!.start, end: i - 1 });
+        if (closing && top) {
+          const { start } = top.props.get("children")!;
+          // <Card></Card> gives no children, so it keeps those in {...values}.
+          if (tokens.slice(start, i).every((token) => token.type === TokenType.jsxEmptyText)) top.props.delete("children");
+          else top.props.set("children", { start, end: i - 1 });
+        }
         if (closing) break;
-        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", props: new Map(), spreads: [], tag: true, depth: brackets.length });
+        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName && text(i + 2) !== "." ? text(i + 1) : "", props: new Map(), spreads: [], tag: true, depth: brackets.length });
         elements.push(open.at(-1)!);
         break;
       case TokenType.jsxTagEnd:
@@ -335,9 +341,9 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
           // A comment splits text in two. Line breaks around text draw nothing.
           while (i < end && jsxText.includes(type(i + 1))) part += text(++i);
           part = part.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/\s+/g, " ");
-        } else if (unquote(part) !== undefined)
-          // Only an attribute in quotes can go over several lines, and where it does draws nothing.
-          part = part.replace(/^(.)\s*\n\s*|\s*\n\s*(.)$/g, "$1$2").replace(/\s*\n\s*/g, " ");
+        } else if (text(i - 2) === "className" && text(i - 1) === "=")
+          // How its classes are wrapped draws nothing.
+          part = (unquote(part) ?? part).trim().replace(/\s+/g, " ");
         if (part) hash.update(part + "\n");
       }
     return {
@@ -376,8 +382,11 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const prop = idProp(element.computed!);
     const users = prop ? elements.filter((e) => e.name === prop.component) : [];
     // Every use of the component names its ID, so it can't have another one.
-    const known = prop !== undefined && users.every((e) => e.props.get(prop.name)?.value !== undefined && !e.spreads.length) &&
-      tokens.every((_, i) => text(i) !== prop.component || isDeclaration(tokens[i]) || /^[</]$/.test(text(i - 1)));
+    const known = prop !== undefined && users.every((e) => {
+      const given = e.props.get(prop.name);
+      return given?.value !== undefined && e.spreads.every((at) => at < given.start);
+    }) &&
+      tokens.every((_, i) => text(i) !== prop.component || isDeclaration(tokens[i]) || /^[</.]$/.test(text(i - 1)));
     return { element, prefix: prefix(element.computed!), prop, users, known };
   });
   return Object.fromEntries(ids.map((id) => {

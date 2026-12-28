@@ -149,7 +149,9 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["a space after a label in a helper", "const f = (v: number) => `Total ${v}`;", "{f(1)}", "Total ", "Total", true],
   ["a second space in a string", "", '{"a b"}', "a b", "a  b", true],
   ["a space between code", "const v = 1;", "{v+1}", "v+1", "v + 1", false],
-  // But where a long attribute wraps isn't.
+  ["a space before a line break in an attribute", "", '<input value="a\n b" />', '"a\n', '"a \n', true],
+  ["a space in a string that goes over lines", "", '{"a\\\nb"}', "\nb", "\n b", true],
+  // But how a long className is wrapped isn't.
   ["a className wrapped over lines", "", '<b className="a b">1</b>', '"a b"', '"\n    a\n    b\n  "', false],
   ["a class added on a new line", "", '<b className="a b">1</b>', '"a b"', '"a b\n  c"', true],
   ["an empty function", "const d = () => {/* nothing */};", "{String(d)}", "() =>", "async () =>", true],
@@ -270,14 +272,21 @@ const handed: [name: string, use: string, find: string, replace: string, counts:
   ["data that is spread", '<Kpi id="p" {...d.rev} />', '"Revenue"', '"Sales"', true],
   ["which data is spread", '<Kpi id="p" {...d.rev} />', "...d.rev", "...d.cost", true],
   ["data that is spread over a prop", '<Kpi id="p" title="T" {...d.rev} />', '"Revenue"', '"Sales"', true],
-  ["data under a prop that comes later", '<Kpi id="p" {...d.rev} hot title="T" />', '"Revenue"', '"Sales"', false],
-  ["data beside every prop that the part draws", '<Kpi id="p" {...d.rev} title={d.cost.title} hot />', "...d.rev", "...{}", false],
+  ["data under a prop that comes later", '<Kpi id="p" {...d.rev} hot title="T">Own</Kpi>', '"Revenue"', '"Sales"', false],
+  ["data beside every prop that the part draws", '<Kpi id="p" {...d.rev} title={d.cost.title} hot>Own</Kpi>', "...d.rev", "...{}", false],
+  ["data spread before an ID on another component", '<Kpi id="p" title="T" /><Row {...d.rev} id="q" />', '"Revenue"', '"Sales"', false],
+  ["a prop of a component inside its name", '<Kpi id="p" title="T" /><Kpi.Row id="p" title="U" />', '"U"', '"U" hot', false],
+  ["spread children of a use without its own", '<Kpi id="p" {...d.text} title="T" hot></Kpi>', '"Text"', '"Words"', true],
+  ["spread children of a use with only a comment", '<Kpi id="p" {...d.text} title="T" hot>\n  {/* none */}\n</Kpi>', '"Text"', '"Words"', true],
+  ["spread children of a use with its own", '<Kpi id="p" title="T" hot {...d.text}>Own</Kpi>', "Own", "Mine", true],
   ["data spread on another use", '<Kpi id="p" title="T" /><Kpi id="q" {...d.rev} />', '"Revenue"', '"Sales"', false],
 ];
 for (const [name, use, find, replace, counts] of handed)
   test(`${name}, beside the ID a component gets: an edit ${counts ? "counts" : "doesn't count"}`, async () => {
-    const source = `const d = { rev: { title: "Revenue" }, cost: { title: "Cost" } };
-function Kpi({ id, title, hot, big }: any) { return <main>{big}<b data-art-id={id} className={hot ? "hot" : ""}>{title}</b></main>; }
+    const source = `const d = { rev: { title: "Revenue" }, cost: { title: "Cost" }, text: { children: "Text" } };
+const Row = ({ id, title }: any) => <i data-art-id={id}>{title}</i>;
+Kpi.Row = () => null;
+function Kpi({ id, title, hot, big, children }: any) { return <main>{big}<b data-art-id={id} className={hot ? "hot" : ""}>{title}{children}</b></main>; }
 export default () => <>${use}</>;`;
     assert.equal(source.split(find).length, 2, find);
     const [old, now] = await Promise.all([source, source.replace(find, replace)].map((s) => appBlocks(s, ["p"])));
