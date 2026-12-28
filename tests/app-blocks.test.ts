@@ -151,6 +151,7 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["a space between code", "const v = 1;", "{v+1}", "v+1", "v + 1", false],
   ["a space before a line break in an attribute", "", '<input value="a\n b" />', '"a\n', '"a \n', true],
   ["a space in a string that goes over lines", "", '{"a\\\nb"}', "\nb", "\n b", true],
+  ["a space at the end of a variable called className", 'const className = "a ";', '<b className={className + "b"} />', '"a "', '"a"', true],
   // But how a long className is wrapped isn't.
   ["a className wrapped over lines", "", '<b className="a b">1</b>', '"a b"', '"\n    a\n    b\n  "', false],
   ["a class added on a new line", "", '<b className="a b">1</b>', '"a b"', '"a b\n  c"', true],

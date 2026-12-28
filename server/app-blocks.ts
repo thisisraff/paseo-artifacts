@@ -341,7 +341,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
           // A comment splits text in two. Line breaks around text draw nothing.
           while (i < end && jsxText.includes(type(i + 1))) part += text(++i);
           part = part.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/\s+/g, " ");
-        } else if (text(i - 2) === "className" && text(i - 1) === "=")
+        } else if (type(i - 2) === TokenType.jsxName && text(i - 2) === "className")
           // How its classes are wrapped draws nothing.
           part = (unquote(part) ?? part).trim().replace(/\s+/g, " ");
         if (part) hash.update(part + "\n");

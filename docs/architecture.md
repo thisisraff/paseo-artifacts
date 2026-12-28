@@ -199,7 +199,7 @@ Pins are stored, sent and restored like a design’s. Each new pin has a `draft`
 - For a part inside a component, only the props it draws count, and only when read as `{ title }`, `{ title: name }` or `props.title`. Props read in other ways, such as `...rest`, aren’t followed. Values passed as `<Card {...data} />` count as a whole, unless the prop is named after them.
 - Tokens can’t show everything that may change a part, such as a write through another name, what decides if a write runs, or a condition around the part. Such a change never makes a pin **Resolved**. When the agent finishes, the pin says **Check result**, that it may have changed. It says **Not done** only if the App’s source is still the same.
 - IDs made in code, such as `{"kpi-" + id}`, can’t be told apart in the source. Pins on them share one answer. The same goes for IDs in an object, such as `<p {...attrs}>` or `createElement`.
-- A change elsewhere in the same data counts too, such as another key of one object or another row of one list. The pin then says **Resolved** although its own part looks the same.
+- A change elsewhere in the same data counts too, such as another key of one object, another row of one list, or `Card.Row` for a part that draws `Card`. The pin then says **Resolved** although its own part looks the same.
 - **Element removed** means the source can no longer have the ID. **Not showing** means the running App doesn’t have the part on screen, such as on another tab.
 
 ### Errors
