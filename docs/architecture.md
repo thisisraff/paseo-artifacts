@@ -187,6 +187,21 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 - A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
 - An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements that report `error` once they’re in the page, because React waits for a stylesheet before it draws. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
 
+### Pins
+
+Choose **Comment** above a running App to pin its parts. The App keeps running, but clicks, touches, the wheel, keys and focus changes no longer reach its code: pointing outlines a part and a click opens a new pin. Choose **Comment** again or press Escape to use the App. Scrolling works in both. While you comment, Tab also reaches parts that aren’t controls, such as charts, and Enter pins them.
+
+A part is an element with a `data-art-id`. `scripts/app-inspect.mjs` runs in the App’s frame before the App. It reports where the parts are and which one was clicked, and `client/app-pins.web.tsx` draws the markers over the frame. App code can forge those messages, so they only place markers and open an empty pin. It can’t keep its clicks while **Comment** is on: the frame obeys only what the shell passes on, which is only what the studio sent, and uses the browser’s own event methods. An App’s own messages reach the studio only through the shell. It can still switch **Comment** off for itself by sending `app-exit`, which affects only that App. The server checks that the source can have the ID before it saves one. When several parts share an ID, only the first can be pinned. The frame reports at most 500 parts. A part after those can still be pinned and sent, but it gets no marker and says **Not showing**.
+
+Pins are stored, sent and restored like a design’s. Each new pin has a `draft` ID, so one that is sent again after a lost reply isn’t saved twice. **Ask** adds what the part showed, its lines in the source and the names it uses. `server/app-blocks.ts` finds those in Sucrase’s tokens, in the same worker as the checks above:
+
+- A pin is **Resolved** only if the part’s code changed, or code in the same file that it draws from: components, data, state and values passed to it. Later writes to those count too: an assignment, a method that changes a list, map or set, such as `push` or `sort`, and a call of a state setter. Imports, types, comments and spacing don’t count, but spaces inside text and strings do.
+- For a part inside a component, only the props it draws count, and only when read as `{ title }`, `{ title: name }` or `props.title`. Props read in other ways, such as `...rest`, aren’t followed. Values passed as `<Card {...data} />` count as a whole, unless the prop is named after them.
+- Tokens can’t show everything that may change a part, such as a write through another name, what decides if a write runs, or a condition around the part. Such a change never makes a pin **Resolved**. When the agent finishes, the pin says **Check result**, that it may have changed. It says **Not done** only if the App’s source is still the same.
+- IDs made in code, such as `{"kpi-" + id}`, can’t be told apart in the source. Pins on them share one answer. The same goes for IDs in an object, such as `<p {...attrs}>` or `createElement`.
+- A change elsewhere in the same data counts too, such as another key of one object, another row of one list, or `Card.Row` for a part that draws `Card`. The pin then says **Resolved** although its own part looks the same.
+- **Element removed** means the source can no longer have the ID. **Not showing** means the running App doesn’t have the part on screen, such as on another tab.
+
 ### Errors
 
 The runtime posts `app-started` after React’s first render. The frame’s own load event comes earlier, so it can’t tell a start from a loop.
@@ -213,7 +228,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 
 The Library and Quick look never run an App. They show its last good still, tagged **Needs a fix** if the current version crashed, never started or doesn’t compile. The tag shows without a still too.
 
-Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors`, `tabs` or `freezes` to run one part. All four can run at once, in about a minute.
+Run `node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs` for a headless check on a disposable Paseo. It writes screenshots to `.qa/app/`. Add `studio`, `errors`, `tabs`, `freezes` or `pins` to run one part. All five can run at once, in about a minute.
 
 ## Format boundary
 

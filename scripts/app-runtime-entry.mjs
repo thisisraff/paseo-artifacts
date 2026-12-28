@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import * as Recharts from "recharts";
 import { describeError } from "./app-error.mjs";
 import { sendForms } from "./app-forms.mjs";
+import { inspectApp } from "./app-inspect.mjs";
 import { loadApp } from "./app-load.mjs";
 
 // Everything an App can import. Compiled JSX adds react/jsx-runtime by itself.
@@ -19,11 +20,20 @@ function load(name) {
   return modules.get(name);
 }
 
-const send = parent.postMessage.bind(parent);
-sendForms();
+// App code can replace any of these later, so keep the browser's own.
+const studio = parent;
+const { apply } = Reflect;
+const [sender, content] = ["source", "data"].map((name) => Object.getOwnPropertyDescriptor(MessageEvent.prototype, name).get);
+const send = studio.postMessage.bind(studio);
 // The studio asks now and then, and stops an App that can't answer.
-addEventListener("message", ({ data, source }) => {
-  if (source === parent && data?.type === "app-ping") send({ type: "app-pong" }, "*");
+const inspect = inspectApp(send);
+sendForms();
+addEventListener("message", (event) => {
+  if (!event.isTrusted || apply(sender, event, []) !== studio) return;
+  const data = apply(content, event, []);
+  if (!data) return;
+  if (data.type === "app-ping") send({ type: "app-pong" }, "*");
+  else inspect(data);
 });
 const root = () => document.getElementById("root");
 const report = (kind, error, drawn, componentStack) =>

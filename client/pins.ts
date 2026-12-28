@@ -27,6 +27,12 @@ export function close(next: Open | undefined, comment: Comment | undefined, pins
   return { open: next, comment: next?.kind === "write" ? comment : leave(comment, pins) };
 }
 
+// What is open when a view starts: the pin it was opened for, or else a comment that was being written.
+export function firstOpen(pin: number | undefined, comment: Comment | undefined): Open | undefined {
+  if (pin && pin !== comment?.pin) return { kind: "pin", pin };
+  return comment?.text ? { kind: "write" } : undefined;
+}
+
 type Status = {
   label: string;
   tone: "send" | "agent" | "check" | "danger" | "done";
@@ -34,7 +40,8 @@ type Status = {
   detail?: string;
   agent?: string;
 };
-export function pinStatus(pin: Pin, removed = false): Status {
+// "hidden" is a block that an App has but isn't showing, such as on another tab.
+export function pinStatus(pin: Pin, removed: boolean | "hidden" = false): Status {
   if (pin.undone)
     return {
       label: "Undone",
@@ -51,7 +58,7 @@ export function pinStatus(pin: Pin, removed = false): Status {
       done: false,
       detail: "The agent has it and is working.",
     };
-  if (removed)
+  if (removed === true)
     return {
       label: "Element removed",
       tone: "danger",
@@ -64,7 +71,7 @@ export function pinStatus(pin: Pin, removed = false): Status {
       tone: "check",
       done: false,
       detail:
-        "The agent changed this but didn’t mark the pin done. Looks right? Delete the pin. If not, Ask again.",
+        "This may have changed, but the pin isn’t marked done. Looks right? Delete the pin. If not, Ask again.",
     };
   if (pin.retry === "not-applied")
     return {
@@ -79,6 +86,13 @@ export function pinStatus(pin: Pin, removed = false): Status {
       tone: "check",
       done: false,
       detail: "We can’t tell if the agent read this. Check the chat, then Ask again.",
+    };
+  if (removed)
+    return {
+      label: "Not showing",
+      tone: "check",
+      done: false,
+      detail: "The App isn’t showing this right now. You can still Ask.",
     };
   return { label: "To send", tone: "send", done: false };
 }

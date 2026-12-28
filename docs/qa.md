@@ -14,7 +14,9 @@ The board menu and arrows step through one board at a time. Boards fit the pane 
 
 Start `npm run qa -- --agent`, open the printed URL in a private window and choose **New artifact**. Leave the type on **Auto** and describe something that works, such as “a loan calculator with a payoff chart”. The type reads **Auto · App**. Click **Create**. The App opens running in the studio beside the chat, and its Library card says **App**.
 
-`scripts/qa-app.mjs` checks running, failing and repairing Apps without an agent. See [Errors](architecture.md#errors) for how to run it.
+Choose **Comment**, click a chart and type “Make this a line chart”. Press Enter, choose **Ask** and send the message. Only that chart changes and its pin shows a check mark.
+
+`scripts/qa-app.mjs` checks running, failing, repairing and pinning Apps without an agent. See [Errors](architecture.md#errors) for how to run it.
 
 ## Run the Lisbon interactive preview
 

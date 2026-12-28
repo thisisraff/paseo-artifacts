@@ -14,7 +14,7 @@ import type { Editing } from "./workspace";
 import { useFeedback, type Pane } from "./feedback.web";
 import { elementLabel } from "./element-label";
 import { anchorAt, boardNotice, hitTest, type Placed, type View } from "./layout";
-import { close, type Open } from "./pins";
+import { close, firstOpen, type Open } from "./pins";
 import { beside, place } from "./placement";
 import { Anchored, IconButton, isPopup, popup, srOnly, styles } from "./popover.web";
 
@@ -48,7 +48,7 @@ export function useEditing(
   preview: boolean,
   pane: Pane,
   root: () => Element | null | undefined,
-  reveal: (board: string, tip?: { x: number; y: number }) => void,
+  reveal: (board: string, tip?: { x: number; y: number }, element?: string, pin?: number) => void,
   selected?: string,
   live = false,
 ) {
@@ -73,9 +73,7 @@ export function useEditing(
   const drag = useRef<Drag | null>(null);
   const [stopped, setStopped] = useState<string>();
   const [justSaved, setJustSaved] = useState(false);
-  const [opened, setOpened] = useState<Open | undefined>(
-    state.comment?.text ? { kind: "write" } : undefined,
-  );
+  const [opened, setOpened] = useState(() => firstOpen(props.openedPin, state.comment));
   const [changed, setChanged] = useState<ReturnType<typeof boardNotice>>();
   const priorBoards = useRef(boards);
   const previous = useRef(revision);

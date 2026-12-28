@@ -10,7 +10,7 @@ import { formatSchema, inspectArchive } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
 import { archive, archived, commit } from "../server/revisions";
-import { edit, initialize, openApp, preview, publish, sourceRevision } from "../server/store";
+import { edit, initialize, openApp, preview, publish, sourceRevision, updatePins } from "../server/store";
 
 const app = (title: string) => `export default function App() {
   return <h1 data-art-id="app">${title}</h1>;
@@ -191,6 +191,48 @@ test("a render never replaces an App file that is there but can't be read", asyn
     await assert.rejects(publish(root, key, app("Two"), undefined, screen, base), /sales\.tsx can’t be read/);
     assert.ok((await readFile(file, "utf8")) === content);
   }
+});
+
+test("pins on an App whose file is empty, gone or can't be read aren't called removed or resolved", async () => {
+  const damages: ((file: string) => Promise<void>)[] = [
+    (file) => writeFile(file, ""), unlink, (file) => writeFile(file, "x".repeat(2_000_001)), (file) => writeFile(file, app("One").replace("</h1>", "")),
+  ];
+  for (const damage of damages) {
+    const { root, key, file } = await studio(app("One"));
+    const pin = async () => (await preview(root, key)).pins[0];
+    await updatePins(root, key, root, { kind: "pin", board: "sales", element: "app", u: 0, v: 0, text: "Shorter" });
+    await updatePins(root, key, root, { kind: "receive", id: "r", pins: [{ pin: 1, generation: 0 }] });
+    const resolve = () => updatePins(root, key, root, { kind: "resolve", id: "r", batch: "b", resolutions: [{ pin: 1, note: "Done" }] });
+    await damage(file);
+    assert.equal((await pin()).missing, false);
+    assert.equal((await resolve()).length, 1, "nothing shows that it changed");
+    assert.equal((await pin()).resolution, undefined);
+    await writeFile(file, app("Two"));
+    assert.deepEqual([(await resolve()).length, (await pin()).resolution], [0, "Done"]);
+    await writeFile(file, app("Two").replace(' data-art-id="app"', ""));
+    assert.equal((await pin()).missing, true);
+  }
+});
+
+test("a pin says the agent changed nothing only when the App is still the same", async () => {
+  const source = `const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i);
+export default () => <main>{r.length > 2 && <p data-art-id="app">{r.join()}</p>}</main>;`;
+  const pinned = async (change: (source: string) => string) => {
+    const { root, key, file } = await studio(source);
+    await updatePins(root, key, root, { kind: "pin", board: "sales", element: "app", u: 0, v: 0, text: "Shorter" });
+    await updatePins(root, key, root, { kind: "receive", id: "r", pins: [{ pin: 1, generation: 0 }] });
+    await writeFile(file, change(source));
+    const refused = await updatePins(root, key, root, { kind: "resolve", id: "r", batch: "b", resolutions: [{ pin: 1, note: "Done" }] });
+    await updatePins(root, key, root, { kind: "end", id: "r", published: true });
+    const pin = (await preview(root, key)).pins[0]!;
+    assert.equal(pin.sentSource === undefined, refused.length > 0);
+    return pin.resolution ?? pin.retry;
+  };
+  assert.equal(await pinned((s) => s), "not-applied");
+  assert.equal(await pinned((s) => s.replace("push(i)", "push(i * 2)")), "Done");
+  // These may change the part in ways that can't be followed, so neither claim would be true.
+  assert.equal(await pinned((s) => s.replace("i < 9", "i < 5")), "unverified");
+  assert.equal(await pinned((s) => s.replace("> 2", "> 20")), "unverified");
 });
 
 test("an emptied HTML screen still refuses a render", async () => {

@@ -39,7 +39,7 @@ type PreviewProps = {
   theme: Theme;
   exit?: () => void;
   // An App reports its own start and errors, and an error in a click handler doesn't end the run.
-  app?: { message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
+  app?: { connect?: (send: (message: unknown) => void) => void; message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
 };
 export type Phase =
   | "checking"
@@ -319,6 +319,10 @@ export function Running({
     void live.settled().then(() => set((current) => (current === "stopping" && mounted.current ? "stopped" : current)));
   }, [phase]);
   // oxlint-enable react-hooks/exhaustive-deps
+  // The one way to the page. The shell passes it on to the frame inside, and nothing from the page back to it.
+  const send = useCallback((message: unknown) => frame.current?.postMessage(message), []);
+  const connect = app?.connect;
+  useLayoutEffect(() => connect?.(send), [connect, send]);
   // Previews share a process, so a frozen App would block every other one, also from a hidden tab.
   const unanswered = useRef(0);
   const hung = useRef(app?.hung);
@@ -337,13 +341,13 @@ export function Running({
       last = now;
       if (unanswered.current === unansweredLimit) return hung.current?.();
       unanswered.current++;
-      frame.current?.postMessage({ type: "app-ping" });
+      send({ type: "app-ping" });
       // Not an interval, which would shorten the next wait after a late one.
       timer = setTimeout(ask, beat);
     };
     ask();
     return () => clearTimeout(timer);
-  }, [watched]);
+  }, [watched, send]);
   const run = () =>
     set((current) =>
       current !== "starting"
@@ -385,9 +389,7 @@ export function Running({
             app.message(message);
             if (drewNothing(message)) return;
           }
-          live.receive(message, phase === "running" || phase === "stopping", (reply) =>
-            frame.current?.postMessage(reply),
-          );
+          live.receive(message, phase === "running" || phase === "stopping", send);
         }}
         csp={closed}
         fill

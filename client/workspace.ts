@@ -242,7 +242,7 @@ function openPanel(layout: Layout, target: Target) {
 const view = z.object({ x: z.number(), y: z.number(), zoom: z.number().positive() });
 const editing = z.object({
   target: anchor.optional(),
-  comment: anchor.extend({ text: z.string(), pin: z.number().optional() }).optional(),
+  comment: anchor.extend({ text: z.string(), pin: z.number().optional(), draft: z.string().optional() }).optional(),
   pending: z
     .object({
       revision: z.string(),

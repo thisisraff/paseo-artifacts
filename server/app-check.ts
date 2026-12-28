@@ -4,7 +4,7 @@ import { Script } from "node:vm";
 import { parentPort } from "node:worker_threads";
 import { transform } from "sucrase";
 import { parse } from "sucrase/dist/parser/index.js";
-import { IdentifierRole, isBlockScopedDeclaration, isDeclaration } from "sucrase/dist/parser/tokenizer/index.js";
+import { findBlocks, readNames, type Block } from "./app-blocks";
 // Built by scripts/app-runtime.mjs.
 import names from "./app-runtime/exports.json" with { type: "json" };
 
@@ -19,42 +19,13 @@ function compileApp(source: string) {
 
 export type CheckedApp = { code: string; problem?: undefined } | { problem: string; code?: undefined };
 
-type Block = { parent?: Block; end: number; whole: boolean; hoists?: boolean; names: Set<string> };
 const globals = new Set(names.globals);
 // Names the code uses but never defines, each with its lines. Prefers missing one to refusing a good App.
-function undefinedNames({ tokens, scopes }: ReturnType<typeof parse>, text: (i: number) => string, lineOf: (i: number) => number) {
-  const starts = scopes.toSorted((a, b) => a.startTokenIndex - b.startTokenIndex || b.endTokenIndex - a.endTokenIndex);
-  const root: Block = { end: Infinity, whole: true, names: new Set() };
-  const uses: { i: number; block: Block }[] = [];
-  let block = root;
-  let next = 0;
-  for (const [i, { identifierRole: role }] of tokens.entries()) {
-    while (block.end <= i) block = block.parent!;
-    for (; starts[next]?.startTokenIndex === i; next++)
-      block = {
-        parent: block,
-        end: starts[next].endTokenIndex,
-        whole: starts[next].isFunctionScope,
-        // Sucrase gives the names in for (var ...) to the loop.
-        hoists: text(i) === "for" && text(i + 2) === "var",
-        names: new Set(),
-      };
-    // A label looks like a name.
-    const label = text(i + 1) === ":" && /^[{};)]?$/.test(text(i - 1));
-    if ((role === IdentifierRole.Access || role === IdentifierRole.ObjectShorthand) && !label && text(i - 1) !== "typeof")
-      uses.push({ i, block });
-    if (!isDeclaration(tokens[i])) continue;
-    let owner = block;
-    // `var` belongs to the whole function.
-    if (block.hoists || !isBlockScopedDeclaration(tokens[i])) while (!owner.whole) owner = owner.parent!;
-    owner.names.add(text(i));
-  }
+function undefinedNames(file: ReturnType<typeof parse>, text: (i: number) => string, lineOf: (i: number) => number) {
   const missing = new Map<string, Set<number>>();
-  for (const { i, block } of uses) {
+  for (const { i, from } of readNames(file, text)) {
     const name = text(i);
-    let at: Block | undefined = block;
-    while (at && !at.names.has(name)) at = at.parent;
-    if (!at && !globals.has(name)) missing.set(name, (missing.get(name) ?? new Set()).add(lineOf(i)));
+    if (from === undefined && !globals.has(name)) missing.set(name, (missing.get(name) ?? new Set()).add(lineOf(i)));
   }
   return missing;
 }
@@ -110,7 +81,20 @@ function check(source: string): CheckedApp {
   return { code };
 }
 
-parentPort!.on("message", (source: string) => {
+export type AppRequest = string | { source: string; ids: string[] };
+// Without blocks, the source couldn't be read.
+export type FoundBlocks = { blocks?: Record<string, Block | null>; problem?: undefined };
+parentPort!.on("message", (request: AppRequest) => {
+  if (typeof request !== "string") {
+    let blocks: FoundBlocks["blocks"];
+    try {
+      blocks = findBlocks(request.source, request.ids);
+    } catch {
+      // Not readable as code, or nested too deep. The check says so.
+    }
+    return parentPort!.postMessage({ blocks });
+  }
+  const source = request;
   let result: CheckedApp;
   try {
     result = check(source);
