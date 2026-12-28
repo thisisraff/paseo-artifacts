@@ -1,16 +1,37 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 ### Added
 
-- **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. If you edit an artifact, the agent has to read your version of that part before it can replace it.
+- **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. Chats that are already open get this the next time you open them.
+- **Apps** — A new type of artifact that runs in the studio, such as a calculator, dashboard or timer. Choose **App** in **New artifact**, or let **Auto** pick it. If an App crashes or freezes, **Fix with agent** attaches the error to your chat. Apps can’t save data yet, and an ordinary chat can’t create one.
+- **Comments on Apps** — Choose **Comment** above a running App, click a part, say what to change and send it with **Ask**.
+- **One Library for all your computers** — Browse artifacts from every connected computer in one list. Each one opens on its own computer.
+- **Diagrams in documents** — Mermaid diagrams and SVG blocks show as pictures in the preview and in Word exports.
+- **Prototypes that remember** — An interactive design can save what you enter, such as the ticks in a checklist.
 - **Pictures and previews for agents** — An agent can use a picture from the workspace in a design or slide. With Chrome, Chromium or Edge installed, it can also look at a design it saved before calling it done.
 - **Creation setting** — In **Settings → Plugins → Artifacts**, choose whether agents create artifacts automatically or ask you first.
 
 ### Changed
 
+- **Your edits are protected** — If you edit an artifact, the agent has to read your version of that part before it can replace it.
+- **Spreadsheets** — You and an agent can change different rows of a sheet at the same time, and both changes are kept.
 - **Artifact button** — The button above a chat’s message box is now hidden. To bring it back, turn on **Show the Artifact button in chats** in **Settings → Plugins → Artifacts**.
+- **Interactive designs** — The preview blocks network requests and opening other pages. A design can still send data out in DNS lookups and connection attempts, so only open ones you trust.
+
+### Fixed
+
+- **Create** no longer reports success when the agent never got the request, and **Retry** doesn’t make a second copy.
+- **Ask**, **Quick look** and **Create** find your chats again after Paseo restarts.
+- Library pictures show charts after their animation ends, support Tailwind pages and use the right background in the dark theme.
+- Large interactive designs no longer stop with a false “Navigation detected”.
+- Amounts in any currency are shown and aligned correctly, and keep their currency in Excel exports.
+- Word exports keep the space around tables, and PowerPoint exports describe each picture by its slide title.
+
+### Before you update
+
+Artifacts 0.1.0 can’t open a design that contains an App. If you use Artifacts on several computers, update all of them.
 
 ## 0.1.0
 

@@ -33,7 +33,7 @@ The registry pins each release after review, so a registry install can lag behin
 To pick a specific tag or commit, install from this repository instead:
 
 ```sh
-paseo plugin install git:thisisraff/paseo-artifacts --ref v0.1.0
+paseo plugin install git:thisisraff/paseo-artifacts --ref v0.2.0
 ```
 
 You can also install in Paseo. Open **Settings → Plugins → ⋯ → Install from source**, paste `https://github.com/thisisraff/paseo-artifacts` and choose **Install**.
@@ -62,6 +62,7 @@ Chats that were open before you installed or updated Artifacts get this the next
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |
+| **Apps** | Run a small tool such as a calculator or dashboard, comment on its parts and see its code. Create one in **New artifact**, not from an ordinary chat. |
 | **Documents** | Edit plain Markdown, preview your draft and export a saved document to Word. Mermaid diagrams and SVG blocks show as pictures in both. |
 | **Slides** | Review individual slides and speaker notes, present the deck and export to PowerPoint. |
 | **Spreadsheets (beta)** | Edit cells and formulas, ask for changes and export to Excel. |
