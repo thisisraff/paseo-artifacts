@@ -149,6 +149,9 @@ const edits: [name: string, before: string, draws: string, find: string, replace
   ["a space after a label in a helper", "const f = (v: number) => `Total ${v}`;", "{f(1)}", "Total ", "Total", true],
   ["a second space in a string", "", '{"a b"}', "a b", "a  b", true],
   ["a space between code", "const v = 1;", "{v+1}", "v+1", "v + 1", false],
+  // But where a long attribute wraps isn't.
+  ["a className wrapped over lines", "", '<b className="a b">1</b>', '"a b"', '"\n    a\n    b\n  "', false],
+  ["a class added on a new line", "", '<b className="a b">1</b>', '"a b"', '"a b\n  c"', true],
   ["an empty function", "const d = () => {/* nothing */};", "{String(d)}", "() =>", "async () =>", true],
   // Later writes to what the part draws.
   ["a push in a loop", "const r: number[] = []; for (let i = 0; i < 9; i++) r.push(i * 2);", "{r.join()}", "i * 2", "i * 3", true],
@@ -257,3 +260,44 @@ export default () => <><Box id="p" title={"Title"} note="Note"><footer data-art-
     assert.deepEqual(changed, counts);
     assert.deepEqual(old.uses.map((use) => use.name), counts.includes("Data") ? ["rows"] : []);
   });
+
+// Each case: the use of Kpi that gets the ID "p", one edit, and whether it counts as a change to the part, which draws title and hot.
+const handed: [name: string, use: string, find: string, replace: string, counts: boolean][] = [
+  ["a prop without a value, removed", '<Kpi id="p" hot />', '"p" hot', '"p"', true],
+  ["a prop without a value, added", '<Kpi id="p" title="T" />', '"T"', '"T" hot', true],
+  ["a prop without a value that the part doesn't draw", '<Kpi id="p" title="T" />', '"T"', '"T" big', false],
+  ["the same prop on another use", '<Kpi id="p" title="T" /><Kpi id="q" />', '"q"', '"q" hot', false],
+  ["data that is spread", '<Kpi id="p" {...d.rev} />', '"Revenue"', '"Sales"', true],
+  ["which data is spread", '<Kpi id="p" {...d.rev} />', "...d.rev", "...d.cost", true],
+  ["data that is spread over a prop", '<Kpi id="p" title="T" {...d.rev} />', '"Revenue"', '"Sales"', true],
+  ["data under a prop that comes later", '<Kpi id="p" {...d.rev} hot title="T" />', '"Revenue"', '"Sales"', false],
+  ["data beside every prop that the part draws", '<Kpi id="p" {...d.rev} title={d.cost.title} hot />', "...d.rev", "...{}", false],
+  ["data spread on another use", '<Kpi id="p" title="T" /><Kpi id="q" {...d.rev} />', '"Revenue"', '"Sales"', false],
+];
+for (const [name, use, find, replace, counts] of handed)
+  test(`${name}, beside the ID a component gets: an edit ${counts ? "counts" : "doesn't count"}`, async () => {
+    const source = `const d = { rev: { title: "Revenue" }, cost: { title: "Cost" } };
+function Kpi({ id, title, hot, big }: any) { return <main>{big}<b data-art-id={id} className={hot ? "hot" : ""}>{title}</b></main>; }
+export default () => <>${use}</>;`;
+    assert.equal(source.split(find).length, 2, find);
+    const [old, now] = await Promise.all([source, source.replace(find, replace)].map((s) => appBlocks(s, ["p"])));
+    assert.equal(old!.p!.hash !== now!.p!.hash, counts);
+  });
+
+test("a repeated card that gets its data by a spread changes with that data", async () => {
+  const source = `const kpis = [{ id: "a", title: "Revenue" }];
+const other = [{ title: "Else" }];
+const Kpi = ({ id, title }: any) => <b data-art-id={id}>{title}</b>;
+export default () => <main>{kpis.map((k) => <Kpi key={k.id} {...k} />)}{other.length}</main>;`;
+  const hash = async (s: string) => (await appBlocks(s, ["a"]))!.a!.hash;
+  assert.notEqual(await hash(source.replace("Revenue", "Sales")), await hash(source));
+  assert.equal(await hash(source.replace("Else", "More")), await hash(source));
+});
+
+test("a use of a component is listed once, however many elements take its ID", async () => {
+  const source = `const Kpi = ({ id, busy }: any) => busy
+  ? <i data-art-id={id} />
+  : <b data-art-id={id} />;
+export default () => <Kpi id="p" />;`;
+  assert.deepEqual((await appBlocks(source, ["p"]))!.p!.lines.map((l) => l.line), [4, 2, 3]);
+});

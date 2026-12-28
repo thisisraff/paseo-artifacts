@@ -77,7 +77,8 @@ type Element = Range & {
   computed?: number;
   // The props it gets, each with its value if that is a plain string.
   props: Map<string, { start: number; end?: number; value?: string }>;
-  spread?: true;
+  // The brace of each {...values} it gets.
+  spreads: number[];
 };
 type Lines = { line: number; endLine: number };
 export type Block = {
@@ -116,7 +117,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const top = open.at(-1);
     switch (type(i)) {
       case TokenType.braceL: case TokenType.parenL: case TokenType.bracketL: case TokenType.dollarBraceL:
-        if (top?.tag && brackets.length === top.depth && text(i + 1) === "...") top.spread = true;
+        if (top?.tag && brackets.length === top.depth && text(i + 1) === "...") top.spreads.push(i);
         brackets.push(i);
         break;
       case TokenType.braceR: case TokenType.parenR: case TokenType.bracketR: {
@@ -129,7 +130,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
         closing = type(i + 1) === TokenType.slash;
         if (closing && top) top.props.set("children", { start: top.props.get("children")!.start, end: i - 1 });
         if (closing) break;
-        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", props: new Map(), tag: true, depth: brackets.length });
+        open.push({ start: i, end: i, name: type(i + 1) === TokenType.jsxName ? text(i + 1) : "", props: new Map(), spreads: [], tag: true, depth: brackets.length });
         elements.push(open.at(-1)!);
         break;
       case TokenType.jsxTagEnd:
@@ -144,7 +145,12 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
         closing = false;
         break;
       case TokenType.jsxName: {
-        if (!top?.tag || text(i + 1) !== "=") break;
+        if (!top?.tag) break;
+        if (text(i + 1) !== "=") {
+          // <Kpi highlighted />, but not Kpi itself.
+          if (i > top.start + 1) top.props.set(text(i), { start: i, end: i });
+          break;
+        }
         const at = text(i + 2) === "{" ? i + 3 : i + 2;
         const whole = at === i + 2 || text(text(at) === "`" ? at + 3 : at + 1) === "}";
         const value = whole ? literal(at) : undefined;
@@ -264,8 +270,13 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     if (call) found.push(call);
     const prop = component && propAt(use, name);
     const chosen = via.filter((e) => e.name === component);
+    // The ID of a chosen use is known, whatever {...values} hold.
+    const known = chosen.length > 0 && elements.some((e) => e.computed === use);
     for (const e of !prop ? [] : chosen.length ? chosen : elements) {
-      const given = e.name === component && e.props.get(prop!);
+      if (e.name !== component) continue;
+      const given = e.props.get(prop!);
+      // A prop that is named after {...values} replaces theirs. Nothing tells which other props they hold.
+      for (const at of known ? [] : e.spreads) if (!given || at > given.start) found.push({ start: at, end: pair.get(at) ?? at });
       if (given) found.push({ start: given.start, end: given.end ?? pair.get(given.start + 2) ?? elementAt.get(given.start + 2)?.end ?? given.start + 2 });
     }
     return found;
@@ -281,7 +292,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     return names;
   }
 
-  const spreads = elements.filter((e) => e.spread);
+  const spreads = elements.filter((e) => e.spreads.length);
   const uses = readNames(file, text).filter((use) => use.from !== undefined);
   // Where a declared name gets another value later: an assignment, a method that changes it, or its state setter.
   // shortcut: a write through another name, or what decides if one runs, isn't found. updatePins then
@@ -324,12 +335,14 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
           // A comment splits text in two. Line breaks around text draw nothing.
           while (i < end && jsxText.includes(type(i + 1))) part += text(++i);
           part = part.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/\s+/g, " ");
-        }
+        } else if (unquote(part) !== undefined)
+          // Only an attribute in quotes can go over several lines, and where it does draws nothing.
+          part = part.replace(/^(.)\s*\n\s*|\s*\n\s*(.)$/g, "$1$2").replace(/\s*\n\s*/g, " ");
         if (part) hash.update(part + "\n");
       }
     return {
       hash: hash.digest("hex"),
-      lines: [...via, ...own].map(lines),
+      lines: [...new Set([...via, ...own])].map(lines),
       uses: all.flatMap((range) => {
         const variable = /^(const|let|var)$/.test(text(range.start));
         const name = text(range.start + (variable ? 1 : 0));
@@ -363,7 +376,7 @@ export function findBlocks(source: string, ids: string[]): Record<string, Block 
     const prop = idProp(element.computed!);
     const users = prop ? elements.filter((e) => e.name === prop.component) : [];
     // Every use of the component names its ID, so it can't have another one.
-    const known = prop !== undefined && users.every((e) => e.props.get(prop.name)?.value !== undefined && !e.spread) &&
+    const known = prop !== undefined && users.every((e) => e.props.get(prop.name)?.value !== undefined && !e.spreads.length) &&
       tokens.every((_, i) => text(i) !== prop.component || isDeclaration(tokens[i]) || /^[</]$/.test(text(i - 1)));
     return { element, prefix: prefix(element.computed!), prop, users, known };
   });
