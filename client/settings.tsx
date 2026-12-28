@@ -20,6 +20,13 @@ export function CreatingSettings({ theme }: PluginSurfaceProps) {
             error={settings.saveError && "Couldn’t save your choice. Check that this host is connected and its disk is writable, then try again."}
             onValueChange={(automatic) => void settings.save({ ...settings.values, automatic }, settings.revision)}
           />
+          <SettingsSwitch
+            label="Show the Artifact button in chats"
+            hint="It opens the chat’s latest artifact, or starts a new one. You can always ask in the chat instead."
+            value={settings.values.pill}
+            disabled={settings.saving}
+            onValueChange={(pill) => void settings.save({ ...settings.values, pill }, settings.revision)}
+          />
         </SettingsCard>
       ) : (
         <>

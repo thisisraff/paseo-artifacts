@@ -6,5 +6,5 @@ export const creating = defineSettings({
   id: "creating",
   scope: "host",
   version: 1,
-  schema: z.object({ automatic: z.boolean().default(true) }),
+  schema: z.object({ automatic: z.boolean().default(true), pill: z.boolean().default(false) }),
 });
