@@ -8,10 +8,12 @@ import {
   useAgent,
   type PluginChatFooterItemProps,
   useRpc,
+  useSettings,
   useTabState,
 } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { type ComponentType, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { creating } from "../shared/settings";
 import { fileTitle, formats, listArtifacts, storedFormat, type StoredFormat } from "../shared/library";
 import {
   chatArtifact,
@@ -91,8 +93,10 @@ export function ArtifactPill({
   agentId: string;
   open: OpenStudio;
 }) {
+  const settings = useSettings(creating);
   const link = useAgent(agentId, (a) => a.metadata["paseo-artifacts.latest"]);
   const list = useRpc(listArtifacts);
+  if (settings.status !== "ready" || !settings.values.pill) return null;
   return (
     <ComposerPill
       icon="Layers"

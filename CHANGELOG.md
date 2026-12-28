@@ -8,6 +8,10 @@
 - **Pictures and previews for agents** — An agent can use a picture from the workspace in a design or slide. With Chrome, Chromium or Edge installed, it can also look at a design it saved before calling it done.
 - **Creation setting** — In **Settings → Plugins → Artifacts**, choose whether agents create artifacts automatically or ask you first.
 
+### Changed
+
+- **Artifact button** — The button above a chat’s message box is now hidden. To bring it back, turn on **Show the Artifact button in chats** in **Settings → Plugins → Artifacts**.
+
 ## 0.1.0
 
 ### Added
