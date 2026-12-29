@@ -104,6 +104,26 @@ test("one board opens at 100% within the pane, centered even after a previous la
   assert.equal(board.width, 1600);
 });
 
+test("a fixed-width page wider than the pane is shown whole, and a page that adapts stays at 100%", async () => {
+  const { singleBoardView } = await import("../client/layout");
+  const board = { id: "sheep", width: 1200, height: 800, x: 0, y: 32 };
+  const { rect, view } = singleBoardView(board, 500, 644, false, 1200);
+  assert.equal(rect.width, 1200);
+  assert.equal(view.zoom, 468 / 1200);
+  assert.equal(view.x, 16);
+  assert.equal(view.y + rect.y * view.zoom, (644 - 312) / 2);
+  // A page that only needs a little more than the pane gets just that.
+  assert.equal(singleBoardView(board, 500, 644, false, 520).rect.width, 520);
+  // A tall one starts at its top instead of shrinking to the pane's height.
+  const tall = singleBoardView({ ...board, height: 6000 }, 500, 644, false, 1200);
+  assert.equal(tall.view.zoom, 468 / 1200);
+  assert.equal(tall.view.y + tall.rect.y * tall.view.zoom, 16);
+  // Content past the declared size is outside the design.
+  assert.equal(singleBoardView(board, 500, 644, false, 4000).rect.width, 1200);
+  assert.equal(singleBoardView(board, 500, 644, false, 468).view.zoom, 1);
+  assert.equal(singleBoardView(board, 1400, 900, false, 1200).view.zoom, 1);
+});
+
 test("explicit Fit provides the entire declared viewport for a fixed-width single page", async () => {
   const { singleBoardView } = await import("../client/layout");
   const board = { id: "fixed", width: 1600, height: 960, x: 320, y: 200 };

@@ -21,7 +21,7 @@ export type ElementInfo = z.infer<typeof elementSchema>;
 const base = { board: slugSchema };
 export const fromRuntimeSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("navigate"), element: z.string().min(1).max(120) }).strict(),
-  z.object({ ...base, type: z.literal("geometry"), elements: z.array(elementSchema).max(3000) }),
+  z.object({ ...base, type: z.literal("geometry"), elements: z.array(elementSchema).max(3000), frame: z.number().optional(), content: z.number().optional() }),
   z.object({ ...base, type: z.literal("exit") }).strict(),
   z
     .object({ ...base, type: z.literal("wheel"), deltaY: z.number(), x: z.number(), y: z.number() })

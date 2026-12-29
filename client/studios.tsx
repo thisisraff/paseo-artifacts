@@ -210,7 +210,7 @@ function Workspace(props: PluginWorkspacePanelProps<Target> & { open: OpenStudio
   // Functional updates keep a late save or brief completion scoped to its own key.
   const [session, update] = useState(restored);
   const layout = useWorkspaceLayout(workspaceId);
-  const { setModified, id, state } = tab;
+  const { setModified, setTitle, id, state } = tab;
   const { compact } = props.layout;
   useLayoutEffect(() => {
     if (choosing && reuseChooser(layout, { id, state })) return;
@@ -246,6 +246,9 @@ function Workspace(props: PluginWorkspacePanelProps<Target> & { open: OpenStudio
     enabled: !choosing && !barred,
     refetchInterval: 5000,
   });
+  const shown = files.data?.find((f) => f.key === (design ?? document ?? spreadsheet));
+  const title = shown && !shown.broken ? fileTitle(shown.key, shown.title) : null;
+  useEffect(() => setTitle(title), [setTitle, title]);
   if (choosing)
     return (
       <Chooser

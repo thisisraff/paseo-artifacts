@@ -17,6 +17,7 @@
 
 - **New logo** — Artifacts has its own icon in the sidebar, its tab, settings and the plugin gallery.
 - **You choose the type** — **New artifact** no longer guesses the type from your description. Pick one, or start from an example. Each type now has its own icon, also in the Library.
+- **The tab shows what’s open** — The Artifacts tab takes the name of the artifact in it.
 - **The card in the chat** — It hides while the panel beside the chat shows the same artifact.
 - **Simpler toolbars** — Designs, documents, slides, spreadsheets and Apps have fewer buttons. Zoom is one menu, your pins open from the arrow beside **Comment**, and the **⋯** menu holds exporting, a document’s source, an App’s code, **Restart**, speaker notes and moving a slide. **Save** shows only while you have unsaved edits.
 - **Your edits are protected** — If you edit an artifact, the agent has to read your version of that part before it can replace it.
@@ -28,6 +29,7 @@
 
 - **Create** no longer reports success when the agent never got the request, and **Retry** doesn’t make a second copy.
 - **Ask**, **Quick look** and **Create** find your chats again after Paseo restarts.
+- A drawing or page with a fixed width is scaled to the panel, so its right side is no longer cut off.
 - Library pictures show charts after their animation ends, support Tailwind pages and use the right background in the dark theme.
 - Large interactive designs no longer stop with a false “Navigation detected”.
 - Amounts in any currency are shown and aligned correctly, and keep their currency in Excel exports.

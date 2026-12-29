@@ -166,8 +166,10 @@ test("Inspect finishes finite entry animations and freezes unbounded ones in pla
       this.paused = true;
     },
   }));
+  const sent: unknown[] = [];
   const document = {
     body: {},
+    documentElement: { scrollWidth: 1200 },
     fonts: { ready: Promise.resolve() },
     querySelectorAll: () => [],
     addEventListener: (_name: string, fn: () => void) => fn(),
@@ -175,11 +177,15 @@ test("Inspect finishes finite entry animations and freezes unbounded ones in pla
   };
   runInNewContext(script, {
     document,
-    window: { parent: { postMessage() {} }, addEventListener() {} },
+    innerWidth: 468,
+    window: { parent: { postMessage: (m: unknown) => sent.push(m) }, addEventListener() {} },
     ResizeObserver: class {
       observe() {}
     },
   });
+  // The canvas scales a page that is wider than its frame.
+  const [{ frame, content }] = sent as { frame: number; content: number }[];
+  assert.deepEqual([frame, content], [468, 1200]);
   assert.ok(animations.every((a) => a.paused));
   assert.deepEqual(
     animations.map((a) => a.currentTime),

@@ -592,8 +592,7 @@ export async function lisbon(url, studio) {
       await card();
       await run();
       await page
-        .locator('[data-testid^="workspace-tab-"]')
-        .filter({ hasText: "Artifacts" })
+        .locator('[data-testid^="workspace-tab-"][data-testid*="artifacts-studio"]')
         .last()
         .hover();
       await page.getByRole("button", { name: "Close", exact: true }).last().click();

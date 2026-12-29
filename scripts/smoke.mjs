@@ -296,8 +296,7 @@ export async function smoke(url, manifest, sample) {
     await button("Preview").waitFor({ timeout: 2500 });
     await button("Preview").click();
     await page
-      .locator('[data-testid^="workspace-tab-"]:visible')
-      .filter({ hasText: "Artifacts" })
+      .locator('[data-testid^="workspace-tab-"][data-testid*="artifacts-studio"]:visible')
       .first()
       .focus();
     await page.keyboard.press("Escape");
@@ -475,8 +474,7 @@ export async function smoke(url, manifest, sample) {
       await button("Cancel").click();
       await source.fill(manual);
       await page
-        .locator('[data-testid^="workspace-tab-"]')
-        .filter({ hasText: "Artifacts" })
+        .locator('[data-testid^="workspace-tab-"][data-testid*="artifacts-studio"]')
         .last()
         .hover();
       let prompt;
@@ -549,8 +547,7 @@ export async function smoke(url, manifest, sample) {
     assert.equal(await transform(), before);
     assert.equal(
       await page
-        .locator('[data-testid^="workspace-tab-"]:visible')
-        .filter({ hasText: "Artifacts" })
+        .locator('[data-testid^="workspace-tab-"][data-testid*="artifacts-studio"]:visible')
         .count(),
       1,
     );
@@ -772,6 +769,21 @@ export async function smoke(url, manifest, sample) {
     await act("Export to Word");
     await page.getByText(/Exported artifacts.*couldn’t be drawn/).waitFor();
     await capture("pictures");
+    // A page with a fixed width can't adapt to the pane, so it's scaled instead of cut.
+    const fixed = join(dirname(dirname(manifest)), "fixed");
+    await mkdir(fixed);
+    await writeFile(join(fixed, "one.html"), '<!doctype html><html><body style="margin:0"><main data-art-id="art" style="width:1600px;height:800px;background:#cde">Fixed</main></body></html>');
+    await writeFile(join(fixed, "design.json"), JSON.stringify({ version: 1, title: "Fixed poster", boards: [{ id: "one", title: "One", width: 1600, height: 800, file: "one.html", links: [] }] }));
+    await button("Artifacts").first().click();
+    await page.getByRole("button", { name: /Design Fixed poster/ }).first().click();
+    await page.waitForFunction(() => {
+      const board = document.querySelector('[data-art-board="one"]');
+      const pane = board?.closest('[aria-label="Design canvas"]')?.getBoundingClientRect();
+      const box = board?.getBoundingClientRect();
+      return box && board.style.width === "1600px" && box.left >= pane.left && box.right <= pane.right;
+    });
+    await page.getByTestId(/^workspace-tab-/).filter({ hasText: "Fixed poster" }).waitFor();
+    await capture("fixed-width");
   } finally {
     await browser.close();
   }

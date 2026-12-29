@@ -583,7 +583,7 @@ try {
   });
   // Opens another tab beside the studio, then comes back.
   const away = async (meanwhile = () => page.waitForTimeout(1000)) => {
-    const studioTab = page.getByTestId(/^workspace-tab-/).getByText("Artifacts", { exact: true }).last();
+    const studioTab = page.getByTestId(/^workspace-tab-.*artifacts-studio/).last();
     const bar = await studioTab.boundingBox();
     await page.getByRole("button", { name: "New tab" }).last().click();
     await page.getByRole("menuitem", { name: /^Agent/ }).or(page.getByText("Agent", { exact: true })).last().click();
