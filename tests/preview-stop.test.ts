@@ -118,7 +118,7 @@ const { outputFiles } = await build({
   plugins: [{
     name: "stubs",
     setup: (b) =>
-      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client(\/ui)?|@tanstack\/react-query|\.\/images|\.\/(poster|live-board|recovery|editing)\.web)$/ }, ({ path }) => ({ path, external: true })),
+      b.onResolve({ filter: /^(react|react\/jsx-runtime|@getpaseo\/plugin\/client(\/ui)?|@tanstack\/react-query|\.\/images|\.\/(poster|live-board|recovery|editing|bar-menu)\.web)$/ }, ({ path }) => ({ path, external: true })),
   }],
 });
 
@@ -170,6 +170,7 @@ function preview(t: TestContext, history = ["week"], mixed?: Props[], chat?: Ret
     "./poster.web": { usePoster: () => ({ data: null, isFetchedAfterMount: true }), StillImage: "img" },
     "./recovery.web": { FrameGate: through, LiveSlot: through, HoldLoad: ({ children }: Props) => children(() => {}) },
     "./editing.web": { useEditing: (...args: any[]) => (canvas = { opened: args[0].openedPin, reveal: args[6] }, { state: {}, deselect() {}, forget() {} }) },
+    "./bar-menu.web": { BarMenu: "BarMenu" },
     "./live-board.web": {
       dataBridge: "",
       useLiveBoard: () => () => ({ instance: "i", receive() {}, settled: () => new Promise<void>((done) => waits.push(done)) }),
@@ -413,6 +414,7 @@ function starting(t: TestContext, app: boolean) {
     "react/jsx-runtime": tree.jsx,
     "@getpaseo/plugin/client/ui": { HtmlFrame: "HtmlFrame" },
     "./images": { useImages: (html: string) => (pictures ? html : undefined) },
+    "./bar-menu.web": { BarMenu: "BarMenu" },
     "./live-board.web": { dataBridge: "", useLiveBoard: () => () => ({ instance: "i", receive() {} }) },
   };
   new Function("module", "require", outputFiles[0]!.text)(module, (name: string) => modules[name] ?? {});

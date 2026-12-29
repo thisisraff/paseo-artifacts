@@ -152,7 +152,13 @@ async function library(browser, url) {
 async function archive({ browser, url }) {
   const { page, text, button } = await library(browser, url);
   await text("Winter service").click();
-  await button("Source").click();
+  // Releases before 0.2.0 show these as buttons.
+  const menu = button("Artifact actions");
+  await menu.or(button("Source")).first().waitFor();
+  if (await menu.count()) {
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Edit source", exact: true }).click();
+  } else await button("Source").click();
   await page.getByLabel("Markdown source").fill("# Winter service\n\nFerries leave at noon.\n");
   await button("Save").click();
   await text("Saved").waitFor();
@@ -216,7 +222,12 @@ async function openFiles({ page, text, button }, exportAll) {
   }
   async function save(label, extension) {
     if (!exportAll && extension !== "xlsx") return;
-    await button(label).click();
+    const menu = button("Artifact actions");
+    await menu.or(button(label)).first().waitFor();
+    if (await menu.count()) {
+      await menu.click();
+      await page.getByRole("menuitem", { name: /^Export to / }).click();
+    } else await button(label).click();
     const confirmation = await page.getByText(exportMessage(extension)).first().innerText();
     written.push(exportedFile(confirmation, extension));
   }

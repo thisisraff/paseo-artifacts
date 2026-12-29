@@ -115,7 +115,8 @@ export async function recordDemo(url) {
       const heading = board.frameLocator("iframe").getByRole("heading");
       const headline = part => heading.filter({ hasText: part }).waitFor();
       await shortenWait(() => headline("Coast calls"));
-      await click(button("Fit"));
+      await click(button(/^Zoom, /));
+      await click(page.getByRole("menuitem", { name: "Fit", exact: true }));
       await wait(2400);
       await click(button("Maximize pane"));
       await wait(1400);
@@ -166,7 +167,7 @@ export async function recordDemo(url) {
       console.log("Artifacts opened from +");
       await wait(2400);
       await click(page.getByRole("button", { name: /^Crew guide · / }));
-      await button("Source").waitFor();
+      await button("Artifact actions").waitFor();
       await text(crewQuestion).waitFor();
       await wait(2800);
       // Widen the side pane once, for the spreadsheet and slides.

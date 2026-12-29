@@ -158,6 +158,10 @@ const part = process.argv[2];
 let group = "";
 const check = (name, run) => (!part || !group || part === group) && every(name, run);
 const button = (name) => page.getByRole("button", { name, exact: true });
+const act = async (name) => {
+  await button("Artifact actions").click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
 // An App runs one frame deeper, in the shell that stops it from leaving.
 const frame = page.frameLocator('iframe[data-testid="interactive-preview"]').frameLocator("iframe");
 // A locator inside two frames throws when the App restarts under it, so look again instead.
@@ -283,7 +287,7 @@ try {
     await frame.getByRole("button", { name: "Weekend only" }).click();
     await frame.getByRole("button", { name: "Show all days" }).waitFor();
     await until("the filtered chart", async () => (await frame.locator(".recharts-xAxis-tick-labels text").allTextContents()).join() === "Sat,Sun");
-    assert.equal(await page.getByRole("button", { name: "Zoom in" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^Zoom, / }).count(), 0);
     const [app, tab] = await Promise.all([page.getByTestId("interactive-preview").boundingBox(), page.locator(".artifacts-app").boundingBox()]);
     assert.ok(Math.abs(app.width - tab.width) < 2 && app.height > tab.height - 90, JSON.stringify([app, tab]));
     await page.waitForTimeout(1200);
@@ -291,17 +295,17 @@ try {
     return `${Math.round(app.width)}×${Math.round(app.height)} in a tab of ${Math.round(tab.width)}×${Math.round(tab.height)}, and its filter works`;
   });
   await check("Code is read-only, and the App keeps running behind it", async () => {
-    await page.getByRole("radio", { name: "Code" }).click();
+    await act("Show code");
     assert.ok((await page.getByLabel("App code, read only").innerText()).includes("function App()"));
     const font = await page.getByLabel("App code, read only").locator("span").first().evaluate((el) => getComputedStyle(el).fontFamily);
     assert.match(font, /monospace/);
     await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
-    await button("Copy code").click();
+    await act("Copy code");
     await page.getByText("Copied", { exact: true }).waitFor();
     const copied = await page.evaluate(() => window.copied);
     if (copied) assert.equal(copied, chart);
     await shot("code");
-    await page.getByRole("radio", { name: "Preview" }).click();
+    await button("Back to App").click();
     await frame.getByRole("button", { name: "Show all days" }).waitFor();
     return "the filter was still on after coming back";
   });
@@ -333,14 +337,14 @@ try {
     await frame.getByRole("button", { name: /Count/ }).click();
     await see("Count 1");
     const click = (await alert.innerText()).replace(/\s+/g, " ");
-    await button("Restart").click();
+    await act("Restart");
     await alert.waitFor({ state: "detached" });
     await frame.getByRole("button", { name: "Reject" }).click();
     await alert.getByText("The save was refused").waitFor();
     return click;
   });
   await check("a crash dims the App and explains itself", async () => {
-    await button("Restart").click();
+    await act("Restart");
     // The still is taken shortly after the App starts.
     await page.waitForTimeout(1500);
     await frame.getByRole("button", { name: "Crash" }).click();
@@ -351,7 +355,7 @@ try {
     await button("Details").click();
     await page.getByLabel("Error details").waitFor();
     await shot("crash");
-    assert.equal(await button("Restart").count(), 1, "one Restart, in the toolbar");
+    assert.equal(await button("Restart").count(), 1, "Restart is beside the error");
     return (await alert.innerText()).replace(/\s+/g, " ");
   });
   await check("its Library card and Quick look keep the last good still, marked", async () => {
@@ -370,7 +374,7 @@ try {
   });
   await check("running again without a crash clears the mark", async () => {
     await open("Budget app");
-    await button("Restart").click();
+    await act("Restart");
     await alert.waitFor({ state: "detached" });
     await see("Lisbon budget");
     await page.waitForTimeout(1500);
@@ -407,9 +411,9 @@ try {
     await page.getByText(/Showing the last working version, saved/).waitFor();
     await see("Count 1");
     await shot("compile");
-    await page.getByRole("radio", { name: "Code" }).click();
+    await act("Show code");
     await shot("compile-code");
-    await page.getByRole("radio", { name: "Preview" }).click();
+    await button("Back to App").click();
     const text = (await alert.innerText()).replace(/\s+/g, " ");
     await writeFile(saved["Budget app"].file, good);
     await alert.waitFor({ state: "detached" });
@@ -466,18 +470,27 @@ try {
     await note.waitFor({ state: "detached" });
     return Object.keys(blank).join(", ");
   });
-  await check("arrow keys switch Preview and Code", async () => {
+  await check("the actions menu works by keyboard and gives the focus back", async () => {
     await open("Broken app");
     await alert.waitFor();
-    await page.getByRole("radio", { name: "Preview" }).focus();
-    for (const [key, name] of [["ArrowRight", "Code"], ["ArrowLeft", "Preview"], ["ArrowDown", "Code"], ["ArrowDown", "Preview"]]) {
-      await page.keyboard.press(key);
-      assert.deepEqual(await page.evaluate(() => [document.activeElement.innerText, document.activeElement.ariaChecked]), [name, "true"], key);
-    }
-    return "focus follows, and one Tab stop holds both";
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+    await button("Artifact actions").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menu", { name: "Artifact actions" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await focused(), "Artifact actions");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("App code, read only").waitFor();
+    assert.equal(await focused(), "Artifact actions");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("App code, read only").waitFor({ state: "detached" });
+    return "Escape closes it, and Enter shows the code and the App again";
   });
   await check("every control is reachable by keyboard", async () => {
-    await page.getByRole("radio", { name: "Preview" }).focus();
+    await button("Artifact actions").focus();
+    await page.keyboard.press("Shift+Tab");
     const names = [];
     for (let i = 0; i < 12; i++) {
       names.push(await page.evaluate(() => {
@@ -486,7 +499,7 @@ try {
       }));
       await page.keyboard.press("Tab");
     }
-    for (const name of ["Preview", "Restart", "Details", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
+    for (const name of ["Artifact actions", "Details", "Restart", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
     return names.filter(Boolean).join(", ");
   });
   group = "tabs";
@@ -592,7 +605,7 @@ try {
     await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
     assert.ok(await button("Fix with agent").isVisible());
     await shot("froze");
-    await button("Restart").click();
+    await act("Restart");
     await see("Still fine", 25000);
     await alert.waitFor({ state: "detached" });
     return "banner over the last still, and Restart runs it again";
@@ -606,7 +619,7 @@ try {
     await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
     assert.ok(await button("Fix with agent").isVisible());
     assert.equal(hits, 0);
-    await button("Restart").click();
+    await act("Restart");
     await see("Still fine");
     return "banner over the last still, and Restart runs it again";
   });
@@ -778,11 +791,11 @@ try {
   });
   await check("a half-written pin and all controls survive a narrow panel and another tab", async () => {
     await page.setViewportSize({ width: 420, height: 800 });
-    await button("Restart").click();
+    await act("Restart");
     await comment.click();
     await block("kpi-sales").click({ timeout: 5000 });
     await page.getByLabel("Pin comment").fill("Half a thought");
-    for (const name of ["Comment", "Pins, 2", "Restart", "Ask · 2"]) {
+    for (const name of ["Comment", "Pins, 2", "Artifact actions", "Ask · 2"]) {
       const box = await button(name).boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= 420, `${name} at ${JSON.stringify(box)}`);
     }

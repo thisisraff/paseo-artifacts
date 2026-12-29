@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { fromApp, type AppBlock } from "../shared/app-pins";
 import type { ElementInfo } from "../shared/runtime-protocol";
 import type { CanvasProps, Page } from "./canvas-types";
-import { useFeedback } from "./feedback.web";
+import { PinsButton, useFeedback } from "./feedback.web";
 import { close, firstOpen, type Open } from "./pins";
 import { isPopup, srOnly } from "./popover.web";
 import type { Editing } from "./workspace";
@@ -183,20 +183,13 @@ export function useAppPins(
           style={{ ...button, background: commenting ? c.surface2 : "transparent", opacity: live ? 1 : 0.4, cursor: live ? "pointer" : "default" }}
         >
           <Icon name="MessageCircle" size={15} color={commenting ? c.accent : c.foreground} />
-          <span className="artifacts-app-wide">Comment</span>
         </button>
-        <button
-          data-art-opener="list"
-          aria-label={"Pins, " + feedback.count}
-          title="Pins"
-          aria-haspopup="dialog"
-          aria-expanded={list}
+        <PinsButton
+          count={feedback.count}
+          open={list}
+          colors={c}
           onClick={() => (list ? leave() : show({ kind: "list" }))}
-          style={{ ...button, background: list ? c.surface2 : "transparent", cursor: "pointer" }}
-        >
-          <Icon name="MapPin" size={15} color={c.foreground} />
-          {feedback.count > 0 && feedback.count}
-        </button>
+        />
         {feedback.ask}
       </>
     ),

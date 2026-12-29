@@ -30,6 +30,7 @@ import { usePlayback, address } from "./interactive.web";
 import { FrameGate } from "./recovery.web";
 import { frameState, initialFrame, focusedBoard, previewScale } from "./frame";
 
+import { BarMenu } from "./bar-menu.web";
 import { useEditing } from "./editing.web";
 import type { CanvasProps, PickerProps, Page, Move } from "./canvas-types";
 type Gesture = {
@@ -188,90 +189,6 @@ export function WebPicker({ theme, value, options, onSelect }: PickerProps) {
   );
 }
 
-function Browse({ files, button }: { files: PickerProps; button: CSSProperties }) {
-  const {
-    theme: { colors: c },
-    value,
-    options,
-    onSelect,
-  } = files;
-  const dialog = useRef<HTMLDialogElement>(null);
-  return (
-    <>
-      <button
-        aria-label="Browse artifacts"
-        title="Browse artifacts"
-        style={button}
-        onClick={() => dialog.current?.showModal()}
-      >
-        <Icon name="LayoutGrid" size={16} color={c.foreground} />
-      </button>
-      <dialog
-        ref={dialog}
-        aria-label="Workspace artifacts"
-        style={{
-          width: "min(360px, 84vw)",
-          maxHeight: "65vh",
-          overflowY: "auto",
-          borderRadius: 14,
-          background: c.surface0,
-          color: c.foreground,
-          border: "1px solid " + c.border,
-          padding: 12,
-          boxShadow: "0 12px 36px #0002",
-        }}
-        onKeyDown={(e) => e.stopPropagation()}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingLeft: 8,
-            marginBottom: 8,
-          }}
-        >
-          <strong>Workspace artifacts</strong>
-          <button style={button} aria-label="Close" onClick={() => dialog.current?.close()}>
-            <Icon name="X" color={c.foregroundMuted} size={16} />
-          </button>
-        </div>
-        {options.map((item) => (
-          <button
-            key={item.value}
-            aria-current={item.value === value}
-            disabled={item.disabled}
-            style={{
-              ...button,
-              ...(item.disabled && { color: c.foregroundMuted, cursor: "default" }),
-              justifyContent: "start",
-              width: "100%",
-              textAlign: "left",
-              gap: 10,
-              height: "auto",
-              padding: 10,
-              whiteSpace: "normal",
-              overflowWrap: "anywhere",
-              background: item.value === value ? c.surface2 : "transparent",
-            }}
-            onClick={() => {
-              dialog.current?.close();
-              if (item.value !== value) onSelect(item.value);
-            }}
-          >
-            <Icon
-              name={item.value.endsWith(".md") ? "FileText" : "Layers"}
-              color={c.foregroundMuted}
-              size={16}
-            />
-            {item.label}
-          </button>
-        ))}
-      </dialog>
-    </>
-  );
-}
-
 // Limit chrome to the actual gutter, including after a board is dragged.
 function labelRoom(board: Placed, placed: Placed[], zoom: number) {
   let room = 30;
@@ -422,7 +339,7 @@ function InspectBoard({
 // tab.state holds focus across picker changes. Keep only the last board ID
 // across closing and reopening the tab in this client session.
 const recent = new Map<string, string>();
-export function Canvas(props: CanvasProps & { files: PickerProps }) {
+export function Canvas(props: CanvasProps) {
   const { picker, status, initial, remember, boards, theme, save, revision } = props;
   const c = theme.colors;
   const viewport = useRef<HTMLDivElement>(null);
@@ -828,7 +745,7 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       className="artifacts-studio"
       tabIndex={-1}
       onKeyDownCapture={(e) => {
-        if (e.target instanceof Element && e.target.closest("dialog")) return;
+        if (e.target instanceof Element && e.target.closest("dialog,[role=menu]")) return;
         editor.keydown(e);
         if (e.key === "Escape") setCommenting(false);
         if (active && e.key === "Escape") {
@@ -850,7 +767,6 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
       }}
     >
       <style>{`
-        .artifacts-studio .artifacts-ask-label {display:${compact ? "none" : "inline"}}
         /* Reserve the thumbnail slot before the image loads, including during Run. */
         .artifacts-studio .artifacts-pin-row:hover {background:${c.surface1} !important}
         @keyframes artifacts-late {from,99% {opacity:0}}
@@ -892,18 +808,6 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
             <>
               {launch}
               <button
-                aria-label="Select"
-                aria-pressed={!singleLive && !commenting}
-                title="Select"
-                style={{
-                  ...btn,
-                  background: !singleLive && !commenting ? c.surface2 : "transparent",
-                }}
-                onClick={() => inspect(false)}
-              >
-                <Icon name="MousePointer2" size={16} color={c.foreground} />
-              </button>
-              <button
                 aria-label="Comment"
                 aria-pressed={!singleLive && commenting}
                 title="Comment"
@@ -915,48 +819,42 @@ export function Canvas(props: CanvasProps & { files: PickerProps }) {
               >
                 <Icon name="MessageCircle" size={16} color={c.foreground} />
               </button>
+              {editor.pins}
               {divider}
             </>
           )}
-          <button aria-label="Zoom out" style={btn} onClick={() => zoomStep(-1)}>
-            <Icon name="Minus" size={15} color={c.foreground} />
-          </button>
-          <button
-            title="Reset to 100%"
-            style={{
-              ...btn,
-              minWidth: compact ? 36 : 46,
-              fontSize: 12,
-              fontVariantNumeric: "tabular-nums",
-            }}
-            onClick={() => {
-              if (single) setFitSingle(false);
-              setView(single ? null : zoomAt(view, 1, size.width / 2, size.height / 2));
-            }}
-          >
-            {Math.round(view.zoom * 100)}%
-          </button>
-          <button aria-label="Zoom in" style={btn} onClick={() => zoomStep(1)}>
-            <Icon name="Plus" size={15} color={c.foreground} />
-          </button>
-          <button
-            style={btn}
-            aria-label="Fit"
-            title="Fit"
-            onClick={() => {
-              fitCanvas();
-              select(undefined);
-            }}
-          >
-            <Icon name="Maximize" size={14} color={c.foreground} />
-          </button>
+          <BarMenu
+            label={"Zoom, " + Math.round(view.zoom * 100) + "%"}
+            text={Math.round(view.zoom * 100) + "%"}
+            align="start"
+            theme={theme}
+            items={[
+              { key: "in", label: "Zoom in", stay: true, press: () => zoomStep(1) },
+              { key: "out", label: "Zoom out", stay: true, press: () => zoomStep(-1) },
+              {
+                key: "actual",
+                label: "100%",
+                press: () => {
+                  if (single) setFitSingle(false);
+                  setView(single ? null : zoomAt(view, 1, size.width / 2, size.height / 2));
+                },
+              },
+              {
+                key: "fit",
+                label: "Fit",
+                press: () => {
+                  fitCanvas();
+                  select(undefined);
+                },
+              },
+            ]}
+          />
           <span style={{ flex: 1 }} />
           {saving && <span role="status">Saving…</span>}
           {!active && (
             <>
               {playback.inline}
               {editor.ask}
-              <Browse files={props.files} button={btn} />
             </>
           )}
         </div>
