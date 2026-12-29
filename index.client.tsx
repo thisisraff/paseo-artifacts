@@ -12,13 +12,14 @@ import { share } from "./client/copies";
 
 import { ArtifactPill, studios } from "./client/studios";
 import { CreatingSettings } from "./client/settings";
+import { artifactsIcon } from "./shared/icon";
 
 const screen = { id: "artifacts-library", title: "Artifacts" };
 
 function LibraryItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   return (
     <SidebarRow
-      icon="Layers"
+      icon={artifactsIcon}
       active={currentScreen?.screenId === screen.id}
       onPress={() => openScreen({ screenId: screen.id })}
     />
@@ -65,7 +66,7 @@ export default function contribute(client: PluginClientContext) {
       />
     ),
   });
-  const removeSettings = client.addSettingsScreen({ id: "creating", title: "Artifacts", icon: "Layers", Component: CreatingSettings });
+  const removeSettings = client.addSettingsScreen({ id: "creating", title: "Artifacts", icon: artifactsIcon, Component: CreatingSettings });
   const removeItem = client.addSidebarHeaderItem({ ...screen, Component: LibraryItem });
   return () => {
     if (leave) leave();

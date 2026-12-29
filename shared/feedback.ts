@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { appError } from "./app-error";
 import { defineRpc, defineAttachmentSource, PluginAttachmentItemSchema } from "@getpaseo/plugin";
+import { artifactsIcon } from "./icon";
 
 export const generatedDescriptor = z.object({
   tag: z.string().min(1).max(64),
@@ -94,7 +95,7 @@ export const source = defineAttachmentSource({
   title: "Artifact feedback",
   pickerTitle: "Use Ask in Artifacts to attach a selection",
   searchPlaceholder: "Choose a design in Artifacts",
-  icon: "Layers",
+  icon: artifactsIcon,
   search: lookup,
 });
 export function designScope(title: string, key: string) {

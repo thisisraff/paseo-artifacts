@@ -6,6 +6,7 @@ import { editSchema } from "../shared/edit";
 import { useAgents, usePaseo, type PluginWorkspaceLayout } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
+import { artifactsIcon } from "../shared/icon";
 
 const key = z.string().regex(/^[a-z0-9][a-z0-9-]{0,95}$/);
 const params = z
@@ -123,7 +124,7 @@ export function pillTarget<T extends { key: string; type: Format; broken?: boole
 export const panel = {
   id: "artifacts-studio",
   title: "Artifacts",
-  icon: "Layers" as const,
+  icon: artifactsIcon,
   params,
   identity: (_params: Target) => "artifacts",
 };

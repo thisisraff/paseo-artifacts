@@ -37,6 +37,7 @@ import { Editor, FilePicker, LibraryPoster } from "./editor";
 import { DocumentEditor } from "./document";
 import { Chooser } from "./chooser";
 import { SpreadsheetEditor } from "./spreadsheet";
+import { artifactsIcon } from "../shared/icon";
 
 const editors = {
   design: Editor,
@@ -99,7 +100,7 @@ export function ArtifactPill({
   if (settings.status !== "ready" || !settings.values.pill) return null;
   return (
     <ComposerPill
-      icon="Layers"
+      icon={artifactsIcon}
       label="Artifact"
       title="Create an artifact"
       onPress={() => {
