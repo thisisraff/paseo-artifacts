@@ -1,3 +1,4 @@
+import type { Controls } from "../shared/design";
 export const targetGuide =
   "If the user names a different design than the attached one, do not patch the attached one. Call paseo_artifacts_read with design set to the exact name the user gave for instructions on how to open it. Never infer a design from matching board text. A rename of this same artifact is not a different design: if the user refers to its previous name and read succeeds, continue the requested edit using the returned key.";
 export const tellRemoved = "When a change drops a line, name or fact that was there, even to shorten it, end your reply with what you left out. The user may have added it.";
@@ -15,6 +16,12 @@ const appRules =
   "Its default export must be a component. React 19, recharts and Tailwind classes are available and nothing else: import only from react, recharts and artifacts. Draw charts with recharts and set isAnimationActive={false} on every series. Put sample data in the file. Keep whatever the person adds, ticks or scores with useBoardData, or it is gone when the App closes: import { useBoardData } from \"artifacts\"; const [items, setItems, status] = useBoardData(\"items\", []); setItems((items) => [...items, item]). It saves plain JSON, so no Map or Set, and null reads back as the initial value. Show status.message near the top whenever it isn't empty. No CSS files, network or other storage. Never pass controls. Give every card, chart, KPI and control its own stable data-art-id, including each repeated item, so the user can pin feedback on it. If a save is refused, nothing changed: fix the named line and send it again. When an error says something is undefined or not defined, find every use of that name and fix them all, not just the reported line.";
 const appGuide =
   "An App is one TypeScript React file. Render it with screen.mode component and source instead of html. " + appRules + " To edit, read with find, then patch with find and replace. Apps have no element patches.";
+// Sent with a read, only for a design that has saved values. Agents can't see otherwise why their CSS has no effect.
+export const savedStyle = (controls: Controls | null | undefined) =>
+  controls ? {
+    controls,
+    controlsNote: "On every static screen these saved values replace --accent and --spacing, or the closest named variables. To change one, set that variable to a six-digit hex color or to 0px to 96px. The saved value follows on all static screens. For one screen only, or if the variable already has the value you want, write the value without the variable.",
+  } : {};
 const appCraft = `Make it work, not just look right: every control does something, and totals are computed from the data. The App opens in a panel about 480px wide and can grow to a full window, so stack cards by default and add columns at sm: and lg:. Numbers must fit their card. Use one accent on neutrals, 4.5:1 text contrast, 16px body text, labelled axes and controls of at least 40px. Put the most useful number or control first. Use specific plausible content.`;
 
 // The same for the tools of any chat, which take a source without a mode.

@@ -99,19 +99,8 @@ export function useEditing(
     return () => clearTimeout(id);
   }, [justSaved]);
   // An edit that needs an answer takes the place of whatever was open.
-  const asking =
-    pending &&
-    pending.phase !== "saving" &&
-    !(pending.phase === "draft" && pending.action.kind === "controls")
-      ? pending
-      : undefined;
-  const open: Open | undefined = preview
-    ? undefined
-    : asking
-      ? asking.action.kind === "controls"
-        ? { kind: "style" }
-        : undefined
-      : opened;
+  const asking = pending && pending.phase !== "saving" ? pending : undefined;
+  const open: Open | undefined = preview || asking ? undefined : opened;
   function show(next?: Open) {
     setOpened(next);
     setState((old) => ({ ...old, comment: close(next, old.comment, props.pins).comment }));
@@ -154,15 +143,6 @@ export function useEditing(
     focusOn(name === undefined ? `[data-art-opener="${open?.kind}"]` : `[data-art-pin="${name}"]`);
     show();
   }
-  // Restore an unfinished control change if the file was switched before
-  // the picker closed. Each new value supersedes the preceding timer.
-  // oxlint-disable react-hooks/exhaustive-deps -- Save the captured controls and base for this keyed file. New callback identities must not postpone the timer.
-  useEffect(() => {
-    if (pending?.phase !== "draft" || pending.action.kind !== "controls") return;
-    const id = setTimeout(() => void save(pending.action, pending.revision), 480);
-    return () => clearTimeout(id);
-  }, [pending]);
-  // oxlint-enable react-hooks/exhaustive-deps
   const clear = () => {
     clearTimeout(timer.current);
     setState((old) => ({ ...old, pending: undefined }));
@@ -203,27 +183,7 @@ export function useEditing(
       setJustSaved(true);
     }
     setState((old) => {
-      // The inputs stay live during a controls RPC. Keep the newest pair even on failure.
-      const queued = old.pending?.action;
-      const latest = action.kind === "controls" && queued?.kind === "controls" ? queued : action;
-      if (status !== "saved")
-        return { ...old, pending: { ...item, action: latest, phase: status, message } };
-      if (
-        action.kind === "controls" &&
-        latest.kind === "controls" &&
-        (action.values.accent !== latest.values.accent ||
-          action.values.spacing !== latest.values.spacing)
-      ) {
-        return {
-          ...old,
-          pending: {
-            action: { ...latest, base: action.values },
-            revision: base,
-            phase: "draft",
-            message: "Unsaved",
-          },
-        };
-      }
+      if (status !== "saved") return { ...old, pending: { ...item, phase: status, message } };
       return { ...old, pending: undefined };
     });
   }
@@ -261,10 +221,7 @@ export function useEditing(
       if (e.nativeEvent.isComposing || (!open && busy.current)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (pending?.phase === "draft") {
-        if (pending.action.kind === "controls") apply(pending);
-        else clear();
-      }
+      if (pending?.phase === "draft") clear();
       if (open && !asking) dismiss();
       else if (!pending) setState((old) => ({ ...old, target: undefined }));
       return;
@@ -355,31 +312,12 @@ export function useEditing(
           height: info.height * view.zoom,
         }
       : undefined;
-  const { control, primary, quiet, row, surface, muted } = styles(c);
-  const values = pending?.action.kind === "controls" ? pending.action.values : controls;
+  const { primary, quiet, row, surface, muted } = styles(c);
   const writing = pending?.phase === "saving";
   const history = pending?.action.kind === "undo" || pending?.action.kind === "redo";
   const editing = pending?.action.kind === "text" && pending.phase === "draft";
   function apply(p: Pending) {
     void save(p.action, p.phase === "conflict" ? revision : p.revision);
-  }
-  function adjust(patch: Partial<NonNullable<typeof controls>>) {
-    if (!controls) return;
-    setState((old) => {
-      const p = old.pending;
-      if (p && p.action.kind !== "controls") return old;
-      const current = p?.action.kind === "controls" ? p.action : undefined;
-      const action = {
-        kind: "controls" as const,
-        values: { ...(current?.values ?? controls), ...patch },
-        base: current?.base ?? controls,
-      };
-      if (p && p.phase !== "draft") return { ...old, pending: { ...p, action } };
-      return {
-        ...old,
-        pending: { action, revision: p?.revision ?? revision, phase: "draft", message: "Unsaved" },
-      };
-    });
   }
   const feedback = useFeedback(props, {
     view,
@@ -524,7 +462,7 @@ export function useEditing(
                   ? info.x + ", " + info.y
                   : "Element unavailable"
                 : asking.action.kind === "controls"
-                  ? controls?.accent + " · " + controls?.spacing + " px"
+                  ? controls ? controls.accent + " · " + controls.spacing + " px" : "Not set"
                   : "History changed"}
           </div>
         )}
@@ -572,7 +510,7 @@ export function useEditing(
       <IconButton name={icon} label={label} title={title} color={c.foreground} disabled={disabled} onClick={press} />
     );
   };
-  const toggle = (kind: "list" | "style") => () => (open?.kind === kind ? dismiss() : show({ kind }));
+  const toggleList = () => (open?.kind === "list" ? dismiss() : show({ kind: "list" }));
   const status = writing
     ? "Saving…"
     : history && pending?.phase === "conflict"
@@ -600,61 +538,13 @@ export function useEditing(
             {notice}
           </Anchored>
         ) : (
-          asking.action.kind !== "controls" && (
-            <div {...popup} style={{ ...corner, ...noticeStyle }}>
-              {notice}
-            </div>
-          )
-        ))}
-      {open?.kind === "style" && values && (
-        <div
-          {...popup}
-          role="dialog"
-          aria-label="Accent and spacing"
-          style={{ ...corner, padding: "9px 10px", display: "grid", gap: 8 }}
-        >
-          <div style={{ ...row, gap: 12 }}>
-            <label style={row}>
-              Accent
-              <input
-                // oxlint-disable-next-line jsx-a11y/no-autofocus -- Focus moves into the opened dialog.
-                autoFocus
-                aria-label="Accent"
-                type="color"
-                disabled={!!pending && pending.action.kind !== "controls"}
-                style={{ ...control, width: 34, padding: 1 }}
-                value={values.accent}
-                onChange={(e) => adjust({ accent: e.target.value })}
-              />
-            </label>
-            <label style={row}>
-              Spacing
-              <input
-                aria-label="Spacing"
-                style={{ ...control, width: 50, cursor: "text" }}
-                type="number"
-                min={0}
-                max={96}
-                disabled={!!pending && pending.action.kind !== "controls"}
-                value={values.spacing}
-                onChange={(e) =>
-                  adjust({
-                    spacing: Math.min(96, Math.max(0, Math.round(Number(e.target.value)))),
-                  })
-                }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && pending) apply(pending);
-                }}
-              />{" "}
-              px
-            </label>
+          <div {...popup} style={{ ...corner, ...noticeStyle }}>
+            {notice}
           </div>
-          {notice}
-        </div>
-      )}
+        ))}
       <div
         role="toolbar"
-        aria-label="History and style"
+        aria-label="History"
         style={{
           ...surface,
           left: 8,
@@ -670,19 +560,6 @@ export function useEditing(
       >
         {step("undo")}
         {step("redo")}
-        {values && (
-          <IconButton
-            data-art-opener="style"
-            name="SlidersHorizontal"
-            label="Accent and spacing"
-            aria-haspopup="dialog"
-            aria-expanded={open?.kind === "style"}
-            color={c.foreground}
-            disabled={!!asking}
-            onClick={toggle("style")}
-            style={{ background: open?.kind === "style" ? c.surface2 : "transparent" }}
-          />
-        )}
         <span
           role="status"
           style={
@@ -712,7 +589,7 @@ export function useEditing(
         open={open?.kind === "list"}
         disabled={!!asking}
         colors={c}
-        onClick={toggle("list")}
+        onClick={toggleList}
       />
     ),
     overlay: (

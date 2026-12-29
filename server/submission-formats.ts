@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { controlsSchema, screenSchema, slugSchema } from "../shared/design";
+import { controlsSchema, runs, screenSchema, slugSchema } from "../shared/design";
 import { displayFormat, formatKeys, opensApp, type Format, type StoredFormat } from "../shared/library";
 import { notesLimit, sizeError, slideLimit, slideSize } from "../shared/slides";
 import { cellInput, columnName, parseCell, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
@@ -8,7 +8,7 @@ import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
 import { boardWarnings } from "./board-diagnostics";
 import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
 import { ChangedDesign, sourceRevision } from "./files";
-import { addApp, chatApp, guidance, remembering, revisionGuide, slideGuide } from "./guidance";
+import { addApp, chatApp, guidance, remembering, revisionGuide, savedStyle, slideGuide } from "./guidance";
 import { imageProblems, importName, pixelProblems } from "./images";
 import type { Need, Parts, Saw } from "./seen";
 import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
@@ -41,7 +41,7 @@ export const createInput = z.object({
   title: z.string().trim().min(1).max(64).optional().describe("Short name, not the brief. A document uses its # heading instead"),
   screens: z.array(z.object(newScreen)).min(1).max(slideLimit).optional().describe("Design screens, slides in order, or one App"),
   planned,
-  controls: controlsSchema.optional().describe("Designs and slides: starting values the user can adjust"),
+  controls: controlsSchema.optional().describe("Leave out. Only older chats send it"),
   markdown: z.string().optional().describe("Document: complete Markdown that starts with a # title"),
   sheets: z
     .array(
@@ -211,7 +211,7 @@ const design: Adapter = {
       if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
       const shown = saved.slice((input.start ?? 1) - 1, input.end);
       const result = {
-        title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
+        title, revision, ...savedStyle(controls), ...(planned && { unfinished: { saved: saved.length, planned } }),
         ...(shown.length < saved.length && { order: saved.map(({ id }) => id) }),
         screens: shown.map((board) => {
           const { id, title, width, height, mode, group, notes, error } = board;
@@ -235,7 +235,7 @@ const design: Adapter = {
     const app = board.mode === "component";
     const html = textOf(board);
     if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
-    const part = { title, revision, screen: id };
+    const part = { title, revision, screen: id, ...(!runs(board.mode) && savedStyle(controls)) };
     if (app && input.element) throw reject("app-source", "An App has no HTML elements.", "Read it whole or with find.", { screen: id });
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);
@@ -451,7 +451,7 @@ const spreadsheet: Adapter = {
 
 export const adapters: Record<StoredFormat, Adapter> = { design, document, spreadsheet };
 
-const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
+const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. The user has no color or spacing panel, so never promise one.`;
 const interactive = `Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts. ${remembering}`;
 export const guides: Record<Format, string> = {
   app: `Use format app. ${chatApp(inspectName, reviseName)}`,

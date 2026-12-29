@@ -2,11 +2,11 @@
 import { serializeOuter } from "parse5";
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import { filesAt, recover, type ArchiveItem } from "./revisions";
-import { inferControls } from "../shared/controls";
+import { variables } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
-import { manifestSchema, type Artboard, type Controls } from "../shared/design";
+import { manifestSchema, runs, type Artboard, type Controls } from "../shared/design";
 import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
@@ -122,6 +122,18 @@ export class InvalidChanges extends Error {
 export async function appProblems(source: string) {
   const { problem } = await checkApp(source);
   return problem ? [{ code: "app", problem, fix: "Correct the source and send it again." }] : imageProblems(source);
+}
+// Saved controls win over the CSS of every static page, and nothing else can change them. So when an
+// agent gives a controlled variable a new value, the saved one takes it too.
+function followStyle(controls: Controls | undefined, before: string | null | undefined, html: string, mode: Artboard["mode"]) {
+  if (!controls || !before || runs(mode)) return;
+  const was = variables(before);
+  const now = variables(html);
+  // Another name counts only if it's the variable's own, not just the next best match.
+  const changed = (key: keyof Controls) =>
+    now[key] && now[key].value !== was[key]?.value && (now[key].name === was[key]?.name || now[key].name === "--" + key);
+  if (changed("accent")) controls.accent = now.accent.value!;
+  if (changed("spacing")) controls.spacing = now.spacing.value!;
 }
 // Several changes to any screens in one save, based on the whole design's revision.
 // Every problem is collected first, so a refused call changes nothing.
@@ -245,6 +257,7 @@ export function reviseDesign(
       board.sourceRevision = sourceRevision(html);
       const before = files[board.file];
       if (deck && board.title && before && !retitled.has(id)) board.title = followHeading(board.title, before, html);
+      followStyle(design.controls, before, html, board.mode);
       patch[board.file] = html;
     }
     if (Object.keys(patch).length) problems.push(...(await pixelProblems(pagesOf(boards, { ...files, ...patch }))));
@@ -479,6 +492,7 @@ export function publish(
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
     if ((initial || rename) && title) design.title = title;
     if (initial && controls) design.controls = controls;
+    else if (previous) followStyle(design.controls, files[previous.file], html, mode);
     const revision = await save(
       root,
       project,
@@ -529,12 +543,12 @@ export async function edit(
     const state = await checked(root, key);
     const title = state.design.title;
     if (agent) requireDesign(agent.design, key, title);
-    const currentControls = state.design.controls ?? inferControls(state.files);
+    const currentControls = state.design.controls;
     const sameControls =
       action.kind === "controls" &&
       action.base &&
       action.base.accent === currentControls?.accent &&
-      action.base.spacing === currentControls.spacing;
+      action.base.spacing === currentControls?.spacing;
     const boardFile =
       action.kind === "text"
         ? state.design.boards.find((b) => b.id === action.board)?.file
@@ -660,13 +674,7 @@ export async function preview(root: string, key: string, project = root) {
     revision,
     boards,
     generating: design.generating,
-    controls:
-      design.controls ??
-      inferControls(
-        Object.fromEntries(
-          design.boards.filter((b) => b.mode !== "interactive").map((b) => [b.file, files[b.file]]),
-        ),
-      ),
+    controls: design.controls ?? null,
     ...(await available(project, root, design.artifactId, revision)),
   };
 }

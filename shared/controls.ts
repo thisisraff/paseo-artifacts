@@ -1,4 +1,3 @@
-import type { Controls } from "./design";
 function colour(value: string) {
   const short = value.match(/^#([a-f\d]{3})$/i);
   if (short) return "#" + [...short[1]].map((x) => x + x).join("");
@@ -41,25 +40,5 @@ export function variables(html: string) {
       /gap|spacing|space|pad/i,
       /./,
     ]),
-  };
-}
-export function inferControls(files: Record<string, string | null>): Controls | null {
-  const boards = Object.keys(files)
-    .sort()
-    .flatMap((key) => {
-      const html = files[key];
-      return html && key.endsWith(".html") ? [variables(html)] : [];
-    });
-  const best = (key: "accent" | "spacing") =>
-    boards
-      .map((b) => b[key])
-      .filter((v) => v !== undefined)
-      .sort((a, b) => a.score - b.score)[0];
-  const accent = best("accent")?.value,
-    spacing = best("spacing")?.value;
-  if (accent === undefined && spacing === undefined) return null;
-  return {
-    accent: typeof accent === "string" ? accent : "#2563eb",
-    spacing: typeof spacing === "number" ? spacing : 16,
   };
 }
