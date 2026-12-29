@@ -10,6 +10,8 @@ import { promisify } from "node:util";
 export class NoBrowser extends Error {}
 export type Sheet = {
   html: string; width: number; height: number; scripts: boolean;
+  // An App starts after the page has loaded, scrolls instead of being cut off and runs its code with eval.
+  app?: boolean;
   // CSS variables to set on the root, as the viewer does with a design's controls.
   variables?: Record<string, string>;
 };
@@ -158,12 +160,14 @@ async function open(signal?: AbortSignal) {
   };
 }
 
+// How much of a long App one picture shows.
+const tallest = 4000;
 // Runs in the page after it has loaded.
-const inspect = `(async () => {
+const inspect = (app: boolean) => `(async () => {
   await document.fonts.ready;
-  await new Promise((done) => setTimeout(done, 250));
+  await new Promise((done) => setTimeout(done, ${app ? 1000 : 250}));
   const { scrollWidth, scrollHeight } = document.documentElement, found = [];
-  if (scrollHeight > innerHeight + 1) found.push("Content is " + scrollHeight + "px tall on a " + innerHeight + "px screen. The rest is cut off.");
+  if (${!app} && scrollHeight > innerHeight + 1) found.push("Content is " + scrollHeight + "px tall on a " + innerHeight + "px screen. The rest is cut off.");
   if (scrollWidth > innerWidth + 1) found.push("Content is " + scrollWidth + "px wide on a " + innerWidth + "px screen. The rest is cut off.");
   const broken = [...document.images].filter((image) => !image.complete || !image.naturalWidth).length;
   if (broken) found.push(broken + " of its pictures can’t be shown.");
@@ -171,7 +175,7 @@ const inspect = `(async () => {
   return found;
 })()`;
 
-async function drawOne(chrome: Awaited<ReturnType<typeof open>>, { html, width, height, scripts, variables = {} }: Sheet): Promise<Drawn> {
+async function drawOne(chrome: Awaited<ReturnType<typeof open>>, { html, width, height, scripts, app = false, variables = {} }: Sheet): Promise<Drawn> {
   const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
   const send = (method: string, params?: object) => chrome.send(method, params, sessionId);
@@ -201,7 +205,7 @@ async function drawOne(chrome: Awaited<ReturnType<typeof open>>, { html, width, 
               { name: "Content-Type", value: "text/html; charset=utf-8" },
               {
                 name: "Content-Security-Policy",
-                value: `default-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src ${scripts ? "'unsafe-inline'" : "'none'"}; sandbox allow-scripts`,
+                value: `default-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src ${scripts ? "'unsafe-inline'" + (app ? " 'unsafe-eval'" : "") : "'none'"}; sandbox allow-scripts`,
               },
             ],
           })
@@ -222,7 +226,16 @@ async function drawOne(chrome: Awaited<ReturnType<typeof open>>, { html, width, 
     await load;
     const settings = Object.entries(variables).map(([name, value]) =>
       `document.documentElement.style.setProperty(${JSON.stringify(name)},${JSON.stringify(value)},"important");`).join("");
-    const { result } = await send("Runtime.evaluate", { expression: settings + inspect, awaitPromise: true, returnByValue: true });
+    const { result } = await send("Runtime.evaluate", { expression: settings + inspect(app), awaitPromise: true, returnByValue: true });
+    if (app) {
+      const { result: long } = await send("Runtime.evaluate", { expression: "document.documentElement.scrollHeight", returnByValue: true });
+      if (long.value > height) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: Math.min(long.value, tallest), deviceScaleFactor: 1, mobile: false });
+        // Charts measure themselves again.
+        await send("Runtime.evaluate", { expression: "new Promise((done) => setTimeout(done, 250))", awaitPromise: true });
+      }
+      if (long.value > tallest) errors.push(`It’s ${long.value}px long. The picture shows the first ${tallest}px.`);
+    }
     const { data } = await send("Page.captureScreenshot", { format: "png" });
     if (left) return { failed: "It tried to open another page. A screen has to stay on its own." };
     return { png: Buffer.from(data, "base64"), findings: [...(Array.isArray(result.value) ? result.value : []), ...errors] };

@@ -66,9 +66,10 @@ export type NewScreen = {
   title?: string;
   width?: number;
   height?: number;
-  mode?: "static" | "interactive";
+  mode?: "static" | "interactive" | "component";
   group?: string;
   notes?: string;
+  // The source of an App, which is a screen with mode component.
   html: string;
 };
 const screenSize = { width: 1200, height: 800 };
@@ -83,9 +84,10 @@ export async function createDesign(
 ) {
   const files: Files = {};
   const boards = screens.map(({ html, ...screen }) => {
-    const file = screen.id + ".html";
+    const app = screen.mode === "component";
+    const file = screen.id + (app ? ".tsx" : ".html");
     files[file] = html;
-    const links = validateBoard(html, undefined, undefined, screen.mode);
+    const links = app ? [] : validateBoard(html, undefined, undefined, screen.mode);
     return { ...(kind ? slideSize : screenSize), ...screen, file, links, sourceRevision: sourceRevision(html) };
   });
   const artifactId = randomUUID();
@@ -116,6 +118,10 @@ export class InvalidChanges extends Error {
   constructor(readonly problems: ChangeProblem[]) {
     super("Invalid changes");
   }
+}
+export async function appProblems(source: string) {
+  const { problem } = await checkApp(source);
+  return problem ? [{ code: "app", problem, fix: "Correct the source and send it again." }] : imageProblems(source);
 }
 // Several changes to any screens in one save, based on the whole design's revision.
 // Every problem is collected first, so a refused call changes nothing.
@@ -150,8 +156,17 @@ export function reviseDesign(
       };
       if (existing.has(id)) changed ??= { change: index + 1, screen: id };
       let board = boards.find((item) => item.id === id);
-      if (board?.mode === "component" && (change.op === "screen" || change.op === "element")) {
-        fail("app-source", "This screen is an App, not HTML.", "Change its source with op replace. For an HTML page use a new screen ID.");
+      const app = change.op === "screen" && change.mode === "component";
+      if (app && deck) {
+        fail("app-in-slides", "A slide can’t be an App.", "Send the slide as html, or make the App an artifact of its own.");
+        continue;
+      }
+      if (app && board && board.mode !== "component") {
+        fail("app-source", "This screen is an HTML page, not an App.", "Send the App with a new screen ID.");
+        continue;
+      }
+      if (board?.mode === "component" && !app && (change.op === "screen" || change.op === "element")) {
+        fail("app-source", "This screen is an App, not HTML.", "Change it with op replace, or send its whole source with op screen. For an HTML page use a new screen ID.");
         continue;
       }
       if (change.op === "screen") {
@@ -160,8 +175,9 @@ export function reviseDesign(
         if (board) Object.assign(board, details, { mode: details.mode });
         else {
           const { width, height } = deck ? boards[0] : screenSize;
-          const name = id + ".html";
-          const file = name in files || boards.some((item) => item.file === name) ? id + "_" + randomUUID() + ".html" : name;
+          const extension = app ? ".tsx" : ".html";
+          const name = id + extension;
+          const file = name in files || boards.some((item) => item.file === name) ? id + "_" + randomUUID() + extension : name;
           board = { width, height, ...details, file, links: [] };
           boards.push(board);
           added = true;
@@ -214,10 +230,7 @@ export function reviseDesign(
     for (const [id, { change, html }] of pages) {
       const board = boards.find((item) => item.id === id)!;
       if (board.mode === "component" && !failed.has(id)) {
-        const { problem } = await checkApp(html);
-        const found = problem
-          ? [{ code: "app", problem, fix: "Correct the source and send the change again." }]
-          : await imageProblems(html);
+        const found = await appProblems(html);
         problems.push(...found.map((item) => ({ ...item, change, screen: id })));
         if (!found.length) {
           board.sourceRevision = sourceRevision(html);

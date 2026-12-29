@@ -4,13 +4,13 @@
 
 ### Added
 
-- **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. Chats that are already open get this the next time you open them.
-- **Apps** — A new type of artifact that runs in the studio, such as a calculator, dashboard or timer. Choose **App** in **New artifact**, or let **Auto** pick it. If an App crashes or freezes, **Fix with agent** attaches the error to your chat. An App can keep what you enter, and **⋯ → Clear saved data…** starts it empty again. An ordinary chat can’t create an App yet.
+- **Artifacts from any chat** — Ask for a design, App, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. Chats that are already open get this the next time you open them.
+- **Apps** — A new type of artifact that runs in the studio, such as a calculator, dashboard or timer. Ask for one in any chat, or choose **App** in **New artifact**. If an App crashes or freezes, **Fix with agent** attaches the error to your chat. An App can keep what you enter, and **⋯ → Clear saved data…** starts it empty again.
 - **Comments on Apps** — Choose **Comment** above a running App, click a part, say what to change and send it with **Ask**.
 - **One Library for all your computers** — Browse artifacts from every connected computer in one list. Each one opens on its own computer.
 - **Diagrams in documents** — Mermaid diagrams and SVG blocks show as pictures in the preview and in Word exports.
 - **Prototypes that remember** — An interactive design can save what you enter, such as the ticks in a checklist.
-- **Pictures and previews for agents** — An agent can use a picture from the workspace in a design or slide. With Chrome, Chromium or Edge installed, it can also look at a design it saved before calling it done.
+- **Pictures and previews for agents** — An agent can use a picture from the workspace in a design or slide. With Chrome, Chromium or Edge installed, it can also look at a design or App it saved before calling it done.
 - **Creation setting** — In **Settings → Plugins → Artifacts**, choose whether agents create artifacts automatically or ask you first.
 
 ### Changed

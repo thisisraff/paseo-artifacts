@@ -12,7 +12,7 @@ import {
   type PluginTurnOutcome,
 } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { storageKeys, storedFormat, type StoredFormat } from "../shared/library";
+import { displayFormat, storageKeys, storedFormat, type StoredFormat } from "../shared/library";
 import { BoardValidationError } from "./board";
 import { argumentBudget, argumentBytes } from "./board-patch";
 import { opensHint, withSummary } from "./change-summary";
@@ -35,12 +35,12 @@ export const createName = "paseo_artifacts_create";
 export const checkName = "paseo_artifacts_check";
 
 // When an ordinary chat should make an artifact. Change the policy here, in one line.
-const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck, budget or tracker) to look at, present, send or share";
+const named = "names what to make (a mockup, logo concepts, diagram, plan, report, announcement, deck or budget) or a small app to use (a tracker, calculator, timer, quiz or dashboard) to look at, present, send or share";
 const instead = "even if it's short, not as loose files or a chat answer";
-const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document.";
+const each = "Make one artifact for each thing they name, each with its own call. A budget, table or list of numbers is a spreadsheet, not part of a document. Something to click, fill in or keep score with is an app.";
 const pictures = `Draw logos, icons and illustrations yourself as inline SVG, unless the user wants a photo, a painting or a generated picture. A picture you generate shows only in the chat and isn’t an artifact. Copy its file into the workspace, bring it in with ${importName} and save the artifact in the same turn. Codex keeps its pictures in \${CODEX_HOME:-~/.codex}/generated_images, in a folder for each chat, not in the workspace. Say that you made something only after ${createName} returned saved. Name an artifact by its title in bold, never as a link.`;
-const look = `If a call is rejected, leave out or replace what isn’t allowed and send it again until it’s saved. Never stop with nothing saved because of a rule. Tell the user afterwards what you changed. A design or deck isn’t finished when it’s saved: call ${checkName}, open every picture it names with your image viewing tool and fix what looks wrong, all before you reply. ${tellRemoved}`;
-const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are.";
+const look = `If a call is rejected, leave out or replace what isn’t allowed and send it again until it’s saved. Never stop with nothing saved because of a rule. Tell the user afterwards what you changed. A design, app or deck isn’t finished when it’s saved: call ${checkName}, open every picture it names with your image viewing tool and fix what looks wrong, all before you reply. ${tellRemoved}`;
+const never = "Questions, commit messages, code and project files such as the README or app screens stay as they are. A dashboard, page or tool for the project’s own app or site is code in the project, not an artifact.";
 const reach = `If the user doesn't say what kind of thing they want (“something for the meeting”, “write this up”), make nothing: answer in chat and end with “Want this as an artifact?” When the user ${named}, make it with ${createName}, ${instead}. ${each} ${pictures} ${look} ${never}`;
 // The same with automatic creation off. The tool holds to it whatever the agent does.
 const askFirst = `When the user ${named}, offer it as an artifact, ${instead}: call ${createName}, which makes nothing yet, ask them, and end your turn. ${each} ${pictures} ${look} ${never}`;
@@ -105,7 +105,7 @@ async function list(root: string, types: readonly StoredFormat[] = storageKeys) 
   const found = await Promise.all(types.map((type) => operations[type].list(root)));
   return found.flat().map((item) => ({
     artifact: item.type + "/" + item.key,
-    format: "kind" in item && item.kind === "deck" ? "slides" : item.type,
+    format: "broken" in item ? item.type : displayFormat(item),
     title: item.title,
     ...("broken" in item && { unreadable: true }),
   }));
@@ -149,7 +149,7 @@ async function requireValid(input: z.infer<typeof createInput>) {
   if (input.format === "spreadsheet") newWorkbook(input.title!, input.sheets!);
 }
 const unchecked: Record<StoredFormat, string> = {
-  design: `not checked, so not finished: the HTML follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Only if there’s no preview, tell the user that you haven’t seen it`,
+  design: `not checked, so not finished: it follows the rules, but nobody has seen how it looks. Before you reply, call ${checkName} with this revision, open each picture and fix what looks wrong. Only if there’s no preview, tell the user that you haven’t seen it`,
   document: "not checked: the Markdown is saved, but how it looks hasn’t been verified",
   spreadsheet: "not checked: the workbook is saved, but how it looks hasn’t been verified",
 };
@@ -229,7 +229,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const create = defineAgentTool({
     name: createName,
-    description: `Save a new design, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. If the user names several things, such as an announcement, a budget and a deck, make each one its own artifact in its own call. Budgets, tables and numbers go in a spreadsheet. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
+    description: `Save a new design, app, document, slide deck or spreadsheet to the user's Artifacts tab, from any chat. If the user names several things, such as an announcement, a budget and a deck, make each one its own artifact in its own call. Budgets, tables and numbers go in a spreadsheet. Before the first of a format in a chat, read ${inspectName} with that guide. A rejected call saved nothing: fix every listed problem and send it again with the same request. After a timeout, repeat the same call. It never makes a second copy. Change it later with ${reviseName}. If an attached brief or Ask names other tools, use those for it. Never write files under artifacts/ yourself.`,
     input: createInput,
     execute: (input, context) =>
       answer(() => making(context.agent.id, input, async () => {
@@ -290,7 +290,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
 
   const revise = defineAgentTool({
     name: reviseName,
-    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again. Only a set on spreadsheet rows that nobody else changed is still saved. ${tellRemoved}`,
+    description: `Change an artifact in this workspace, from any chat. Name it by artifact ID and pass the revision you read. Prefer small changes over replacing whole parts. Designs take the ops screen, element and replace. An App takes replace, or a screen with its whole source. Slides also take notes and move. Add screens in one call and change existing ones in the next. Documents take replace and markdown. Spreadsheets take set and insertRows. All changes are saved together or not at all. If it changed since that revision, nothing is saved: inspect it, keep the other person's edits and send your changes again. Only a set on spreadsheet rows that nobody else changed is still saved. ${tellRemoved}`,
     input: reviseInput,
     execute: (input, context) =>
       answer(async () => {
@@ -411,7 +411,7 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
   const drawn = new Map<string, Set<string>>();
   const check = defineAgentTool({
     name: checkName,
-    description: `Draw the exact saved revision of a design or deck and get a picture file of each screen, up to ${mostScreens} in a call. Open every picture yourself and look for clipped, overlapping or missing content before you say that it looks right. If previews are unavailable, tell the user that you haven't seen it. Documents and spreadsheets are only loaded and validated.`,
+    description: `Draw the exact saved revision of a design, app or deck and get a picture file of each screen, up to ${mostScreens} in a call. An App is opened and drawn at two widths: its own and the panel beside a chat. Open every picture yourself and look for clipped, overlapping or missing content before you say that it looks right. If previews are unavailable, tell the user that you haven't seen it. Documents and spreadsheets are only loaded and validated.`,
     input: z.object({
       artifact: z.string().max(300).describe("Artifact ID from create or inspect"),
       revision: z.string().max(64).describe("The saved revision to check"),
@@ -440,25 +440,21 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
         }
         const design = await preview(at.root, key, at.project);
         if (design.revision !== revision) return stale();
-        const saved = design.boards.filter((board) => board.html || board.error || board.mode === "component");
-        const apps = saved.filter((board) => board.mode === "component" && !board.error).map((board) => board.id);
-        const boards = saved.filter((board) => !apps.includes(board.id));
+        const boards = design.boards.filter((board) => board.html || board.error || board.mode === "component");
+        const apps = boards.filter((board) => board.mode === "component").map((board) => board.id);
         const all = boards.map((board) => board.id);
-        const unknown = screens?.filter((screen) => !all.includes(screen) && !apps.includes(screen)) ?? [];
-        if (unknown.length) throw reject("unknown-screen", `There’s no screen ${unknown.join(", ")}.`, "Use some of: " + [...all, ...apps].join(", ") + ".");
-        const broken = boards.filter((board) => !board.html);
+        const unknown = screens?.filter((screen) => !all.includes(screen)) ?? [];
+        if (unknown.length) throw reject("unknown-screen", `There’s no screen ${unknown.join(", ")}.`, "Use some of: " + all.join(", ") + ".");
+        const broken = boards.filter((board) => board.error);
         if (broken.length)
           throw new InvalidChanges(broken.map(({ id: screen, error }) =>
             ({ code: "unreadable-screen", screen, problem: error!, fix: `Replace this screen with ${reviseName}.` })));
-        const appNote = `Artifacts can’t draw an App here (${apps.join(", ")}). Its source compiles, but nobody has seen it run. Say so, and ask the user to open it in the Artifacts tab.`;
-        if (apps.length && (!all.length || screens?.every((screen) => apps.includes(screen))))
-          return { ...validated, preview: "preview unavailable: Artifacts can’t draw an App here", next: appNote };
         const address = [at.root, artifact, revision].join("\n");
         const done = drawn.get(address) ?? new Set<string>();
         drawn.set(address, done); // Before the drawing, so that calls at the same time share it.
         if (drawn.size > 200) drawn.delete(drawn.keys().next().value!);
         const waiting = all.filter((screen) => !done.has(screen));
-        const chosen = screens?.filter((screen) => !apps.includes(screen)) ?? (waiting.length ? waiting : all).slice(0, mostScreens);
+        const chosen = screens ?? (waiting.length ? waiting : all).slice(0, mostScreens);
         const result = await drawScreens(
           at.root, key, design, chosen.map((screen) => boards.find((board) => board.id === screen)!),
           async () => (await adapter.describe(at, key)).revision === revision, context.signal,
@@ -469,9 +465,9 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
             ...validated, preview: "preview unavailable: " + result.unavailable + ".",
             next: "The page loads and follows the rules, but nobody has seen it. Tell the user that you couldn’t check how it looks.",
           };
-        for (const { screen, status } of result.checked)
-          if (status === "preview-checked") done.add(screen);
-          else done.delete(screen);
+        for (const screen of chosen) done.add(screen);
+        // An App has two pictures, and needs both.
+        for (const { screen, status } of result.checked) if (status === "failed") done.delete(screen);
         const notChecked = all.filter((screen) => !done.has(screen));
         const shown = result.checked.flatMap(({ image }) => image ?? []);
         return {
@@ -481,9 +477,9 @@ export function submissionTools(consent: Consent, active: ReadonlyMap<string, Jo
             : "No screen could be drawn, so nobody has seen it.") +
             (result.checked.some(({ findings }) => findings) ? ` Fix what findings lists with ${reviseName} and check again. To make a screen taller, send it whole with a new height.` : "") +
             (notChecked.length ? " Fix what failed and check the screens in notChecked before you call the whole artifact checked." : "") +
-            (apps.length ? " " + appNote : ""),
+            (chosen.some((screen) => apps.includes(screen)) ? " An App was only opened. Nobody clicked or typed in it, so don’t say that you tested that." : ""),
           ...validated,
-          status: notChecked.length || apps.length ? validated.status : "preview-checked",
+          status: notChecked.length ? validated.status : "preview-checked",
           screens: result.checked, ...(notChecked.length && { notChecked }),
         };
       }, "Nothing changed."),
