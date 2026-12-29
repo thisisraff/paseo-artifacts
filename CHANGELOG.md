@@ -5,7 +5,7 @@
 ### Added
 
 - **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. Chats that are already open get this the next time you open them.
-- **Apps** — A new type of artifact that runs in the studio, such as a calculator, dashboard or timer. Choose **App** in **New artifact**, or let **Auto** pick it. If an App crashes or freezes, **Fix with agent** attaches the error to your chat. Apps can’t save data yet, and an ordinary chat can’t create one.
+- **Apps** — A new type of artifact that runs in the studio, such as a calculator, dashboard or timer. Choose **App** in **New artifact**, or let **Auto** pick it. If an App crashes or freezes, **Fix with agent** attaches the error to your chat. An App can keep what you enter, and **⋯ → Clear saved data…** starts it empty again. An ordinary chat can’t create an App yet.
 - **Comments on Apps** — Choose **Comment** above a running App, click a part, say what to change and send it with **Ask**.
 - **One Library for all your computers** — Browse artifacts from every connected computer in one list. Each one opens on its own computer.
 - **Diagrams in documents** — Mermaid diagrams and SVG blocks show as pictures in the preview and in Word exports.
@@ -15,6 +15,7 @@
 
 ### Changed
 
+- **Simpler toolbars** — Designs, documents, slides, spreadsheets and Apps have fewer buttons. Zoom is one menu, your pins open from the arrow beside **Comment**, and the **⋯** menu holds exporting, a document’s source, an App’s code, **Restart**, speaker notes and moving a slide. **Save** shows only while you have unsaved edits.
 - **Your edits are protected** — If you edit an artifact, the agent has to read your version of that part before it can replace it.
 - **Spreadsheets** — You and an agent can change different rows of a sheet at the same time, and both changes are kept.
 - **Artifact button** — The button above a chat’s message box is now hidden. To bring it back, turn on **Show the Artifact button in chats** in **Settings → Plugins → Artifacts**.

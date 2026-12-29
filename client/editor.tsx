@@ -19,7 +19,7 @@ import { DispatchFailure, newKey } from "../shared/new-artifact";
 
 // Keep the browser implementation out of the native module graph at runtime.
 const web: {
-  Canvas: ComponentType<CanvasProps & { files: PickerProps }>;
+  Canvas: ComponentType<CanvasProps>;
   WebPicker: ComponentType<PickerProps>;
   Poster: ComponentType<{ address: PosterRef; height: number; children?: React.ReactNode }>;
 } | null = Platform.OS === "web" ? require("./canvas.web") : null;
@@ -348,7 +348,6 @@ export function Editor({
           hostId={host.id}
           key={key}
           picker={picker}
-          files={filePicker}
           status={status}
           initial={initial}
           remember={remember}

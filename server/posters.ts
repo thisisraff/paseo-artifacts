@@ -77,7 +77,7 @@ export async function loadPoster(root: string, key: string, board: string, expec
   if (expected && sourceRevision(source) !== expected) throw new ChangedDesign();
   const workspace = sourceRevision(await realpath(root));
   return app
-    ? appPoster(workspace, key, board, source)
+    ? appPoster(workspace, key, board, source, () => readState(path))
     : cachedPoster(workspace, key, board, source, () => readState(path));
 }
 // One file holds the latest still, then the ones before it. An App's can also name the
@@ -112,13 +112,22 @@ export async function cachedPoster(
   }
 }
 // An App keeps its last good still while a newer version is broken or hasn't run yet.
-export async function appPoster(workspace: string, key: string, board: string, source: string): Promise<Poster | null> {
+export async function appPoster(
+  workspace: string,
+  key: string,
+  board: string,
+  source: string,
+  state?: () => Promise<string | null>,
+): Promise<Poster | null> {
   try {
     const hash = sourceRevision(source);
     const dir = await posterDirectory(workspace, false);
     const { crashed, entries } = await stills(dir, sourceRevision(JSON.stringify([key, board])) + ".json");
-    const { revision: _revision, state: _state, ...data } = entries.find((entry) => entry.revision === hash) ?? entries[0];
-    return { ...validate(data), ...(crashed === hash || (await checkApp(source)).problem ? { needsFix: true } : {}) };
+    const { revision: _revision, state: taken, ...data } = entries.find((entry) => entry.revision === hash) ?? entries[0];
+    if (crashed === hash || (await checkApp(source)).problem) return { ...validate(data), needsFix: true };
+    // Only an App that uses useBoardData names the saved data its still shows.
+    if (state && taken && taken !== dataRevision(await state())) return null;
+    return validate(data);
   } catch {
     return null;
   }

@@ -1,5 +1,5 @@
 // Runs Apps in the studio of a disposable Paseo, in a headless browser.
-// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs|freezes|pins]
+// node --import tsx --import ./tests/bytes.mjs scripts/qa-app.mjs [studio|errors|tabs|freezes|pins|data]
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -131,6 +131,42 @@ export default function App() {
   );
 }
 `;
+const packing = `import { useState } from "react";
+import { useBoardData } from "artifacts";
+type Item = { text: string; done: boolean };
+export default function App() {
+  const [items, setItems, status] = useBoardData<Item[]>("items", []);
+  const [text, setText] = useState("");
+  return (
+    <main data-art-id="app" className="min-h-screen bg-stone-50 p-6 text-stone-900">
+      <h1 data-art-id="title" className="text-2xl font-semibold">Packing list</h1>
+      {status.message && <p role="alert" className="my-3 rounded bg-amber-100 p-3">{status.message}</p>}
+      <form className="my-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); setItems((all) => [...all, { text, done: false }]); setText(""); }}>
+        <input data-art-id="new" aria-label="New item" className="h-10 flex-1 rounded border px-3" value={text} onChange={(e) => setText(e.target.value)} />
+        <button data-art-id="add" className="h-10 rounded bg-teal-700 px-4 text-white">Add</button>
+      </form>
+      {items.map((item, i) => (
+        <label key={i} data-art-id={"item-" + i} className="flex items-center gap-3 border-b py-2.5">
+          <input type="checkbox" checked={item.done} onChange={() => setItems((all) => all.map((x, j) => (j === i ? { ...x, done: !x.done } : x)))} />
+          {item.text}
+        </label>
+      ))}
+      <p data-art-id="count" className="mt-4">{items.filter((x) => x.done).length} of {items.length} packed</p>
+    </main>
+  );
+}
+`;
+const scores = `import { useBoardData } from "artifacts";
+export default function App() {
+  const [scores, setScores] = useBoardData<number[]>("scores", []);
+  return (
+    <main data-art-id="app" style={{ padding: 24 }}>
+      <h1 data-art-id="title">{scores.map(String).length} scores</h1>
+      <button data-art-id="add" onClick={() => setScores((all) => [...all, 7])}>Add score</button>
+    </main>
+  );
+}
+`;
 const loop = `export default function App() { let i = 0; while (true) { i++; } return <p>{i}</p>; }
 `;
 
@@ -158,6 +194,10 @@ const part = process.argv[2];
 let group = "";
 const check = (name, run) => (!part || !group || part === group) && every(name, run);
 const button = (name) => page.getByRole("button", { name, exact: true });
+const act = async (name) => {
+  await button("Artifact actions").click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
 // An App runs one frame deeper, in the shell that stops it from leaving.
 const frame = page.frameLocator('iframe[data-testid="interactive-preview"]').frameLocator("iframe");
 // A locator inside two frames throws when the App restarts under it, so look again instead.
@@ -242,6 +282,8 @@ try {
     parent.parent.postMessage({ type: "app-exit" }, "*");
     parent.parent.postMessage({ type: "app-pick", element: "title", u: 0, v: 0, seen: "Forged" }, "*");
   }, 50);`));
+  await save("Packing app", packing);
+  await save("Score app", scores);
   await save("Click loop app", freezer("onClick={() => { while (true); }}"));
   await save("Styled app", `export default function App() {
   return <main data-art-id="app"><link rel="stylesheet" precedence="default" href="http://127.0.0.1:${listener.address().port}/font.css" /><h1 data-art-id="title">Drawn anyway</h1></main>;
@@ -283,7 +325,7 @@ try {
     await frame.getByRole("button", { name: "Weekend only" }).click();
     await frame.getByRole("button", { name: "Show all days" }).waitFor();
     await until("the filtered chart", async () => (await frame.locator(".recharts-xAxis-tick-labels text").allTextContents()).join() === "Sat,Sun");
-    assert.equal(await page.getByRole("button", { name: "Zoom in" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^Zoom, / }).count(), 0);
     const [app, tab] = await Promise.all([page.getByTestId("interactive-preview").boundingBox(), page.locator(".artifacts-app").boundingBox()]);
     assert.ok(Math.abs(app.width - tab.width) < 2 && app.height > tab.height - 90, JSON.stringify([app, tab]));
     await page.waitForTimeout(1200);
@@ -291,17 +333,17 @@ try {
     return `${Math.round(app.width)}×${Math.round(app.height)} in a tab of ${Math.round(tab.width)}×${Math.round(tab.height)}, and its filter works`;
   });
   await check("Code is read-only, and the App keeps running behind it", async () => {
-    await page.getByRole("radio", { name: "Code" }).click();
+    await act("Show code");
     assert.ok((await page.getByLabel("App code, read only").innerText()).includes("function App()"));
     const font = await page.getByLabel("App code, read only").locator("span").first().evaluate((el) => getComputedStyle(el).fontFamily);
     assert.match(font, /monospace/);
     await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
-    await button("Copy code").click();
+    await act("Copy code");
     await page.getByText("Copied", { exact: true }).waitFor();
     const copied = await page.evaluate(() => window.copied);
     if (copied) assert.equal(copied, chart);
     await shot("code");
-    await page.getByRole("radio", { name: "Preview" }).click();
+    await button("Back to App").click();
     await frame.getByRole("button", { name: "Show all days" }).waitFor();
     return "the filter was still on after coming back";
   });
@@ -333,14 +375,14 @@ try {
     await frame.getByRole("button", { name: /Count/ }).click();
     await see("Count 1");
     const click = (await alert.innerText()).replace(/\s+/g, " ");
-    await button("Restart").click();
+    await act("Restart");
     await alert.waitFor({ state: "detached" });
     await frame.getByRole("button", { name: "Reject" }).click();
     await alert.getByText("The save was refused").waitFor();
     return click;
   });
   await check("a crash dims the App and explains itself", async () => {
-    await button("Restart").click();
+    await act("Restart");
     // The still is taken shortly after the App starts.
     await page.waitForTimeout(1500);
     await frame.getByRole("button", { name: "Crash" }).click();
@@ -351,7 +393,7 @@ try {
     await button("Details").click();
     await page.getByLabel("Error details").waitFor();
     await shot("crash");
-    assert.equal(await button("Restart").count(), 1, "one Restart, in the toolbar");
+    assert.equal(await button("Restart").count(), 1, "Restart is beside the error");
     return (await alert.innerText()).replace(/\s+/g, " ");
   });
   await check("its Library card and Quick look keep the last good still, marked", async () => {
@@ -370,7 +412,7 @@ try {
   });
   await check("running again without a crash clears the mark", async () => {
     await open("Budget app");
-    await button("Restart").click();
+    await act("Restart");
     await alert.waitFor({ state: "detached" });
     await see("Lisbon budget");
     await page.waitForTimeout(1500);
@@ -407,9 +449,9 @@ try {
     await page.getByText(/Showing the last working version, saved/).waitFor();
     await see("Count 1");
     await shot("compile");
-    await page.getByRole("radio", { name: "Code" }).click();
+    await act("Show code");
     await shot("compile-code");
-    await page.getByRole("radio", { name: "Preview" }).click();
+    await button("Back to App").click();
     const text = (await alert.innerText()).replace(/\s+/g, " ");
     await writeFile(saved["Budget app"].file, good);
     await alert.waitFor({ state: "detached" });
@@ -466,18 +508,27 @@ try {
     await note.waitFor({ state: "detached" });
     return Object.keys(blank).join(", ");
   });
-  await check("arrow keys switch Preview and Code", async () => {
+  await check("the actions menu works by keyboard and gives the focus back", async () => {
     await open("Broken app");
     await alert.waitFor();
-    await page.getByRole("radio", { name: "Preview" }).focus();
-    for (const [key, name] of [["ArrowRight", "Code"], ["ArrowLeft", "Preview"], ["ArrowDown", "Code"], ["ArrowDown", "Preview"]]) {
-      await page.keyboard.press(key);
-      assert.deepEqual(await page.evaluate(() => [document.activeElement.innerText, document.activeElement.ariaChecked]), [name, "true"], key);
-    }
-    return "focus follows, and one Tab stop holds both";
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+    await button("Artifact actions").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menu", { name: "Artifact actions" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await focused(), "Artifact actions");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("App code, read only").waitFor();
+    assert.equal(await focused(), "Artifact actions");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("App code, read only").waitFor({ state: "detached" });
+    return "Escape closes it, and Enter shows the code and the App again";
   });
   await check("every control is reachable by keyboard", async () => {
-    await page.getByRole("radio", { name: "Preview" }).focus();
+    await button("Artifact actions").focus();
+    await page.keyboard.press("Shift+Tab");
     const names = [];
     for (let i = 0; i < 12; i++) {
       names.push(await page.evaluate(() => {
@@ -486,7 +537,7 @@ try {
       }));
       await page.keyboard.press("Tab");
     }
-    for (const name of ["Preview", "Restart", "Details", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
+    for (const name of ["Artifact actions", "Details", "Restart", "Fix with agent"]) assert.ok(names.includes(name), `${name} in ${names}`);
     return names.filter(Boolean).join(", ");
   });
   group = "tabs";
@@ -498,6 +549,8 @@ try {
     await page.goto(url);
     loads++;
     const input = page.getByRole("textbox", { name: /message/i }).or(page.getByPlaceholder(/message/i)).first();
+    // Paseo 0.23 made this an editable block.
+    const typed = () => input.evaluate((el) => (el.value ?? el.innerText).trim());
     // Its status dot animates, so the tab never counts as still.
     const chat = () => until("the chat's input", async () => {
       const box = await page.getByTestId(/^workspace-tab-agent_/).getByText("Ferry chat").first().boundingBox();
@@ -512,7 +565,7 @@ try {
     await button("Fix with agent").click();
     await button("Attached · press Send").waitFor();
     await page.getByText("Error on line 3", { exact: true }).first().waitFor();
-    assert.equal(await input.inputValue(), "Half a thought");
+    assert.equal(await typed(), "Half a thought");
     await shot("attached");
     await page.getByRole("button", { name: /^remove/i }).first().click();
     await button("Fix with agent").waitFor();
@@ -521,7 +574,7 @@ try {
     await button("Fix with agent").click();
     const reason = page.locator(".artifacts-app").getByText("Couldn’t attach to the chat.");
     await reason.waitFor();
-    assert.equal(await input.inputValue(), "Half a thought");
+    assert.equal(await typed(), "Half a thought");
     assert.equal(await page.getByText("Error on line 3", { exact: true }).count(), 0);
     await shot("attach-failed");
     return (await reason.innerText()).replace(/\s+/g, " ");
@@ -592,7 +645,7 @@ try {
     await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
     assert.ok(await button("Fix with agent").isVisible());
     await shot("froze");
-    await button("Restart").click();
+    await act("Restart");
     await see("Still fine", 25000);
     await alert.waitFor({ state: "detached" });
     return "banner over the last still, and Restart runs it again";
@@ -606,7 +659,7 @@ try {
     await page.getByLabel("Last working version").getByTestId("artifact-snapshot").waitFor();
     assert.ok(await button("Fix with agent").isVisible());
     assert.equal(hits, 0);
-    await button("Restart").click();
+    await act("Restart");
     await see("Still fine");
     return "banner over the last still, and Restart runs it again";
   });
@@ -778,11 +831,11 @@ try {
   });
   await check("a half-written pin and all controls survive a narrow panel and another tab", async () => {
     await page.setViewportSize({ width: 420, height: 800 });
-    await button("Restart").click();
+    await act("Restart");
     await comment.click();
     await block("kpi-sales").click({ timeout: 5000 });
     await page.getByLabel("Pin comment").fill("Half a thought");
-    for (const name of ["Comment", "Pins, 2", "Restart", "Ask · 2"]) {
+    for (const name of ["Comment", "Pins, 2", "Artifact actions", "Ask · 2"]) {
       const box = await button(name).boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= 420, `${name} at ${JSON.stringify(box)}`);
     }
@@ -877,6 +930,142 @@ try {
     await other.close();
     return "a tap and Tab with Enter pinned, the App counted nothing, and both ways led to the pin";
   });
+  const askedElsewhere = dataSent;
+  group = "data";
+  const packed = (text) => frame.getByText(text, { exact: true }).waitFor();
+  const item = (name) => frame.getByLabel(name, { exact: true });
+  // What a still shows, wherever it is drawn.
+  const pictured = (text) => until(`a picture with "${text}"`, async () =>
+    (await Promise.all(page.frames().map((f) => f.content().catch(() => "")))).some((html) => html.includes(text)), 10000);
+  await check("a to-do App keeps its items across Restart, closing and a page reload", async () => {
+    await open("Packing app");
+    await packed("0 of 0 packed");
+    for (const name of ["Passport", "Towel", "Charger"]) {
+      await frame.getByLabel("New item").fill(name);
+      await page.keyboard.press("Enter");
+    }
+    await item("Towel").check();
+    await packed("1 of 3 packed");
+    await act("Restart");
+    await packed("1 of 3 packed");
+    assert.deepEqual([await item("Towel").isChecked(), await item("Passport").isChecked()], [true, false]);
+    // Closed right after a change, which still has to arrive.
+    await item("Passport").check();
+    await library();
+    await open("Ferry app");
+    await frame.getByText("Ferry bookings").waitFor();
+    await open("Packing app");
+    await packed("2 of 3 packed");
+    await page.goto(url);
+    loads++;
+    await open("Packing app");
+    await packed("2 of 3 packed");
+    await shot("data-kept");
+    return "3 items and 2 ticks each time";
+  });
+  await check("the items survive a plugin reload", async () => {
+    await host.cli("plugin", "reload", "paseo-artifacts");
+    await page.goto(url);
+    loads++;
+    await open("Packing app");
+    await packed("2 of 3 packed");
+    await item("Charger").check();
+    await packed("3 of 3 packed");
+    const { data } = JSON.parse(await readFile(join(studio, "artifacts/designs", saved["Packing app"].key, "state.json"), "utf8"));
+    assert.deepEqual(data.items.map((x) => x.done), [true, true, true]);
+    assert.ok(await button("Undo").or(button("Undo revision")).isDisabled(), "saved data went into history");
+    return "and it still saves, outside the history";
+  });
+  await check("the Library picture shows the saved items", async () => {
+    await page.waitForTimeout(1800);
+    await library();
+    await page.getByRole("button", { name: /^App Packing app/ }).first().getByTestId("artifact-snapshot").waitFor();
+    await pictured("3 of 3 packed");
+    await shot("data-library");
+    return "3 of 3 packed";
+  });
+  await check("Loading saved data… shows until a slow read answers", async () => {
+    const other = await page.context().browser().newPage({ viewport: { width: 1280, height: 900 } });
+    other.setDefaultTimeout(10000);
+    let held = [];
+    await other.routeWebSocket(() => true, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (held && String(message).includes("artifacts.board.data")) held.push(() => server.send(message));
+        else server.send(message);
+      });
+    });
+    await other.goto(url);
+    await allow(other, 1);
+    await other.getByRole("button", { name: "Artifacts", exact: true }).first().click();
+    await other.getByRole("button", { name: /^App Packing app/ }).first().click();
+    const note = other.getByText("Loading saved data…", { exact: true });
+    await note.waitFor();
+    for (const colorScheme of ["dark", "light"]) {
+      await other.emulateMedia({ colorScheme });
+      await other.screenshot({ path: `${shots}/data-loading-${colorScheme}.png` });
+    }
+    for (const send of held) send();
+    held = undefined;
+    await other.frameLocator('iframe[data-testid="interactive-preview"]').frameLocator("iframe").getByText("3 of 3 packed", { exact: true }).waitFor();
+    await note.waitFor({ state: "detached" });
+    await other.close();
+    return "over the empty App, and gone once its items are there";
+  });
+  await check("Clear saved data opens an App that old data crashes", async () => {
+    const file = join(studio, "artifacts/designs", saved["Score app"].key, "state.json");
+    const old = '{"version":1,"data":{\n"scores":{"first":7}\n}}\n';
+    await writeFile(file, old);
+    await open("Score app");
+    await alert.getByText("The App stopped with an error").waitFor();
+    await button("Restart").click();
+    await alert.waitFor({ state: "detached" });
+    await alert.getByText("The App stopped with an error").waitFor();
+    const ask = page.getByRole("dialog", { name: "Clear saved data?" });
+    await page.setViewportSize({ width: 420, height: 800 });
+    await page.waitForTimeout(400);
+    const { scroll, client } = await page.locator(".artifacts-app-bar").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    assert.ok(scroll <= client, `the toolbar needs ${scroll} of ${client}`);
+    await act("Clear saved data…");
+    await ask.waitFor();
+    await shot("data-clear-compact");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await shot("data-clear");
+    await page.keyboard.press("Escape");
+    await ask.waitFor({ state: "detached" });
+    await act("Clear saved data…");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await readFile(file, "utf8"), old);
+    await act("Clear saved data…");
+    await ask.getByRole("button", { name: "Clear saved data", exact: true }).click();
+    await frame.getByText("0 scores").waitFor();
+    await alert.waitFor({ state: "detached" });
+    await ask.waitFor({ state: "detached" });
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    await frame.getByRole("button", { name: "Add score" }).click();
+    await frame.getByText("1 scores").waitFor();
+    await until("the new score", async () => (await readFile(file, "utf8").catch(() => "")).includes("[7]"));
+    return "Escape and Cancel keep it, Clear starts the App empty, and it saves again";
+  });
+  await check("Continue in… takes the items along, and Delete removes them", async () => {
+    await library();
+    await button("Manage Packing app Studio / Studio").or(page.getByRole("button", { name: /^Manage Packing app/ })).first().click();
+    await button("Continue in…").click();
+    await page.getByRole("button", { name: /Second$/ }).last().click();
+    await packed("3 of 3 packed");
+    await frame.getByLabel("New item").fill("Copy only");
+    await page.keyboard.press("Enter");
+    await packed("3 of 4 packed");
+    await library();
+    await page.getByRole("button", { name: /^Manage Packing app Studio/ }).click();
+    await button("Delete…").click();
+    await button("Delete").click();
+    const dir = (root) => join(root, "artifacts/designs", saved["Packing app"].key, "state.json");
+    await until("the data to be deleted", () => readFile(dir(studio)).then(() => false, (e) => e.code === "ENOENT"));
+    const copy = JSON.parse(await readFile(dir(second), "utf8"));
+    assert.equal(copy.data.items.length, 4);
+    return "the copy kept its own 4 items";
+  });
   group = "";
   await check("one RPC carries the runtime for every App", async () => {
     assert.equal(runtimes, loads);
@@ -885,8 +1074,8 @@ try {
   await check("an App saves its stills without asking for saved data", async () => {
     // Nearly every App in the errors part is broken, so it may send none.
     assert.ok(stillsSent > 0 || part === "errors", "no still was sent");
-    assert.equal(dataSent, 0);
-    return `${stillsSent} stills sent, 0 requests for saved data`;
+    assert.equal(askedElsewhere, 0);
+    return `${stillsSent} stills sent, 0 requests for saved data outside the data part`;
   });
   finish();
 } finally {

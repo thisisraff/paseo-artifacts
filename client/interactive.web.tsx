@@ -9,6 +9,7 @@ import {
 } from "react";
 import { HtmlFrame, Icon, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { appSignal } from "../shared/app-error";
+import { readsData } from "./board-data";
 import { dataBridge, useLiveBoard } from "./live-board.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 
@@ -21,6 +22,7 @@ import {
   phaseAfterCheck,
   startupMessage,
 } from "./frame";
+import { hint } from "./popover.web";
 import type { CanvasProps, Page, PosterRef } from "./canvas-types";
 
 const closed = { resourceDomains: [], connectDomains: [] };
@@ -39,7 +41,7 @@ type PreviewProps = {
   theme: Theme;
   exit?: () => void;
   // An App reports its own start and errors, and an error in a click handler doesn't end the run.
-  app?: { connect?: (send: (message: unknown) => void) => void; message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
+  app?: { remembers: boolean; connect?: (send: (message: unknown) => void) => void; message: (data: unknown) => void; script: (message: string) => void; hung: () => void };
 };
 export type Phase =
   | "checking"
@@ -290,8 +292,7 @@ export function Running({
   const c = theme.colors;
   const [exitKey] = useState(() => (exit ? crypto.randomUUID() : undefined));
   const open = useLiveBoard(address);
-  // The HTML only says whether a page uses boardData, which an App can’t.
-  const [live] = useState(() => open(app ? { ...page, html: "" } : page));
+  const [live] = useState(() => open(page, app?.remembers));
   const frame = useRef<HtmlFrameHandle>(null);
   const html = useImages(page.html!);
   // The start limit is for the page itself, so it runs from when its pictures are here.
@@ -348,6 +349,19 @@ export function Running({
     ask();
     return () => clearTimeout(timer);
   }, [watched, send]);
+  // An App looks empty until its saved data is here. Usually that's too short to mention.
+  const reads = useRef(0);
+  const [reading, setReading] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!reading) return setSlow(false);
+    const timer = setTimeout(() => setSlow(true), 400);
+    return () => clearTimeout(timer);
+  }, [reading]);
+  const read = (step: 1 | -1) => {
+    reads.current += step;
+    if (mounted.current) setReading(reads.current > 0);
+  };
   const run = () =>
     set((current) =>
       current !== "starting"
@@ -373,12 +387,15 @@ export function Running({
           Starting preview…
         </div>
       )}
+      {slow && (
+        <div role="status" style={{ ...hint(c), top: 10 }}>Loading saved data…</div>
+      )}
       {phase === "stopping" && <div style={{ position: "absolute", inset: 0, zIndex: 1 }} />}
 
       {html !== undefined && <HtmlFrame
         ref={frame}
         testID="interactive-preview"
-        html={contained(interactiveDocument((app ? "" : dataBridge) + html, live.instance, exitKey))}
+        html={contained(interactiveDocument((app && !app.remembers ? "" : dataBridge) + html, live.instance, exitKey))}
         onMessage={(message) => {
           if (mounted.current && exitKey && message === exitKey) return exit?.();
           if (!mounted.current) return;
@@ -389,7 +406,12 @@ export function Running({
             app.message(message);
             if (drewNothing(message)) return;
           }
-          live.receive(message, phase === "running" || phase === "stopping", send);
+          const waits = !!app && readsData(message);
+          if (waits) read(1);
+          live.receive(message, phase === "running" || phase === "stopping", (reply) => {
+            if (waits) read(-1);
+            send(reply);
+          });
         }}
         csp={closed}
         fill

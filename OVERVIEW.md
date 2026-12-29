@@ -5,7 +5,7 @@ Artifacts lets you open, edit and revise designs, small working apps, Markdown d
 Ask for a design, document, spreadsheet or deck in a workspace chat, or describe what you want in **New artifact**. Your agent creates the files in that workspace. You can edit them yourself, or select a part and choose **Ask** to attach it to your chat with a request. Nothing is sent until you send the message. You can undo and redo each revision.
 
 - **Designs:** compare screens, run interactive prototypes and pin feedback to an element.
-- **Apps:** run a small tool such as a calculator or dashboard, and comment on its parts. Choose **App** in **New artifact**.
+- **Apps:** run a small tool such as a calculator or tracker that keeps what you enter, and comment on its parts. Choose **App** in **New artifact**.
 - **Documents:** edit Markdown, show Mermaid diagrams as pictures and export to Word.
 - **Slides:** review slides and speaker notes, present the deck and export to PowerPoint.
 - **Spreadsheets (beta):** edit cells and formulas, import CSV or Excel files and export to Excel.

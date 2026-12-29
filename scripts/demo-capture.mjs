@@ -91,12 +91,13 @@ export async function captureDemo(url) {
     if (await button("Maximize pane").last().isVisible()) await button("Maximize pane").last().click();
 
     await choose("Crew guide");
-    await button("Source").waitFor();
+    await text("Before the first train").waitFor();
     await pair("document");
     await page.setViewportSize(compact);
     await pair("document");
     await page.setViewportSize(wide);
-    await button("Source").click();
+    await button("Artifact actions").click();
+    await page.getByRole("menuitem", { name: "Edit source", exact: true }).click();
     await page.getByLabel("Markdown source").waitFor();
     await pair("source");
     await choose("Ticket sales");

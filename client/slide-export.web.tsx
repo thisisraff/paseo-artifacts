@@ -79,7 +79,8 @@ function MissingStill({
   );
 }
 
-export function DeckExport({
+// The menu item that exports, and what to say about it.
+export function useDeckExport({
   studio,
   button,
   busy,
@@ -187,17 +188,15 @@ export function DeckExport({
   const unavailable = busy || draft || !!progress;
   const notice =
     progress || (draft ? "Save or discard all speaker notes before exporting." : current?.message);
-  return (
-    <>
-      <button
-        title="Export PowerPoint (.pptx)"
-        style={unavailable ? { ...button, color: c.foregroundMuted, cursor: "default" } : button}
-        disabled={unavailable}
-        onClick={run}
-      >
-        {current?.failed ? "Retry export" : "Export"}
-      </button>
-      {notice && (
+  return {
+    item: {
+      key: "export",
+      label: "Export to PowerPoint",
+      icon: "Download",
+      disabled: unavailable,
+      press: () => void run(),
+    },
+    notice: notice && (
         <div
           role={current?.failed ? "alert" : "status"}
           style={{ flexBasis: "100%", overflowWrap: "anywhere", fontSize: 12, color: c.foreground }}
@@ -213,13 +212,17 @@ export function DeckExport({
           ) : (
             notice
           )}
+          {!progress && !draft && current?.failed && (
+            <button style={{ ...button, marginLeft: 8 }} disabled={busy} onClick={() => void run()}>
+              Retry export
+            </button>
+          )}
           {!progress && !draft && current?.file && (
             <button style={{ ...button, marginLeft: 8 }} onClick={() => copyPath.copy(current.file!)}>
               {copyPath.label}
             </button>
           )}
         </div>
-      )}
-    </>
-  );
+    ),
+  };
 }

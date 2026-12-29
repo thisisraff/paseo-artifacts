@@ -123,7 +123,7 @@ test("an HTML screen's own source field stays in the manifest and out of the stu
 const refusals: [string, string, RegExp][] = [
   ["a syntax error", "export default function App() {\n  const x = ;\n  return null;\n}", /line 2, column 13/],
   ["an error only the browser's parser sees", "export default function App() {\n  const a = 1;\n  const a = 2;\n  return null;\n}", /line 3.*already been declared/],
-  ["another package", 'import { useState } from "react";\nimport { scaleLinear } from "d3";\nexport default () => <p>{scaleLinear()}{useState(1)}</p>;', /line 2.*"d3".*only react and recharts/i],
+  ["another package", 'import { useState } from "react";\nimport { scaleLinear } from "d3";\nexport default () => <p>{scaleLinear()}{useState(1)}</p>;', /line 2.*"d3".*only react, recharts, and useBoardData from artifacts/i],
   ["a stylesheet", 'import "./app.css";\nexport default () => <p />;', /line 1.*"\.\/app\.css"/i],
   ["a dynamic import", 'export default () => <p onClick={() => import("lodash")} />;', /"lodash"/],
   ["a computed import", "const name = 'd3';\nconst d3 = require(name);\nexport default () => <p>{d3}</p>;", /line 2/i],

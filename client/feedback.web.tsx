@@ -739,7 +739,8 @@ export function useFeedback(
         tabIndex={-1}
         style={{
           ...ui.surface,
-          ...(pane.app ? { right: 8, top: 8 } : { left: 8, bottom: 52 }),
+          top: 8,
+          ...(pane.app ? { right: 8 } : { left: 8 }),
           width: Math.min(272, pane.width - 16),
           maxHeight: pane.height / 3,
           overflowY: "auto",
@@ -932,7 +933,7 @@ export function useFeedback(
           alignItems: "center",
           gap: 5,
           height: pane.compact ? 26 : 28,
-          padding: filled ? "0 10px" : "0 4px",
+          padding: filled ? "0 10px" : "0 7px",
           ...(attached && { color: c.accent, fontWeight: 600 }),
           ...(label === "Chat is working" && { color: c.foregroundMuted }),
           opacity: busy || pending ? 0.55 : 1,
@@ -954,10 +955,58 @@ export function useFeedback(
         disabled={!!pending}
         onClick={() => busy || void ask()}
       >
-        {bare && <Icon name="MessageCircle" size={16} color={c.foreground} />}
         {attached && pane.width >= 800 && <Icon name="Check" size={15} color={c.accent} />}
-        <span className={bare ? "artifacts-ask-label" : undefined}>{label}</span>
+        <span>{label}</span>
       </button>
     ),
   };
+}
+
+// Sits against Comment, which adds what this lists.
+export function PinsButton({
+  count,
+  open,
+  disabled,
+  colors: c,
+  onClick,
+}: {
+  count: number;
+  open: boolean;
+  disabled?: boolean;
+  colors: Colors;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      data-art-opener="list"
+      aria-label={"Pins, " + count}
+      title="All pins"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        display: "flex",
+        flex: "none",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 2,
+        height: 28,
+        minWidth: 24,
+        padding: "0 4px",
+        border: 0,
+        borderRadius: 7,
+        font: "inherit",
+        fontSize: 12,
+        fontWeight: 600,
+        color: c.foreground,
+        background: open ? c.surface2 : "transparent",
+        cursor: disabled ? "default" : "pointer",
+        opacity: disabled ? 0.45 : 1,
+      }}
+    >
+      {count > 0 && count}
+      <Icon name="ChevronDown" size={13} color={c.foregroundMuted} />
+    </button>
+  );
 }

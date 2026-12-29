@@ -17,6 +17,8 @@ const reasons = {
 export type Failure = Pick<AppError, "message" | "line" | "component" | "details"> & {
   board: string;
   sourceRevision: string;
+  // Rendering failed, which old saved data can cause on every open.
+  crashed?: boolean;
 };
 type Screen = {
   // "dim" is the App as the runtime left it. "still" is the last good picture, or an empty state.
@@ -89,7 +91,7 @@ export function appScreen({
         text: message + (where ? ` (${where})` : ""),
         details: (details ?? message) + quote(line),
       },
-      ...describe({ message, line, component, details }),
+      ...describe({ message, line, component, details, ...(crashed && { crashed }) }),
     };
   }
   if (stopped === "stopped")

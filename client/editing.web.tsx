@@ -11,7 +11,7 @@ import type { Edit } from "../shared/edit";
 import { resolveTarget, type ElementInfo } from "../shared/runtime-protocol";
 import type { CanvasProps } from "./canvas-types";
 import type { Editing } from "./workspace";
-import { useFeedback, type Pane } from "./feedback.web";
+import { PinsButton, useFeedback, type Pane } from "./feedback.web";
 import { elementLabel } from "./element-label";
 import { anchorAt, boardNotice, hitTest, type Placed, type View } from "./layout";
 import { close, firstOpen, type Open } from "./pins";
@@ -654,7 +654,7 @@ export function useEditing(
       )}
       <div
         role="toolbar"
-        aria-label="History, style and pins"
+        aria-label="History and style"
         style={{
           ...surface,
           left: 8,
@@ -683,43 +683,6 @@ export function useEditing(
             style={{ background: open?.kind === "style" ? c.surface2 : "transparent" }}
           />
         )}
-        <span style={{ width: 1, height: 16, margin: "0 3px", background: c.border }} />
-        <button
-          data-art-opener="list"
-          aria-label={"Pins, " + feedback.count}
-          aria-haspopup="dialog"
-          aria-expanded={open?.kind === "list"}
-          disabled={!!asking}
-          onClick={toggle("list")}
-          style={{
-            ...quiet,
-            height: 28,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "0 6px",
-            background: open?.kind === "list" ? c.surface2 : "transparent",
-          }}
-        >
-          <Icon name="MapPin" size={15} color={c.foreground} />
-          Pins
-          {feedback.count > 0 && (
-            <span
-              style={{
-                boxSizing: "border-box",
-                minWidth: 18,
-                height: 18,
-                padding: "0 5px",
-                borderRadius: 9,
-                background: c.accent,
-                color: c.accentForeground,
-                font: "700 11px/18px -apple-system, BlinkMacSystemFont, sans-serif",
-              }}
-            >
-              {feedback.count}
-            </span>
-          )}
-        </button>
         <span
           role="status"
           style={
@@ -743,6 +706,15 @@ export function useEditing(
     state,
     popups,
     ask: feedback.ask,
+    pins: (
+      <PinsButton
+        count={feedback.count}
+        open={open?.kind === "list"}
+        disabled={!!asking}
+        colors={c}
+        onClick={toggle("list")}
+      />
+    ),
     overlay: (
       <>
         {overlay}

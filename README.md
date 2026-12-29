@@ -47,7 +47,7 @@ To move a Git install to a later release, replace `<tag>` in `paseo plugin updat
 ## Create your first artifact
 
 1. Open **Artifacts** in the sidebar. If your Library is empty and Paseo has only one computer, the creation form opens automatically. Otherwise, choose **New artifact**.
-2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides**, **Spreadsheet** or **App** yourself. An App is something that works, such as a dashboard or a calculator.
+2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides**, **Spreadsheet** or **App** yourself. An App is something that works, such as a dashboard or a calculator. It can keep what you enter, such as a to-do list, in the workspace.
 3. Choose a **Project** and a **Workspace**. **New workspace** makes one in the project’s folder, named after your description. In an open workspace, **Chat** lets you start a new chat or use one you have.
 4. For a new chat, click **Choose agent** on first use, then pick a **Provider**. Paseo selects that provider’s default model, and you can change it. An open chat keeps its own agent. Then click **Create**.
 
@@ -62,15 +62,15 @@ Chats that were open before you installed or updated Artifacts get this the next
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |
-| **Apps** | Run a small tool such as a calculator or dashboard, comment on its parts and see its code. Create one in **New artifact**, not from an ordinary chat. |
+| **Apps** | Run a small tool such as a calculator or tracker that keeps what you enter, comment on its parts and see its code. Create one in **New artifact**, not from an ordinary chat. |
 | **Documents** | Edit plain Markdown, preview your draft and export a saved document to Word. Mermaid diagrams and SVG blocks show as pictures in both. |
 | **Slides** | Review individual slides and speaker notes, present the deck and export to PowerPoint. |
 | **Spreadsheets (beta)** | Edit cells and formulas, ask for changes and export to Excel. |
 
 ## Give feedback
 
-- **Design** — Choose the **Comment** tool (speech bubble), click an element and type your request in the card that opens. Choose **Add pin**, then **Ask**. The button shows how many pins it will attach. Click a pin’s marker to read or edit its comment, or open **Pins** to see them all.
-- **Document** — Select text in **Source** and choose **Ask**. With no selection, **Ask** includes the whole document.
+- **Design** — Choose the **Comment** tool (speech bubble), click an element and type your request in the card that opens. Choose **Add pin**, then **Ask**. The button shows how many pins it will attach. Click a pin’s marker to read or edit its comment, or open the list beside **Comment** to see them all.
+- **Document** — Select text and choose **Ask**. For repeated phrases, open **⋯ → Edit source** and select there. With no selection, **Ask** includes the whole document.
 - **Slides** — Click part of a slide, then choose **Ask**.
 - **Spreadsheet** — Select a cell and choose **Ask · A1**. The label shows the selected cell’s address.
 
@@ -78,7 +78,7 @@ If the workspace has several chats open, Artifacts may ask which one to use. Rev
 
 ## Export
 
-Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for spreadsheets). Artifacts saves the file beside the original under `artifacts/`. The confirmation shows the file’s path, with **Copy path** beside it.
+Save your changes, then open the **⋯** menu and choose **Export to Word**, **Export to PowerPoint** or **Export to Excel**. Artifacts saves the file beside the original under `artifacts/`. The confirmation shows the file’s path, with **Copy path** beside it.
 
 ## Screenshots
 
@@ -88,7 +88,7 @@ Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for s
 
 ![Launch plan deck with the demand slide’s title selected for Ask](docs/media/slides-1440-light.png)
 
-*Click part of a slide to ask your agent about it, with speaker notes below.*
+*Click part of a slide to ask your agent about it.*
 
 ![Ticket sales grid with the revenue formula selected](docs/media/spreadsheet-1440-light.png)
 
