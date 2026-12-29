@@ -20,7 +20,7 @@
 - **The tab shows what’s open** — The Artifacts tab takes the name of the artifact in it.
 - **The card in the chat** — It hides while the panel beside the chat shows the same artifact.
 - **Simpler toolbars** — Designs, documents, slides, spreadsheets and Apps have fewer buttons. Zoom is one menu, your pins open from the arrow beside **Comment**, and the **⋯** menu holds exporting, a document’s source, an App’s code, **Restart**, speaker notes and moving a slide. **Save** shows only while you have unsaved edits.
-- **Accent and spacing** — The button and its panel are gone for now. Designs you adjusted keep their look, and Undo still works. If you ask an agent for a new accent or spacing, that replaces the saved one.
+- **Accent and spacing** — The button and its panel are gone for now. Designs you adjusted keep their look, and Undo still works. If you ask an agent for a new accent or spacing, that replaces the saved one on every screen.
 - **Your edits are protected** — If you edit an artifact, the agent has to read your version of that part before it can replace it.
 - **Spreadsheets** — You and an agent can change different rows of a sheet at the same time, and both changes are kept.
 - **Artifact button** — The button above a chat’s message box is now hidden. To bring it back, turn on **Show the Artifact button in chats** in **Settings → Plugins → Artifacts**.

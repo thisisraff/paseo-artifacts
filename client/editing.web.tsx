@@ -462,7 +462,7 @@ export function useEditing(
                   ? info.x + ", " + info.y
                   : "Element unavailable"
                 : asking.action.kind === "controls"
-                  ? controls?.accent + " · " + controls?.spacing + " px"
+                  ? controls ? controls.accent + " · " + controls.spacing + " px" : "Not set"
                   : "History changed"}
           </div>
         )}

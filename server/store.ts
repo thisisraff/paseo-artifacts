@@ -6,7 +6,7 @@ import { variables } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
-import { manifestSchema, type Artboard, type Controls } from "../shared/design";
+import { manifestSchema, runs, type Artboard, type Controls } from "../shared/design";
 import { boardWarnings } from "./board-diagnostics";
 import { renderScreen } from "./render-screen";
 import type { z } from "zod";
@@ -122,6 +122,15 @@ export class InvalidChanges extends Error {
 export async function appProblems(source: string) {
   const { problem } = await checkApp(source);
   return problem ? [{ code: "app", problem, fix: "Correct the source and send it again." }] : imageProblems(source);
+}
+// Saved controls win over the CSS of every static page, and nothing else can change them. So when an
+// agent gives a controlled variable a new value, the saved one takes it too.
+function followStyle(controls: Controls | undefined, before: string | null | undefined, html: string, mode: Artboard["mode"]) {
+  if (!controls || !before || runs(mode)) return;
+  const was = variables(before);
+  const now = variables(html);
+  if (now.accent?.name === was.accent?.name && now.accent?.value !== was.accent?.value) controls.accent = now.accent.value!;
+  if (now.spacing?.name === was.spacing?.name && now.spacing?.value !== was.spacing?.value) controls.spacing = now.spacing.value!;
 }
 // Several changes to any screens in one save, based on the whole design's revision.
 // Every problem is collected first, so a refused call changes nothing.
@@ -245,6 +254,7 @@ export function reviseDesign(
       board.sourceRevision = sourceRevision(html);
       const before = files[board.file];
       if (deck && board.title && before && !retitled.has(id)) board.title = followHeading(board.title, before, html);
+      followStyle(design.controls, before, html, board.mode);
       patch[board.file] = html;
     }
     if (Object.keys(patch).length) problems.push(...(await pixelProblems(pagesOf(boards, { ...files, ...patch }))));
@@ -479,15 +489,7 @@ export function publish(
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
     if ((initial || rename) && title) design.title = title;
     if (initial && controls) design.controls = controls;
-    // Saved controls win over the page's CSS, so a variable the agent changed has to change there too.
-    else if (design.controls && previous && !app) {
-      const was = variables(files[previous.file] ?? "");
-      const now = variables(html);
-      const changed = (key: "accent" | "spacing") =>
-        was[key] && now[key] && was[key].name === now[key].name && was[key].value !== now[key].value;
-      if (changed("accent")) design.controls.accent = now.accent.value!;
-      if (changed("spacing")) design.controls.spacing = now.spacing.value!;
-    }
+    else if (previous) followStyle(design.controls, files[previous.file], html, mode);
     const revision = await save(
       root,
       project,

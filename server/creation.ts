@@ -49,7 +49,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { editDesign } from "../shared/edit";
-import { guidance as formatGuidance, remembering, slideGuide, targetGuide, tellRemoved } from "./guidance";
+import { guidance as formatGuidance, remembering, savedStyle, slideGuide, targetGuide, tellRemoved } from "./guidance";
 import { renderScreen } from "./render-screen";
 import { controlsSchema, slugSchema, screenSchema } from "../shared/design";
 import {
@@ -883,7 +883,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
               ...design,
               ...deck,
               screens: boards.map((b) => ({ id: b.id, title: b.title })),
-              controls,
+              ...savedStyle(controls),
             }),
           };
         }
@@ -937,7 +937,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         if (summary) return { text: JSON.stringify(info) };
         await saw(page);
         // Keep the verified identity and revision authoritative over loose manifest fields.
-        return { text: JSON.stringify({ ...board, ...info, controls }) };
+        return { text: JSON.stringify({ ...board, ...info, ...savedStyle(controls) }) };
       } catch (error) {
         const text =
           error instanceof BoardValidationError || error instanceof NewerArtifacts || error instanceof StaleAsk

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { controlsSchema, screenSchema, slugSchema } from "../shared/design";
+import { controlsSchema, runs, screenSchema, slugSchema } from "../shared/design";
 import { displayFormat, formatKeys, opensApp, type Format, type StoredFormat } from "../shared/library";
 import { notesLimit, sizeError, slideLimit, slideSize } from "../shared/slides";
 import { cellInput, columnName, parseCell, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
@@ -8,7 +8,7 @@ import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
 import { boardWarnings } from "./board-diagnostics";
 import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
 import { ChangedDesign, sourceRevision } from "./files";
-import { addApp, chatApp, guidance, remembering, revisionGuide, slideGuide } from "./guidance";
+import { addApp, chatApp, guidance, remembering, revisionGuide, savedStyle, slideGuide } from "./guidance";
 import { imageProblems, importName, pixelProblems } from "./images";
 import type { Need, Parts, Saw } from "./seen";
 import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
@@ -211,7 +211,7 @@ const design: Adapter = {
       if (input.element || input.find) throw reject("missing-field", "This read names no screen.", "Pass screen with element or find.");
       const shown = saved.slice((input.start ?? 1) - 1, input.end);
       const result = {
-        title, revision, controls, ...(planned && { unfinished: { saved: saved.length, planned } }),
+        title, revision, ...savedStyle(controls), ...(planned && { unfinished: { saved: saved.length, planned } }),
         ...(shown.length < saved.length && { order: saved.map(({ id }) => id) }),
         screens: shown.map((board) => {
           const { id, title, width, height, mode, group, notes, error } = board;
@@ -235,7 +235,7 @@ const design: Adapter = {
     const app = board.mode === "component";
     const html = textOf(board);
     if (!html) throw reject("unreadable-screen", board.error ?? "This screen can’t be read.", "Tell the user. Don’t repair the file directly.", { screen: id });
-    const part = { title, revision, screen: id };
+    const part = { title, revision, screen: id, ...(!runs(board.mode) && savedStyle(controls)) };
     if (app && input.element) throw reject("app-source", "An App has no HTML elements.", "Read it whole or with find.", { screen: id });
     if (input.element) {
       const { startOffset, endOffset } = elementRange(html, input.element);

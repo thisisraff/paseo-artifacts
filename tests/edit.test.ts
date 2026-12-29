@@ -228,6 +228,16 @@ test("an agent's new value for a controlled variable replaces the saved one, and
   assert.deepEqual((await view()).controls, { accent: "#00aa55", spacing: 30 });
   await store.edit(root, key, (await view()).revision, { kind: "undo" });
   assert.deepEqual((await view()).controls, saved);
+  // The tool of ordinary chats saves another way.
+  const revise = async (changes: store.DesignChange[], batch: string) =>
+    store.reviseDesign(root, key, root, (await view()).revision, changes, { batch });
+  await revise([{ op: "replace", screen: "first", find: "--spacing:12px", replace: "--spacing:0px" }], "four");
+  assert.deepEqual((await view()).controls, { accent: "#aa0000", spacing: 0 });
+  // Saved controls never reach a screen that runs scripts, so its CSS doesn't change them.
+  const { controls } = await view();
+  await revise([{ op: "screen", id: "live", title: "Live", mode: "interactive", html: page }], "five");
+  await revise([{ op: "replace", screen: "live", find: "#112233", replace: "#00ff00" }], "six");
+  assert.deepEqual((await view()).controls, controls);
 });
 test("text draft is based on its own HTML and survives a different board's revision", async (t) => {
   const { root, key, view, file } = await setup(t);
