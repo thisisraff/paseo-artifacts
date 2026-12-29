@@ -51,7 +51,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { editDesign } from "../shared/edit";
 import { guidance as formatGuidance, remembering, savedStyle, slideGuide, targetGuide, tellRemoved } from "./guidance";
 import { renderScreen } from "./render-screen";
-import { controlsSchema, slugSchema, screenSchema } from "../shared/design";
+import { controlsSchema, runs, slugSchema, screenSchema } from "../shared/design";
 import {
   defineAgentTool,
   type AgentToolContext,
@@ -915,6 +915,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
             ? `This App’s file is empty, so there is nothing to patch. Render the whole App with ${toolName}, this screen ID and sourceRevision as baseRevision.`
             : canRender ? "Use paseo_artifacts_patch for edits." : sizeAdvice,
           ...(problem ? { problem } : {}),
+          ...(runs(board.mode) ? {} : savedStyle(controls)),
         };
         const page = { part: "screen " + id, content };
         if (app !== undefined && element)
@@ -937,7 +938,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         if (summary) return { text: JSON.stringify(info) };
         await saw(page);
         // Keep the verified identity and revision authoritative over loose manifest fields.
-        return { text: JSON.stringify({ ...board, ...info, ...savedStyle(controls) }) };
+        return { text: JSON.stringify({ ...board, ...info }) };
       } catch (error) {
         const text =
           error instanceof BoardValidationError || error instanceof NewerArtifacts || error instanceof StaleAsk

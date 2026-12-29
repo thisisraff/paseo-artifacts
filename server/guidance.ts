@@ -20,7 +20,7 @@ const appGuide =
 export const savedStyle = (controls: Controls | null | undefined) =>
   controls ? {
     controls,
-    controlsNote: "On every static screen these saved values replace --accent and --spacing, or the closest named variables. To change one, set that variable to a six-digit hex color or to 0px to 96px. The saved value follows on all static screens. For one screen only, use a value without the variable.",
+    controlsNote: "On every static screen these saved values replace --accent and --spacing, or the closest named variables. To change one, set that variable to a six-digit hex color or to 0px to 96px. The saved value follows on all static screens. For one screen only, or if the variable already has the value you want, write the value without the variable.",
   } : {};
 const appCraft = `Make it work, not just look right: every control does something, and totals are computed from the data. The App opens in a panel about 480px wide and can grow to a full window, so stack cards by default and add columns at sm: and lg:. Numbers must fit their card. Use one accent on neutrals, 4.5:1 text contrast, 16px body text, labelled axes and controls of at least 40px. Put the most useful number or control first. Use specific plausible content.`;
 

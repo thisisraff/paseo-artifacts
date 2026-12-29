@@ -129,8 +129,11 @@ function followStyle(controls: Controls | undefined, before: string | null | und
   if (!controls || !before || runs(mode)) return;
   const was = variables(before);
   const now = variables(html);
-  if (now.accent?.name === was.accent?.name && now.accent?.value !== was.accent?.value) controls.accent = now.accent.value!;
-  if (now.spacing?.name === was.spacing?.name && now.spacing?.value !== was.spacing?.value) controls.spacing = now.spacing.value!;
+  // Another name counts only if it's the variable's own, not just the next best match.
+  const changed = (key: keyof Controls) =>
+    now[key] && now[key].value !== was[key]?.value && (now[key].name === was[key]?.name || now[key].name === "--" + key);
+  if (changed("accent")) controls.accent = now.accent.value!;
+  if (changed("spacing")) controls.spacing = now.spacing.value!;
 }
 // Several changes to any screens in one save, based on the whole design's revision.
 // Every problem is collected first, so a refused call changes nothing.

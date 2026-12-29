@@ -233,6 +233,11 @@ test("an agent's new value for a controlled variable replaces the saved one, and
     store.reviseDesign(root, key, root, (await view()).revision, changes, { batch });
   await revise([{ op: "replace", screen: "first", find: "--spacing:12px", replace: "--spacing:0px" }], "four");
   assert.deepEqual((await view()).controls, { accent: "#aa0000", spacing: 0 });
+  // A color the studio can't read has no effect, but the next readable one does.
+  await revise([{ op: "replace", screen: "first", find: "#112233", replace: "oklch(0.6 0.2 30)" }], "color");
+  assert.equal((await view()).controls!.accent, "#aa0000");
+  await revise([{ op: "replace", screen: "first", find: "oklch(0.6 0.2 30)", replace: "#00ff00" }], "hex");
+  assert.deepEqual((await view()).controls, { accent: "#00ff00", spacing: 0 });
   // Saved controls never reach a screen that runs scripts, so its CSS doesn't change them.
   const { controls } = await view();
   await revise([{ op: "screen", id: "live", title: "Live", mode: "interactive", html: page }], "five");
