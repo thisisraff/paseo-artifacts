@@ -19,7 +19,8 @@ function compileApp(source: string) {
 
 export type CheckedApp = { code: string; problem?: undefined } | { problem: string; code?: undefined };
 
-const globals = new Set(names.globals);
+const { globals: browser, ...packages } = names;
+const globals = new Set(browser);
 // Names the code uses but never defines, each with its lines. Prefers missing one to refusing a good App.
 function undefinedNames(file: ReturnType<typeof parse>, text: (i: number) => string, lineOf: (i: number) => number) {
   const missing = new Map<string, Set<number>>();
@@ -48,19 +49,22 @@ function check(source: string): CheckedApp {
   const lineOf = (i: number) => code.slice(0, tokens[i].start).split("\n").length;
   let exported = false;
   // Compiled code reads a named import from the variable its module was assigned to.
-  const modules = new Map<string, "react" | "recharts">();
+  const modules = new Map<string, keyof typeof packages>();
   for (let i = 0; i < tokens.length; i++) {
     if (text(i) === "exports" && text(i + 1) === "." && text(i + 2) === "default" && text(i + 3) === "=")
       exported = true;
     const from = text(i + 1) === "." && text(i - 1) !== "." && modules.get(text(i));
-    if (from && !names[from].includes(text(i + 2)))
-      return { problem: `Line ${lineOf(i)} uses ${text(i + 2)}, which ${from} doesn't export. It exports: ${names[from].join(", ")}.` };
+    if (from && !packages[from].includes(text(i + 2)))
+      return { problem: `Line ${lineOf(i)} uses ${text(i + 2)}, which ${from} doesn't export. It exports: ${packages[from].join(", ")}.` };
     if (text(i) !== "require" || text(i + 1) !== "(" || text(i - 1) === ".") continue;
     const name = /^(["'])(.*)\1$/.exec(text(i + 2))?.[2];
-    if (name === "react" || name === "recharts") modules.set(text(i - 2), name);
-    if (name && ["react", "react/jsx-runtime", "recharts"].includes(name)) continue;
+    if (name === "react/jsx-runtime") continue;
+    if (name && Object.hasOwn(packages, name)) {
+      modules.set(text(i - 2), name as keyof typeof packages);
+      continue;
+    }
     return {
-      problem: `Line ${lineOf(i)} imports ${name ? JSON.stringify(name) : "a computed name"}. An App can import only react and recharts. Style it with Tailwind classes and keep its data in the file.`,
+      problem: `Line ${lineOf(i)} imports ${name ? JSON.stringify(name) : "a computed name"}. An App can import only react, recharts, and useBoardData from artifacts. Style it with Tailwind classes and keep its sample data in the file.`,
     };
   }
   try {

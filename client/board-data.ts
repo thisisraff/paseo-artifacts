@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dataLimit, dataRequest, usesData, type DataReply, type DataRequest } from "../shared/board-data";
+import { dataLimit, dataRequest, type DataReply, type DataRequest } from "../shared/board-data";
 import type { PosterAddress, Snapshot } from "../shared/poster";
 import { takeSnapshot } from "./frame";
 
@@ -52,6 +52,19 @@ const unavailable = "Saved data isn’t available right now. Check the connectio
 // One design's requests go one at a time, so the last write wins and a restarted board reads what
 // the previous run just wrote.
 const queues = new Map<string, Promise<unknown>>();
+type Design = { hostId: string; workspaceId: string; key: string };
+// After everything already asked for this design, and before anything asked later.
+export async function inTurn<T>({ hostId, workspaceId, key }: Design, work: () => Promise<T>) {
+  const design = JSON.stringify([hostId, workspaceId, key]);
+  const turn = (queues.get(design) ?? Promise.resolve()).then(work);
+  const done = turn.catch(() => {});
+  queues.set(design, done);
+  try {
+    return await turn;
+  } finally {
+    if (queues.get(design) === done) queues.delete(design);
+  }
+}
 type Host = {
   call: (input: {
     source: { workspaceId: string; key: string };
@@ -66,14 +79,13 @@ type Host = {
 // One run of one board: answers its data requests and saves its stills. A still names the exact
 // data the run has shown, so the server can tell when it's out of date.
 export function liveBoard(
-  page: { html: string; sourceRevision: string },
+  page: { remembers: boolean; sourceRevision: string },
   { hostId, workspaceId, key, board }: PosterAddress & { hostId: string },
   { call, save, changed }: Host,
 ) {
-  const design = JSON.stringify([hostId, workspaceId, key]);
   const instance = crypto.randomUUID();
   const snapshot = takeSnapshot(instance);
-  const remembers = usesData(page.html);
+  const { remembers } = page;
   // Null once the page can differ from the saved data: something else changed it, or a request failed.
   let shown: string | null | undefined;
   let seen = 0;
@@ -82,14 +94,11 @@ export function liveBoard(
   let unsaved = false;
 
   async function ask(request: DataRequest | undefined, affectsPage = false) {
-    const turn = (queues.get(design) ?? Promise.resolve()).then(async (): Promise<DataReply> => {
+    const reply = await inTurn({ hostId, workspaceId, key }, async (): Promise<DataReply> => {
       if (!request) return { error: refused };
       // A connection error can name the computer or a path. Keep it out of the page.
       return call({ source: { workspaceId, key }, board, request }).catch(() => ({ error: unavailable }));
     });
-    queues.set(design, turn);
-    const reply = await turn;
-    if (queues.get(design) === turn) queues.delete(design);
     if ("error" in reply) {
       if (affectsPage) shown = null;
       return { error: reply.error };
@@ -158,4 +167,6 @@ export function liveBoard(
     },
   };
 }
+// A read is on its way, so the page can't show its saved data yet.
+export const readsData = (message: unknown) => envelope.safeParse(message).data?.op === "get";
 export type LiveBoard = ReturnType<typeof liveBoard>;

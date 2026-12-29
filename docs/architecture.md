@@ -123,7 +123,7 @@ For format changes, keep the frozen [v0.1.0 fixture](../fixtures/v0.1.0/README.m
 
 ## Board data
 
-A running interactive board can remember what someone enters. Before the page’s scripts run, Artifacts defines `boardData`:
+A running interactive board can remember what someone enters. Apps use the same data through [`useBoardData`](#saved-data-in-an-app). Before the page’s scripts run, Artifacts defines `boardData`:
 
 ```js
 const done = (await boardData.get("done")) ?? [];
@@ -134,7 +134,7 @@ const keys = await boardData.list();
 
 Every call returns a promise. Values are JSON, and a missing key reads as `null`. A refused or failed call rejects with a message the page can show. Inspect removes page scripts, so `boardData` exists only while a board runs in the studio, **Preview** or **Present**.
 
-- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive.
+- **Path:** the page posts `{type: "artifact-data", id, op, key, value}` to its frame. `client/board-data.ts` adds the workspace, design and board, sends requests for one design in order and posts the reply with the same `id`. The page can’t name a design or a path. `server/board-data.ts` checks that the board exists and is interactive or an App.
 - **Storage:** all boards of a design share `state.json`, stored as `{"version": 1, "data": {…}}` with one line per key. Writes use the design’s lock and the last write to a key wins. A file that can’t be read is left alone and its error reaches the page. Git sees this file, so ignore it if the data shouldn’t be committed.
 - **Limits:** 128 characters per key, 1,000 keys and 256 KB for the file. A refused write changes nothing. The page’s own script refuses a key or value that is too large, because Paseo drops messages over 4 MB without an answer.
 - **Other windows:** a page reads when it asks. Nothing is pushed to a board that is already open.
@@ -166,8 +166,8 @@ An App is a design board with `mode: "component"`. Its TypeScript source is `<id
 Agents pass `source` instead of `html` to the render tool and change it with exact find and replace. `checkApp` in `server/app.ts` checks the source before anything is written, and a refused save leaves the last version in place. It refuses:
 
 - syntax errors, with line and column
-- imports other than `react` and `recharts`
-- names that `react` or `recharts` don’t export, with the list of names they do
+- imports other than `react`, `recharts` and `artifacts`
+- names those modules don’t export, with the list of names they do
 - a missing default export
 - names that are used but never defined, all in one message with their lines
 - source over 100,000 characters, about what one tool call can carry
@@ -186,6 +186,28 @@ A board can’t switch between HTML and App, because Undo restores contents but 
 - The sandbox has no `allow-forms`, so the browser drops a submission before the page hears of it. `scripts/app-forms.mjs` sends the `submit` event itself, after the usual validity check, so `onSubmit` and form actions work. Nothing is navigated.
 - A still leaves out what only works while an App runs: forms become plain elements, and outside links, remote images, SVG animations and repeated IDs are dropped. The rules for boards then apply to what is left.
 - An App runs in the same shell, sandbox and network policy as other interactive boards, with the same [limits](../README.md#run-the-lisbon-interactive-preview). Links, frames and plugins it draws become empty elements that report `error` once they’re in the page, because React waits for a stylesheet before it draws. Only one runs at a time, and none starts while its tab is hidden. One that already runs keeps its state there, until another preview starts.
+
+### Saved data in an App
+
+```tsx
+import { useBoardData } from "artifacts";
+const [items, setItems, status] = useBoardData("items", []);
+setItems((items) => [...items, "Towel"]);
+```
+
+`useBoardData` works like `useState` on one key of the design’s [board data](#board-data), with the same storage, limits and rules. It has a module of its own because React doesn’t export it. An App that is copied elsewhere then fails on that import and not later.
+
+- **Status:** `status.state` is `loading`, `saving`, `saved` or `refused`. `status.message` holds the text to show for a refusal, such as a full store or a read-only copy, and is empty otherwise. A refused value stays on screen, and the next change saves it too.
+- **Early changes:** a change made before the saved value has loaded never replaces it unseen. A function is applied to the saved value when it arrives. A plain value is dropped if something was saved, with a message when loading had failed. That change also retries the load.
+- **Values:** plain JSON. A `Map` or `Set` throws, because JSON would turn it into `{}`. `setItems(undefined)` deletes the key. `setItems(null)` counts as nothing saved too, so it reads back as the initial value. To remember “none”, save something else, such as `""` or `{ choice: null }`. Components that use the same key share one value.
+- **Requests:** the frame gets `boardData` only if the compiled App names `useBoardData`. Other Apps ask for nothing. The studio looks at the App’s own code, because React’s `clipboardData` contains the word `boardData`.
+- **Stills** carry the hash of the data they show and count only while it matches, as on boards. A broken App keeps its last still whatever the data is.
+- **Loading:** when a read takes longer than 0.4 seconds, the studio shows **Loading saved data…** over the App, which looks empty until then.
+- **Clear saved data** is in the App’s **⋯** menu, with a confirmation. It’s for an App that fails on every open because its saved data has an older shape. The studio closes the App first, waits for its last changes and then removes `state.json` and empties its stored copy, for every screen of the design. It also removes a file that can’t be read, but refuses one from a newer Artifacts. The same App open in another window can save its own data again. A page can’t ask for this.
+- **Old data in a crash:** **Fix with agent** says that saved data may not match the code. It lists the keys that appear in the App’s source and only counts the others, because a key made from data can hold what someone typed. It never includes values.
+- **Read-only copies:** the archived viewer and the phone show the still and don’t run the App.
+
+`scripts/app-data.mjs` is the hook. It’s bundled into the App runtime.
 
 ### Pins
 

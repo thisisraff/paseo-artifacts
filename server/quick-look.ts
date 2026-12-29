@@ -81,7 +81,7 @@ export async function quickLook(source: Source, previous: boolean, board = 0) {
   if (root && key && typeof html === "string" && (html || selected.mode === "component")) {
     result.capture =
       selected.mode === "component" && !previous
-        ? ((await appPoster(root, key, selected.id, html)) ?? (await neverWorked(root, key, selected.id, html)))
+        ? ((await appPoster(root, key, selected.id, html, data)) ?? (await neverWorked(root, key, selected.id, html)))
         : runs(selected.mode)
         ? await cachedPoster(root, key, selected.id, html, previous ? undefined : data)
         : await staticRevisionPoster(root, key, selected.id, {

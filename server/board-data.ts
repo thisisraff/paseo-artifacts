@@ -2,16 +2,17 @@ import { execFile } from "node:child_process";
 import { readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
+import { boardData, clearData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
+import { runs } from "../shared/design";
 import type { ArchiveItem } from "../shared/library";
 import type { Live, Source } from "./library";
 import { atomic, ChangedDesign, folder, read, serialize, sourceRevision } from "./files";
 import { archivedSnapshot, commit, previewHistory, removeFile, stateDirectory, type Files } from "./revisions";
 import { designFile, NewerArtifacts, storedFile } from "./storage-format";
 
-// What a design's interactive boards saved. It travels with the design but stays out of its
+// What a design's interactive boards and Apps saved. It travels with the design but stays out of its
 // revisions, so ticking a box never pushes a real change out of history.
 export const stateName = "state.json";
 const stateFile = storedFile(z.object({ data: z.record(z.string(), z.unknown()) }));
@@ -63,7 +64,7 @@ function apply(raw: string | null, request: DataRequest): { value: string; next?
 
 function requireBoard(manifest: string, id: string) {
   const design = designFile.read(manifest);
-  if (design.boards.find((b) => b.id === id)?.mode !== "interactive")
+  if (!runs(design.boards.find((b) => b.id === id)?.mode))
     throw new BoardDataError("This board can’t use saved data.");
   return design;
 }
@@ -208,6 +209,32 @@ export async function forgetState(source: Source) {
   for (const { dir, name } of await storedCopies(project, id, workspace)) await removeFile(join(dir, name));
 }
 
+// Also removes data that can't be read, but never what a newer Artifacts saved.
+export function clearState(root: string, project: string, key: string) {
+  return serialize(root, key, async () => {
+    const dir = await folder(root, key);
+    const { artifactId } = designFile.read(await read(join(dir, "design.json")));
+    const { raw, keep } = await openState(dir, project, root, artifactId);
+    if (raw === null) return;
+    try {
+      stateFile.read(raw);
+    } catch (error) {
+      if (error instanceof NewerArtifacts) throw error;
+    }
+    await removeFile(join(dir, stateName));
+    await keep(null);
+  });
+}
+
+// For the agent when an App crashed. A key made from data can hold what someone typed, so this names
+// only keys that the App's code contains.
+export async function savedKeys(root: string, key: string, source: string) {
+  const raw = await folder(root, key).then(readState);
+  const keys = source.includes("useBoardData") ? [...entries(raw).keys()] : [];
+  const named = keys.filter((name) => ["\"", "'", "`"].some((quote) => source.includes(quote + name + quote)));
+  return { named, others: keys.length - named.length };
+}
+
 async function archivedState(item: ArchiveItem, board: string, request: DataRequest) {
   const manifest = await (await archivedSnapshot(item.project, item)).file("design.json");
   requireBoard(manifest!, board);
@@ -218,15 +245,29 @@ async function archivedState(item: ArchiveItem, board: string, request: DataRequ
   return { value: apply(raw, request).value, before: revision, after: revision };
 }
 
+async function live(paseo: PluginHandlerContext["paseo"], id: string) {
+  const workspace = paseo.workspaces.ref(id);
+  if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
+    throw Error("Workspace unavailable.");
+  return { root: workspace.directory, project: workspace.projectId ?? workspace.directory };
+}
+
 export function registerBoardData(server: PluginServerContext) {
+  server.handle(clearData, async ({ workspaceId, key }, { paseo }) => {
+    const { root, project } = await live(paseo, workspaceId);
+    try {
+      await clearState(root, project, key);
+      return {};
+    } catch (error) {
+      if (error instanceof NewerArtifacts) return { error: error.message };
+      throw error;
+    }
+  });
   server.handle(boardData, async ({ source, board, request }, { paseo }): Promise<DataReply> => {
     try {
       if ("archive" in source) return await archivedState(source.archive, board, request);
-      const workspace = paseo.workspaces.ref(source.workspaceId);
-      if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
-        throw Error("Workspace unavailable.");
-      const { directory: root, projectId } = workspace;
-      return await boardState(root, projectId ?? root, source.key, board, request);
+      const { root, project } = await live(paseo, source.workspaceId);
+      return await boardState(root, project, source.key, board, request);
     } catch (error) {
       if (error instanceof BoardDataError || error instanceof NewerArtifacts) return { error: error.message };
       throw error;

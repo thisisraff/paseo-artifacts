@@ -16,7 +16,7 @@ Start `npm run qa -- --agent`, open the printed URL in a private window and choo
 
 Choose **Comment**, click a chart and type “Make this a line chart”. Press Enter, choose **Ask** and send the message. Only that chart changes and its pin shows a check mark.
 
-`scripts/qa-app.mjs` checks running, failing, repairing and pinning Apps without an agent. See [Errors](architecture.md#errors) for how to run it.
+`scripts/qa-app.mjs` checks running, failing, repairing and pinning Apps, and keeping their data, without an agent. See [Errors](architecture.md#errors) for how to run it.
 
 ## Run the Lisbon interactive preview
 

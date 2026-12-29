@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
-import { boardData } from "../shared/board-data";
+import { boardData, usesData } from "../shared/board-data";
 import { savePoster } from "../shared/poster";
 import { liveBoard } from "./board-data";
 import type { Page, PosterRef } from "./canvas-types";
@@ -13,9 +13,9 @@ export function useLiveBoard({ hostId, workspaceId, key }: Omit<PosterRef, "boar
   const save = useRpc(savePoster);
   const cache = useQueryClient();
   return useCallback(
-    ({ id: board, html, sourceRevision }: Page) =>
+    ({ id: board, html, sourceRevision }: Page, remembers = usesData(html!)) =>
       liveBoard(
-        { html: html!, sourceRevision: sourceRevision! },
+        { remembers, sourceRevision: sourceRevision! },
         { hostId, workspaceId, key, board },
         {
           call,

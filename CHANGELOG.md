@@ -6,6 +6,7 @@
 
 - **Artifacts from any chat** — Ask for a design, document, spreadsheet or slide deck in an ordinary workspace chat, without **New artifact** first. The agent can make and revise several formats in one chat. Invalid content isn’t saved, and the agent is told what to fix. If you edit an artifact, the agent has to read your version of that part before it can replace it.
 - **Pictures and previews for agents** — An agent can use a picture from the workspace in a design or slide. With Chrome, Chromium or Edge installed, it can also look at a design it saved before calling it done.
+- **Apps remember what you enter** — A tracker or to-do App keeps your changes when you close or reload it. They are saved in the workspace beside the App. **⋯ → Clear saved data…** starts it empty again.
 - **Creation setting** — In **Settings → Plugins → Artifacts**, choose whether agents create artifacts automatically or ask you first.
 
 ### Changed
