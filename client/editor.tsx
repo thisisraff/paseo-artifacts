@@ -16,6 +16,7 @@ import { Platform, Text, View, Pressable, TextInput } from "react-native";
 
 import { createArtifact, readDesign, reposition } from "../shared/creation";
 import { DispatchFailure, newKey } from "../shared/new-artifact";
+import { artifactsIcon } from "../shared/icon";
 
 // Keep the browser implementation out of the native module graph at runtime.
 const web: {
@@ -33,7 +34,7 @@ export function FilePicker({ theme, value, options, onSelect }: PickerProps) {
   ) : (
     <Select
       title="Artifact file"
-      icon="Layers"
+      icon={artifactsIcon}
       value={value}
       options={options}
       onValueChange={({ value }) => onSelect(value)}

@@ -3,7 +3,7 @@ import { documentName, documentRequest } from "../shared/document";
 import { formatSchema, type Format } from "../shared/library";
 import { anchor } from "../shared/feedback";
 import { editSchema } from "../shared/edit";
-import { useAgents, usePaseo, type PluginWorkspaceLayout } from "@getpaseo/plugin/client";
+import { useAgents, usePaseo, type PluginWorkspaceLayout, type PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { artifactsIcon } from "../shared/icon";
@@ -109,6 +109,17 @@ export function chatArtifact<T extends { key: string; type: Format; broken?: boo
       (suffix ? f.key !== target.key && f.key.endsWith(suffix) : f.key === target.key),
   );
   return matches.length === 1 ? matches[0] : undefined;
+}
+// Whether a visible panel already shows this file, so its card in the chat would only repeat it.
+export function showing(
+  { panes, tabs }: Pick<PluginWorkspaceLayoutState, "panes" | "tabs">,
+  format: Format,
+  key: string,
+) {
+  return tabs.some(({ id, panelId, params }) =>
+    panelId === "paseo-artifacts/" + panel.id &&
+    panes.some((pane) => pane.activeTabId === id) &&
+    Object.entries(fileTarget(format, key)).every(([name, value]) => value === undefined || params[name] === value));
 }
 // The composer's Artifact pill returns to the chat's own artifact; a chat without one gets a brief.
 export function pillTarget<T extends { key: string; type: Format; broken?: boolean }>(

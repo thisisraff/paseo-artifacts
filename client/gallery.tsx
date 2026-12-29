@@ -6,7 +6,7 @@ import type { ComponentType, ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { ArchivePreview, historySize } from "./library-actions";
 import type { Card } from "../shared/gallery";
-import { displayFormat, fileTitle, formats } from "../shared/library";
+import { displayFormat, fileTitle, formats, formatTable } from "../shared/library";
 import { LibraryPoster } from "./editor";
 import { Still } from "./sheet-still";
 import { ago } from "./artifact-labels";
@@ -60,7 +60,7 @@ export function GalleryCard({
   const tools = web && !remote && !away;
   const design = item.type === "design";
   const app = displayFormat(item) === "app";
-  const icon = app ? "AppWindow" : design ? "Layers" : item.type === "spreadsheet" ? "Table" : "FileText";
+  const { icon } = formatTable[displayFormat(item)];
   const multiple = (item.boards ?? 0) > 1;
   const height = Math.round((width * 9) / 16);
   const small = width < 235;

@@ -102,6 +102,7 @@ export async function recordDemo(url) {
       await brief.evaluate(input => { input.spellcheck = false; });
       await brief.pressSequentially(forRecording("Design a summer booking page for Northwind. Port Azure to Pine Bay, 54 minutes, $28. Include a coastal illustration."), { delay: 20 });
       await wait(300);
+      await click(page.getByRole("radio", { name: "Design", exact: true }));
       for (const [name, value] of [["Project", "Northwind"], ["Workspace", "Coast Line"], ["Chat", "Design studio"]]) {
         await click(page.getByRole("button", { name: new RegExp("^" + name + ", ") }));
         await click(page.getByRole("menuitemradio", { name: value, exact: true }));

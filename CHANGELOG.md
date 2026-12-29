@@ -16,6 +16,8 @@
 ### Changed
 
 - **New logo** — Artifacts has its own icon in the sidebar, its tab, settings and the plugin gallery.
+- **You choose the type** — **New artifact** no longer guesses the type from your description. Pick one, or start from an example. Each type now has its own icon, also in the Library.
+- **The card in the chat** — It hides while the panel beside the chat shows the same artifact.
 - **Simpler toolbars** — Designs, documents, slides, spreadsheets and Apps have fewer buttons. Zoom is one menu, your pins open from the arrow beside **Comment**, and the **⋯** menu holds exporting, a document’s source, an App’s code, **Restart**, speaker notes and moving a slide. **Save** shows only while you have unsaved edits.
 - **Your edits are protected** — If you edit an artifact, the agent has to read your version of that part before it can replace it.
 - **Spreadsheets** — You and an agent can change different rows of a sheet at the same time, and both changes are kept.

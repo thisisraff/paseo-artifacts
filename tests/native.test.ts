@@ -243,13 +243,14 @@ test("archived sheet cards show cached cells or a placeholder without requesting
 
 test("a failed model refresh keeps Create usable, and missing models offer a retry beside it", async () => {
   const { module, props, pages, buttons, refetched } = await libraryHost("web");
+  const registration = {};
   const button = (text: string) => buttons.find((b) => b.text.includes(`"${text}"`));
   function render() {
     buttons.length = 0;
     return JSON.stringify(
       module.exports.NewArtifact({
         ...props, host: "host", compact: true, cards: [], members: [], from: "live",
-        draft: "Harbour note", registration: {},
+        draft: "Harbour note", registration,
       }),
     );
   }
@@ -259,6 +260,10 @@ test("a failed model refresh keeps Create usable, and missing models offer a ret
   pages.models = [
     { ...model, label: "Small", providerLabel: "Claude", modes: [], thinkingOptions: [], isDefault: true },
   ];
+  // Nothing is chosen at first, and Create waits for it.
+  assert.match(render(), /Choose a type to create\./);
+  assert.equal(button("Create")!.disabled, true);
+  button("Document")!.press();
   // The reply was lost, and so was the refresh that followed it.
   pages.mutation = { status: "error", error: new Error("Connection lost") };
   pages.failed = "models";
@@ -302,6 +307,7 @@ test("New artifact lists a chat Paseo hasn't loaded since a restart, and hides o
 
 test("Create keeps its focus while it works and ignores another press", async () => {
   const { module, props, pages, buttons } = await libraryHost("web");
+  const registration = {};
   let sent = 0;
   const mutate = () => sent++;
   const model = { provider: "claude", id: "small" };
@@ -315,13 +321,14 @@ test("Create keeps its focus while it works and ignores another press", async ()
     buttons.length = 0;
     module.exports.NewArtifact({
       ...props, host: "host", compact: true, cards: [], members: [], from: "live",
-      draft: "Harbour note", registration: {},
+      draft: "Harbour note", registration,
     });
     const button = buttons.find((b) => b.text.includes(`"${text}"`))!;
     assert.equal(button.disabled, false);
     button.press();
     return sent;
   }
+  press("Document");
   pages.mutation = { status: "pending", mutate };
   assert.equal(press("Creating…"), 0);
   pages.mutation = { status: "error", error: new Error("Connection lost"), mutate };
@@ -614,6 +621,7 @@ test("Create in a chat never counts its own request as a busy chat", async () =>
 
 test("a workspace without a project says so once and offers New artifact with nothing chosen", async () => {
   const { module, props, pages, actions, buttons } = await libraryHost("web");
+  const registration = {};
   pages.workspace = loose;
   let created = 0;
   const line = /Artifacts needs a project\. Open this in a workspace that belongs to one\./g;
@@ -631,9 +639,13 @@ test("a workspace without a project says so once and offers New artifact with no
   assert.equal(buttons.find((b) => b.text.includes("Create document"))!.disabled, true);
 
   pages.destinations = [{ id: "ferry", label: "Ferry", workspaces: [{ id: "live", label: "Studio" }] }];
-  const form = JSON.stringify(
-    module.exports.NewArtifact({ ...props, host: "host", inline: true, registration: {}, cards: [], members: [], from: "loose", draft: "A packing list" }),
+  const draw = () => JSON.stringify(
+    module.exports.NewArtifact({ ...props, host: "host", inline: true, registration, cards: [], members: [], from: "loose", draft: "A packing list" }),
   );
+  buttons.length = 0;
+  draw();
+  buttons.find((b) => b.text.includes('"Document"'))!.press();
+  const form = draw();
   assert.match(form, /Project, Choose/);
   assert.match(form, /Choose a project and a workspace to create\./);
   assert.match(form, /Workspace, Choose/);

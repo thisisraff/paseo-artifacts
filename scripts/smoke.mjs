@@ -97,7 +97,8 @@ export async function smoke(url, manifest, sample) {
     await brief.waitFor();
     assert.equal(await brief.inputValue(), amended);
     const format = (name) => page.getByRole("radio", { name, exact: true });
-    assert.ok(await format("Auto").isChecked());
+    assert.equal(await page.getByRole("radio", { checked: true }).count(), 0);
+    await page.getByText("Choose a type to create.").waitFor();
     await format("Document").click();
     assert.ok(await format("Document").isChecked());
     assert.ok(!(await format("Design").isChecked()));

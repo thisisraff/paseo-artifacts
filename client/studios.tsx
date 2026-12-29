@@ -14,7 +14,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { type ComponentType, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { creating } from "../shared/settings";
-import { fileTitle, formats, listArtifacts, storedFormat, type StoredFormat } from "../shared/library";
+import { displayFormat, fileTitle, formats, formatTable, listArtifacts, storedFormat, type StoredFormat } from "../shared/library";
 import {
   chatArtifact,
   pillTarget,
@@ -28,6 +28,7 @@ import {
   besideChat,
   reuseChooser,
   sessionSchema,
+  showing,
   type OpenStudio,
   type Target,
   type CanvasState,
@@ -134,7 +135,8 @@ function ChatCard({
     refetchInterval: agent?.running ? 5000 : false,
   });
   const file = chatArtifact(agent?.link, workspaceId, agentId, files.data ?? []);
-  if (!file || files.isError) return null;
+  const shown = useWorkspaceLayout(workspaceId, (layout) => !!file && showing(layout, file.type, file.key));
+  if (!file || files.isError || shown) return null;
   const c = theme.colors;
   const badge = (
     <View
@@ -148,7 +150,7 @@ function ChatCard({
       }}
     >
       <Icon
-        name={file.type === "document" ? "FileText" : file.type === "spreadsheet" ? "Table" : file.app ? "AppWindow" : "Layers"}
+        name={formatTable[displayFormat(file)].icon}
         size={22}
         color={c.foregroundMuted}
       />
@@ -162,6 +164,8 @@ function ChatCard({
       style={({ pressed }) => ({
         maxWidth: 400,
         width: "100%",
+        // Paseo leaves room below this, but none above.
+        marginTop: 16,
         flexDirection: "row",
         alignItems: "center",
         gap: 10,

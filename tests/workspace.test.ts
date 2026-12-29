@@ -12,6 +12,7 @@ import {
   removalRequest,
   chatArtifact,
   pillTarget,
+  showing,
   afterSave,
   changeDocument,
   panel,
@@ -578,4 +579,17 @@ test("a hidden composer after Ask leaves a send hint only for the attached desig
   assert.equal(attachedHint("book", undefined), undefined);
   assert.equal(attachedHint("book", url.replace("book/", "book-copy/")), undefined);
   assert.equal(await focusAttached({ focus: async () => {} }), true);
+});
+
+test("a chat's card hides only while a visible panel shows the same file", () => {
+  const panes = (activeTabId: string) => [{ id: "side", kind: "main" as const, tabIds: ["studio", "other"], activeTabId }];
+  const tab = (params: object) =>
+    [{ id: "studio", paneId: "side", panelId: "paseo-artifacts/artifacts-studio", params, locations: [], title: "Artifacts", modified: false }] as never;
+  const map = tab({ design: "map", chat: "agent" });
+  assert.equal(showing({ panes: panes("studio"), tabs: map }, formatSchema.enum.design, "map"), true);
+  assert.equal(showing({ panes: panes("studio"), tabs: map }, formatSchema.enum.design, "poster"), false);
+  assert.equal(showing({ panes: panes("other"), tabs: map }, formatSchema.enum.design, "map"), false);
+  assert.equal(showing({ panes: [], tabs: map }, formatSchema.enum.design, "map"), false);
+  assert.equal(showing({ panes: panes("studio"), tabs: tab({ document: "a.md" }) }, "document", "a.md"), true);
+  assert.equal(showing({ panes: panes("studio"), tabs: tab({}) }, formatSchema.enum.design, "map"), false);
 });

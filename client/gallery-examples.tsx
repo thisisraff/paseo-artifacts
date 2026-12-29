@@ -140,7 +140,7 @@ function Illustration({ art }: { art: Illustration }) {
   );
 }
 
-// Auto shows one example of each type, each with its own picture.
+// Before a type is chosen: one example of each type, each with its own picture.
 const mixed: Illustration[] = ["coast", "list", "garden", "letter", "chart"];
 
 export function Examples({

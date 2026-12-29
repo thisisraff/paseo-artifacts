@@ -352,7 +352,7 @@ export function Library({
               accessibilityRole="header"
               style={{ ...text, flex: 1, fontSize: fontSize?.["2xl"] ?? 24, fontWeight: "600" }}
             >
-              Artifacts
+              Your library
             </Text>
             {!compact && <View style={{ width: "40%", maxWidth: 420 }}>{search}</View>}
             {web && (

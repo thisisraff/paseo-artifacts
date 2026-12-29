@@ -6,6 +6,7 @@ import { z } from "zod";
 export const formatTable = {
   design: {
     label: "Design",
+    icon: "Palette",
     placeholder: "Describe the screens, layout or illustration…",
     examples: [
       {
@@ -37,26 +38,10 @@ export const formatTable = {
       label: "Make a design",
       prompt: "Design a poster that illustrates the main idea of this reference.",
     },
-    hints: [
-      "mockup",
-      "prototype",
-      "landing page",
-      "visual",
-      "layout",
-      "screen",
-      "website",
-      "interface",
-      "design",
-      "poster",
-      "illustration",
-      "wireframe",
-      "draw",
-      "dessine",
-      "maquette",
-    ],
   },
   document: {
     label: "Document",
+    icon: "FileText",
     placeholder: "What should it say, and who will read it?",
     examples: [
       {
@@ -88,34 +73,10 @@ export const formatTable = {
       label: "Write a summary",
       prompt: "Write a concise summary of this reference with the key details and next steps.",
     },
-    hints: [
-      "checklist",
-      "list",
-      "document",
-      "markdown",
-      "memo",
-      "report",
-      "notes",
-      "proposal",
-      "letter",
-      "essay",
-      "guide",
-      "outline",
-      "summary",
-      "article",
-      "brief",
-      "write",
-      "readme",
-      "faq",
-      "spec",
-      "a plan",
-      "liste",
-      "rapport",
-      "rédige",
-    ],
   },
   slides: {
     label: "Slides",
+    icon: "Presentation",
     placeholder: "What story will you tell, and to whom?",
     examples: [
       {
@@ -147,11 +108,11 @@ export const formatTable = {
       prompt:
         "Make a six-slide presentation from this reference with a clear story and a closing proposal.",
     },
-    hints: ["slides", "slide", "deck", "presentation", "slideshow", "pitch deck", "diaporama"],
   },
   // No transformation yet: a spreadsheet chat has no reader for a referenced artifact.
   spreadsheet: {
     label: "Spreadsheet",
+    icon: "Table",
     placeholder: "Which rows, columns and totals should it track?",
     examples: [
       {
@@ -179,27 +140,10 @@ export const formatTable = {
           "Make an invoice tracker with client, date, amount, due date and paid columns, plus the total still owed.",
       },
     ],
-    hints: [
-      "spreadsheet",
-      "budget",
-      "excel",
-      "xlsx",
-      "csv",
-      "table",
-      "totals",
-      "expenses",
-      "costs",
-      "invoice",
-      "ledger",
-      "formula",
-      "formulas",
-      "calculate",
-      "tableur",
-      "dépenses",
-    ],
   },
   app: {
     label: "App",
+    icon: "AppWindow",
     placeholder: "What should it do, and with which data?",
     examples: [
       {
@@ -226,28 +170,6 @@ export const formatTable = {
         prompt:
           "Make a unit converter for cooking, with grams, cups, spoons, ounces and oven temperatures.",
       },
-    ],
-    // Auto reads these differently. See suggestFormat.
-    hints: [
-      "dashboard",
-      "dashboards",
-      "calculator",
-      "converter",
-      "tracker",
-      "timer",
-      "quiz",
-      "game",
-      "kanban",
-      "simulator",
-      "estimator",
-      "interactive",
-      "charts",
-      "react",
-      "recharts",
-      "tableau de bord",
-      "calculatrice",
-      "convertisseur",
-      "simulateur",
     ],
   },
 } as const;
