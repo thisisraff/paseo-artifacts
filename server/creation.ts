@@ -41,6 +41,7 @@ import {
   writeBriefDocument,
 } from "./gallery-source";
 import { inspectDocument, saveDocument } from "./documents";
+import { savedKeys } from "./board-data";
 import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup, type AppContext, type Pin } from "../shared/feedback";
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
@@ -625,7 +626,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     const format = displayFormat({ type: "design", kind: current.kind, ...opensApp(current.boards) });
     await ensureTools(agent, format);
     await agent.setMetadata({ [prepared]: request });
-    if (failed) return failureAttachment(id, current.title, key, failed.file, failure);
+    if (failed) {
+      // The error matters more than this hint, so data that can't be read only leaves it out.
+      const saved = failure.crashed ? await savedKeys(root, key, "source" in failed ? failed.source : "").catch(() => undefined) : undefined;
+      return failureAttachment(id, current.title, key, failed.file, failure, saved);
+    }
     return attachment(
       id,
       current.title,
@@ -970,7 +975,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       .string()
       .max(argumentBudget, sizeAdvice)
       .optional()
-      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. The default export is a component that imports only from react and recharts."),
+      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. The default export is a component that imports only from react, recharts and artifacts."),
     controls: controlsSchema
       .optional()
       .describe(

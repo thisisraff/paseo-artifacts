@@ -37,3 +37,9 @@ export const boardData = defineRpc({
   }),
   output: reply,
 });
+// For the person, from the studio. A page can't send this.
+export const clearData = defineRpc({
+  name: "artifacts.board.clear",
+  input: z.strictObject({ workspaceId: z.string().min(1), key: z.string().min(1) }),
+  output: z.strictObject({ error: z.string().optional() }),
+});

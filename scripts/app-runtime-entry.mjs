@@ -4,6 +4,7 @@ import * as React from "react";
 import * as jsx from "react/jsx-runtime";
 import { createRoot } from "react-dom/client";
 import * as Recharts from "recharts";
+import * as artifacts from "./app-data.mjs";
 import { describeError } from "./app-error.mjs";
 import { sendForms } from "./app-forms.mjs";
 import { inspectApp } from "./app-inspect.mjs";
@@ -14,9 +15,10 @@ const modules = new Map([
   ["react", React],
   ["react/jsx-runtime", jsx],
   ["recharts", Recharts],
+  ["artifacts", artifacts],
 ]);
 function load(name) {
-  if (!modules.has(name)) throw Error(`Apps can import only react and recharts, not "${name}".`);
+  if (!modules.has(name)) throw Error(`Apps can import only react, recharts and artifacts, not "${name}".`);
   return modules.get(name);
 }
 

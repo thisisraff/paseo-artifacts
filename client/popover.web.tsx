@@ -38,6 +38,12 @@ export function styles(c: Colors) {
   };
 }
 
+// A short note over a running page. Add top or bottom.
+export const hint = (c: Colors): CSSProperties => ({
+  position: "absolute", left: "50%", transform: "translateX(-50%)", zIndex: 4, pointerEvents: "none",
+  padding: "5px 11px", borderRadius: 14, fontSize: 12, whiteSpace: "nowrap", color: c.surface0, background: c.foreground,
+});
+
 // Pointers outside these close what is open. Openers (data-art-opener) toggle it themselves.
 export const popup = { "data-art-popup": "" };
 export const isPopup = (el: Element) => !!el.closest("[data-art-popup],[data-art-opener]");

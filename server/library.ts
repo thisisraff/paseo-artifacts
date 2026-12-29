@@ -66,7 +66,7 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
       if (snapshot.key)
         capture =
           board.mode === "component"
-            ? ((await appPoster(snapshot.posterRoot, snapshot.key, board.id, html)) ??
+            ? ((await appPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item))) ??
               (await neverWorked(snapshot.posterRoot, snapshot.key, board.id, html)))
             : await cachedPoster(snapshot.posterRoot, snapshot.key, board.id, html, () => keptState(item));
     } else {

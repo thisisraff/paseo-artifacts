@@ -19,6 +19,7 @@ async function exportNames() {
     const module = await import(name);
     names[name] = Object.keys(module.default ?? module).filter((key) => !key.startsWith("__")).sort();
   }
+  names.artifacts = Object.keys(await import("./app-data.mjs")).sort();
   names.globals = await globalNames();
   return JSON.stringify(names, null, 2) + "\n";
 }

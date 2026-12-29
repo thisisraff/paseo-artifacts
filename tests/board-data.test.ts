@@ -7,7 +7,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile }
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { dataBridge, liveBoard } from "../client/board-data";
+import { dataBridge, inTurn, liveBoard } from "../client/board-data";
 import { takeSnapshot } from "../client/frame";
 import * as boards from "../server/board-data";
 import { loadPoster, storePoster, watchPoster } from "../server/posters";
@@ -19,7 +19,7 @@ import { quickLook } from "../server/quick-look";
 import { folder, sourceRevision } from "../server/files";
 import { archive, archived } from "../server/revisions";
 import { edit, initialize, preview, publish } from "../server/store";
-import { boardData, dataLimit, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
+import { boardData, dataLimit, dataRequest, keyLimit, type DataReply, type DataRequest } from "../shared/board-data";
 import { formatSchema } from "../shared/library";
 import { newerMessage } from "../shared/storage";
 
@@ -191,6 +191,54 @@ test("Delete removes the saved data and its stored copy, and refuses if a board 
   await assert.rejects(readdir(dir), { code: "ENOENT" });
 });
 
+test("Clear saved data removes every key and the stored copy, also of a file that can't be read", async () => {
+  const { root, key, dir, file, ask } = await tracker();
+  const manifest = await readFile(join(dir, "design.json"), "utf8");
+  await boards.clearState(root, project, key);
+  await ask(set("water", 1));
+  await ask(set("sleep", 8), "month");
+  const kept = async () => (await Promise.all((await copies()).map((name) => readFile(join(store, name), "utf8")))).join("");
+  assert.match(await kept(), /"sleep":8/);
+  await boards.clearState(root, project, key);
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+  assert.doesNotMatch(await kept(), /"sleep":8/);
+  assert.deepEqual(await ask(get("water")), { value: "null" });
+  assert.equal(await readFile(join(dir, "design.json"), "utf8"), manifest);
+  await writeFile(file, "{ damaged");
+  await boards.clearState(root, project, key);
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+  // Not ours to delete.
+  const newer = '{"version":9,"data":{"water":1}}';
+  await writeFile(file, newer);
+  await assert.rejects(boards.clearState(root, project, key), { message: newerMessage });
+  assert.equal(await readFile(file, "utf8"), newer);
+  // Only the studio asks for it.
+  assert.equal(dataRequest.safeParse({ op: "clear" }).success, false);
+});
+
+test("clearing waits for changes on their way, and a refused one doesn't hold up the next", async () => {
+  const design = { hostId: "h", workspaceId: "w", key: "turns" };
+  const order: string[] = [];
+  const step = (name: string, ms: number, fail = false) => inTurn(design, async () => {
+    await new Promise((done) => setTimeout(done, ms));
+    order.push(name);
+    if (fail) throw Error(name);
+    return name;
+  });
+  const [write, clear, read] = await Promise.allSettled([step("write", 20, true), step("clear", 5), step("read", 0)]);
+  assert.deepEqual(order, ["write", "clear", "read"]);
+  assert.deepEqual([write.status, clear.status, read.status], ["rejected", "fulfilled", "fulfilled"]);
+});
+
+test("a crash names only saved keys that the code contains", async () => {
+  const { root, key, ask } = await tracker();
+  const code = 'useBoardData("items", []); useBoardData(`goal`, 1); useBoardData("note-" + name, "")';
+  assert.deepEqual(await boards.savedKeys(root, key, code), { named: [], others: 0 });
+  for (const name of ["items", "goal", "note-SECRETname"]) await ask(set(name, "SECRETvalue"));
+  assert.deepEqual(await boards.savedKeys(root, key, code), { named: ["items", "goal"], others: 1 });
+  assert.deepEqual(await boards.savedKeys(root, key, "no saved data"), { named: [], others: 0 });
+});
+
 test("a broken design is deleted with its state.json", async () => {
   const { root, key, dir, ask } = await tracker();
   await ask(set("water", 1));
@@ -222,7 +270,7 @@ test("a workspace being archived refuses, and a failed stored copy doesn't lose 
 type Host = Parameters<typeof liveBoard>[2];
 const address = { hostId: "h", workspaceId: "w", key: "habits", board: "week" };
 const host = (call: Host["call"], more: Partial<Host> = {}) =>
-  liveBoard({ html: "boardData", sourceRevision: "1" }, address, {
+  liveBoard({ remembers: true, sourceRevision: "1" }, address, {
     call,
     save: async () => {},
     changed() {},

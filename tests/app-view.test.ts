@@ -28,7 +28,7 @@ test("a crash keeps the App on screen, dimmed, and names the line", () => {
   assert.equal(screen.banner?.details, crash.details + "\n\nline 3:   rows.sum()");
   assert.equal(screen.line, 3);
   assert.deepEqual(screen.failure, {
-    board: "sales", sourceRevision: page.sourceRevision, message: crash.message, line: 3, component: "Total", details: crash.details,
+    board: "sales", sourceRevision: page.sourceRevision, message: crash.message, line: 3, component: "Total", details: crash.details, crashed: true,
   });
 });
 
@@ -111,4 +111,10 @@ test("a failed attach leaves the chat box as it was", async () => {
   await assert.rejects(attachFailure(() => typed as never, async () => { throw Error("Wait for this chat to finish."); }), /Wait/);
   await assert.rejects(attachFailure(() => undefined, async () => item));
   assert.deepEqual([typed.prompt, typed.attachments], ["Half a thought", []]);
+});
+
+test("only a crash asks whether saved data still fits the code", () => {
+  assert.equal(appScreen({ page, opened, failure: crash, now }).failure!.crashed, true);
+  assert.equal(appScreen({ page, opened, failure: { ...crash, kind: "error" }, now }).failure!.crashed, undefined);
+  assert.equal(appScreen({ page, opened, stopped: "hang", now }).failure!.crashed, undefined);
 });

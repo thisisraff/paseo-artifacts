@@ -5,7 +5,7 @@ import type { ElementInfo } from "../shared/runtime-protocol";
 import type { CanvasProps, Page } from "./canvas-types";
 import { PinsButton, useFeedback } from "./feedback.web";
 import { close, firstOpen, type Open } from "./pins";
-import { isPopup, srOnly } from "./popover.web";
+import { hint, isPopup, srOnly } from "./popover.web";
 import type { Editing } from "./workspace";
 
 const view = { x: 0, y: 0, zoom: 1 };
@@ -202,10 +202,7 @@ export function useAppPins(
         {commenting && !open && (
           <div
             role="status"
-            style={{
-              position: "absolute", left: "50%", bottom: 10, transform: "translateX(-50%)", zIndex: 4, pointerEvents: "none",
-              padding: "5px 11px", borderRadius: 14, fontSize: 12, whiteSpace: "nowrap", color: c.surface0, background: c.foreground,
-            }}
+            style={{ ...hint(c), bottom: 10 }}
           >
             {blocks && !blocks.length ? "This App has no named parts. Ask the agent to add them." : "Click a part to pin it. Esc to use the App."}
           </div>

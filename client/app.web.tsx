@@ -4,10 +4,12 @@ import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { appReports, appSignal, type AppError } from "../shared/app-error";
 import { appCrashed, appPage, openApp, readAppRuntime } from "../shared/app-runtime";
+import { clearData } from "../shared/board-data";
 import { prepareAsk } from "../shared/feedback";
 import { appScreen, attachFailure, type Failure, type Stopped } from "./app-screen";
 import { askProblem, focusAttached } from "./ask-failure";
 import { BarMenu } from "./bar-menu.web";
+import { inTurn } from "./board-data";
 import { Canvas } from "./canvas.web";
 import type { CanvasProps, Page } from "./canvas-types";
 import { ChatOption } from "./document-ask.web";
@@ -158,8 +160,26 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
   const unloaded = (!opened && open.isError) || runtime.isError;
   const program = opened?.code;
   const file = runtime.data;
+  // Asked of the App alone, because React's own clipboardData looks like boardData.
+  const remembers = !!program?.includes("useBoardData");
   const html = useMemo(() => (file && program ? appPage(file, program) : undefined), [file, program]);
-  const live = begun === run && html && (screen.stage === "app" || screen.stage === "dim");
+  const wipe = useRpc(clearData);
+  const [clearing, setClearing] = useState(false);
+  const [asking, ask] = useState(false);
+  const [unclear, setUnclear] = useState("");
+  async function clear() {
+    // Close the App first, or it could save its data again. Changes on their way go before this.
+    setClearing(true);
+    setUnclear("");
+    const { error = "" } = await inTurn({ hostId, workspaceId, key }, () => wipe({ workspaceId, key })).catch(() => ({
+      error: "Couldn’t clear the saved data. Check your connection, then try again.",
+    }));
+    setUnclear(error);
+    if (!error) ask(false);
+    setClearing(false);
+    restart();
+  }
+  const live = !clearing && begun === run && html && (screen.stage === "app" || screen.stage === "dim");
 
   const stage = useRef<HTMLDivElement>(null);
   const pins = useAppPins(props, {
@@ -259,10 +279,35 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
               : [
                   { key: "code", label: "Show code", icon: "Code", press: () => showCode(true) },
                   { key: "restart", label: "Restart", icon: "RefreshCw", press: restart },
+                  ...(remembers ? [{ key: "clear", label: "Clear saved data…", icon: "Trash2", press: () => { setUnclear(""); ask(true); } }] : []),
                 ]
           }
         />
       </div>
+      {asking && !code && (
+        <div
+          role="dialog"
+          aria-label="Clear saved data?"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || clearing) return;
+            e.stopPropagation();
+            ask(false);
+          }}
+          style={{ ...bar, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "9px 12px", background: c.surface1 }}
+        >
+          <div style={{ flex: "1 1 220px", minWidth: 0, lineHeight: 1.45 }}>
+            <strong>Clear saved data?</strong>
+            <div>
+              Everything saved in {props.boards.length > 1 ? "this design’s screens" : "this App"} is deleted, such as items, ticks and scores. Undo can’t bring it back.
+            </div>
+            {unclear && <div role="alert" style={{ color: danger }}>{unclear}</div>}
+          </div>
+          <button autoFocus style={filled} disabled={clearing} onClick={() => ask(false)}>Cancel</button>
+          <button style={{ ...filled, color: danger }} disabled={clearing} onClick={() => void clear()}>
+            {clearing ? "Clearing…" : "Clear saved data"}
+          </button>
+        </div>
+      )}
       {(screen.banner || unloaded) && (
         <div style={{ ...bar, padding: "9px 12px", background: `color-mix(in srgb, ${c.statusDanger} 12%, ${c.surface0})` }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 8 }}>
@@ -341,6 +386,7 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
                     set={set}
                     ready={ready}
                     app={{
+                      remembers,
                       connect: pins.connect,
                       message: (data) => {
                         pins.receive(data);
