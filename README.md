@@ -6,7 +6,7 @@ Open work beside your Paseo chat, edit it yourself, and ask your agent for revis
 
 *Pin a comment on any part of a design, then ask your agent to change it.*
 
-[Watch the demo video](https://github.com/thisisraff/paseo-artifacts/releases/download/v0.2.0/northwind.mp4) (84 seconds, no sound). It creates a booking page from **New artifact**, pins a comment, asks for the change and undoes it. In a second workspace, it opens a document beside the chat from **+ → Artifacts**, then a spreadsheet and a slide deck in the same pane. The chat replies, summaries and revised headline are scripted. The recording uses the actual Artifacts tools to make the edits.
+[Watch the demo video](https://github.com/thisisraff/paseo-artifacts/releases/download/v0.2.0/northwind.mp4) (85 seconds, no sound). It creates a booking page from **New artifact**, pins a comment, asks for the change and undoes it. In a second workspace, it opens a document beside the chat from **+ → Artifacts**, then a spreadsheet and a slide deck in the same pane. The chat replies, summaries and revised headline are scripted. The recording uses the actual Artifacts tools to make the edits.
 
 ## Install
 
