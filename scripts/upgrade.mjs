@@ -260,23 +260,24 @@ async function rehearse(options) {
   const old = await library(browser, url);
   await old.button("Star Ticket sales Northwind / Studio").click();
   await old.button("Unstar Ticket sales Northwind / Studio").waitFor();
-  await openFiles(old, true);
+  const exports = await openFiles(old, true);
   await old.sidebar();
   await search(old);
   await old.page.close();
   await writeFile(join(sheet, "receipts.xlsx"), "User file, do not delete", { flag: "wx" });
   const before = await snapshot("before", roots);
-  const exports = ["spreadsheets/forecast/forecast.xlsx", "documents/opening.docx", "designs/launch.pptx"];
   await checkOffice(studio, exports);
-  assert.ok(!Object.hasOwn(before, store + "exports.json"), "Expected a pre-records build");
-  const workbook = await workbookState(sheet);
+  const exported = join(studio, exports.find(file => file.endsWith(".xlsx")).slice("Northwind/".length));
+  // Builds before 0.1.0 kept no record of their exports.
+  const recorded = Object.hasOwn(before, store + "exports.json");
+  const workbook = await workbookState(exported);
   const previous = await cacheInfo(home, before);
   await note("Opened four live artifacts. Exports: " + exports.join(", "));
   await reload();
   const current = await library(browser, url);
   await search(current);
   const after = await snapshot("after", roots);
-  checkWorkbook(workbook, await workbookState(sheet));
+  checkWorkbook(workbook, await workbookState(exported));
   const delta = changes(before, after);
   checkBaseline(delta);
   const cache = await cacheInfo(home, after);
@@ -284,7 +285,7 @@ async function rehearse(options) {
   const rebuilt = checkRebuilt(delta.caches, previous, cache);
   await note(Object.keys(before).length + " baseline files preserved except " + rebuilt.length +
     " versioned cache changes" + (rebuilt.length ? ": " + rebuilt.join("; ") : "") + ".");
-  await verifyUpgrade({ ...options, roots, current, after, data, cache, workbook, sheet });
+  await verifyUpgrade({ ...options, roots, current, after, data, cache, workbook, exported, recorded });
 }
 
 async function cacheInfo(home, after) {
@@ -341,15 +342,14 @@ async function checkCaches({ browser, url, home, current, after, note, cache }) 
 async function checkOffice(studio, files) {
   const entries = { docx: "word/document.xml", xlsx: "xl/workbook.xml", pptx: "ppt/slides/slide5.xml" };
   for (const file of files) {
-    const archive = unzipSync(await readFile(join(studio, "artifacts", file)));
+    const archive = unzipSync(await readFile(join(studio, file.slice("Northwind/".length))));
     assert.ok(archive[entries[file.split(".").at(-1)]]?.length, "Invalid export: " + file);
   }
 }
 
 // Export ownership can be recorded lazily. Check the old file itself so that
 // adopting it and leaving it unrecorded are both safe outcomes.
-async function workbookState(sheet) {
-  const path = join(sheet, "forecast.xlsx");
+async function workbookState(path) {
   const { ino, mtimeNs } = await stat(path, { bigint: true });
   return { hash: digest(await readFile(path)), ino, mtimeNs };
 }
@@ -359,7 +359,7 @@ export function checkWorkbook(before, after) {
 }
 
 async function verifyUpgrade(options) {
-  const { after, data, note, path, roots, sheet, workbook } = options;
+  const { after, data, note, path, roots, exported, recorded, workbook } = options;
   const personal = join(data, "personal.json");
   const baseline = await json(personal);
   // Only repeat Word and PowerPoint exports on builds that choose fresh names.
@@ -372,7 +372,10 @@ async function verifyUpgrade(options) {
   await button("Continue in…").waitFor();
   await button("Back to gallery").click();
   const written = await openFiles(lib, exportAll);
-  checkWorkbook(workbook, await workbookState(sheet));
+  // Exporting again replaces only a file that the records say Artifacts wrote.
+  const kept = recorded ? await workbookState(exported) : workbook;
+  if (recorded) await checkOffice(options.studio, written);
+  checkWorkbook(kept, await workbookState(exported));
   await note("Reopened four live artifacts and the archived document. Star preserved.");
   await lib.sidebar();
   await button("Manage Ticket sales Northwind / Studio").click();
@@ -380,14 +383,16 @@ async function verifyUpgrade(options) {
   await button("Delete").click();
   await page.getByText(/Move .*receipts\.xlsx|Couldn’t delete this copy/).first().waitFor();
   await page.close();
-  checkWorkbook(workbook, await workbookState(sheet));
-  await note("Old unrecorded forecast.xlsx kept its SHA-256, inode and modification time through reload, export and refused Delete.");
+  checkWorkbook(kept, await workbookState(exported));
+  await note(recorded
+    ? "Workbook export kept its SHA-256, inode and modification time through reload and refused Delete."
+    : "Old unrecorded forecast.xlsx kept its SHA-256, inode and modification time through reload, export and refused Delete.");
   const final = await snapshot("exercised", roots);
   const delta = changes(after, final);
   // These are explicit user exports after the strict reload comparison.
   checkAdditions(delta.added, [...written, store + "exports.json"]);
   // The old build had no exports.json. The new one may update it on each export.
-  checkBaseline(delta, [store + "personal.json", store + "exports.json"]);
+  checkBaseline(delta, [store + "personal.json", store + "exports.json", ...(recorded ? written : [])]);
   assert.deepEqual(delta.caches, []);
   // Opening editors intentionally advances last-open times. Check every other field.
   const latest = await json(personal);

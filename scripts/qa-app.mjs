@@ -567,6 +567,8 @@ try {
     await page.getByText("Error on line 3", { exact: true }).first().waitFor();
     assert.equal(await typed(), "Half a thought");
     await shot("attached");
+    // Paseo 0.21 shows the button only under the pointer.
+    await page.getByText("Error on line 3", { exact: true }).first().hover();
     await page.getByRole("button", { name: /^remove/i }).first().click();
     await button("Fix with agent").waitFor();
     // The studio still shows the version before this edit, so the server refuses.
