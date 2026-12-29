@@ -1,7 +1,7 @@
 {
   "name": "paseo-artifacts",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "node --import tsx --import ./tests/bytes.mjs --test",
@@ -31,6 +31,7 @@
   },
   "type": "module",
   "files": [
+    "assets/",
     "THIRD-PARTY-NOTICES.txt",
     "paseo-plugin.json",
     "index.client.tsx",

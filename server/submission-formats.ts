@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { controlsSchema, screenSchema, slugSchema } from "../shared/design";
-import type { Format, StoredFormat } from "../shared/library";
+import { displayFormat, formatKeys, opensApp, type Format, type StoredFormat } from "../shared/library";
 import { notesLimit, sizeError, slideLimit, slideSize } from "../shared/slides";
 import { cellInput, columnName, parseCell, spreadsheetOp, type SpreadsheetOp } from "../shared/spreadsheet";
 import { boardProblems } from "./board";
@@ -8,11 +8,11 @@ import { applyOps, elementId, elementRange, excerpts } from "./board-patch";
 import { boardWarnings } from "./board-diagnostics";
 import { documentContent, documentRoot, saveDocument, writeDocument } from "./documents";
 import { ChangedDesign, sourceRevision } from "./files";
-import { addApp, guidance, remembering, revisionGuide, slideGuide } from "./guidance";
+import { addApp, chatApp, guidance, remembering, revisionGuide, slideGuide } from "./guidance";
 import { imageProblems, importName, pixelProblems } from "./images";
 import type { Need, Parts, Saw } from "./seen";
 import { createSpreadsheet, describeSpreadsheet, editSpreadsheet, readSpreadsheet, spreadsheetRows } from "./spreadsheet";
-import { createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
+import { appProblems, createDesign, InvalidChanges, preview, reviseDesign, type ChangeProblem, type DesignChange } from "./store";
 
 export const reviseName = "paseo_artifacts_revise";
 export const inspectName = "paseo_artifacts_inspect";
@@ -22,13 +22,14 @@ export const reject = (code: string, problem: string, fix: string, at: Partial<P
 
 const newScreen = {
   ...screenSchema.shape,
-  // An App is source, which these tools don't take. The tools of a brief or an Ask do.
+  // An App has its source instead, and that says enough.
   mode: z.enum(["static", "interactive"]).optional()
     .describe("Static by default. Only opt into interactive for an explicitly requested self-contained JavaScript prototype, or a page that must remember what a person enters."),
   width: screenSchema.shape.width.optional(),
   height: screenSchema.shape.height.optional(),
   notes: z.string().max(notesLimit).optional().describe("Speaker notes, for slides only"),
-  html: z.string().describe("Complete HTML document. Every visible element needs a unique data-art-id. Follow the guide in " + inspectName),
+  source: z.string().optional().describe("Only for an App, instead of html and mode: its complete TSX source. Follow the app guide in " + inspectName),
+  html: z.string().optional().describe("Complete HTML document. Every visible element needs a unique data-art-id. Follow the guide in " + inspectName),
 };
 const cell = z.union([z.string(), z.number(), z.boolean()]).transform(String).pipe(cellInput).nullable();
 const planned = z.number().int().min(1).max(slideLimit).optional()
@@ -36,9 +37,9 @@ const planned = z.number().int().min(1).max(slideLimit).optional()
 export const createInput = z.object({
   request: z.string().trim().min(1).max(120)
     .describe("Your own short ID for this one artifact. Repeat it on every retry. Use a new one for another artifact."),
-  format: z.enum(["design", "document", "slides", "spreadsheet"]),
+  format: z.enum(formatKeys),
   title: z.string().trim().min(1).max(64).optional().describe("Short name, not the brief. A document uses its # heading instead"),
-  screens: z.array(z.object(newScreen)).min(1).max(slideLimit).optional().describe("Design screens, or slides in order"),
+  screens: z.array(z.object(newScreen)).min(1).max(slideLimit).optional().describe("Design screens, slides in order, or one App"),
   planned,
   controls: controlsSchema.optional().describe("Designs and slides: starting values the user can adjust"),
   markdown: z.string().optional().describe("Document: complete Markdown that starts with a # title"),
@@ -77,9 +78,9 @@ export const reviseInput = z.object({
   planned,
 });
 export const inspectInput = z.object({
-  guide: z.enum(["design", "document", "slides", "spreadsheet"]).optional().describe("How to make this format"),
+  guide: z.enum(formatKeys).optional().describe("How to make this format"),
   artifact: z.string().max(300).optional().describe("Artifact ID such as design/logo-concepts-1a2b3c4d5e6f"),
-  screen: z.string().max(120).optional().describe("One screen or slide, with its HTML"),
+  screen: z.string().max(120).optional().describe("One screen or slide, with its HTML or an App’s source"),
   element: elementId.optional().describe("With screen: only the element with this data-art-id"),
   find: z.string().min(1).max(512).optional().describe("Only the places with this exact text, in a screen or a document"),
   sheet: z.string().max(31).optional().describe("Sheet name. Default the first"),
@@ -136,32 +137,48 @@ const tooLong = (fix: string) => reject("too-long", "This is too long for one re
 
 // What a screen's file holds: HTML, or an App's source, which stays readable when it can't run.
 const textOf = (board: Awaited<ReturnType<typeof preview>>["boards"][number]) => (board.mode === "component" && "source" in board && board.source) || board.html;
+type Sent = z.infer<z.ZodObject<typeof newScreen>>;
+const unclear = ({ source, html }: Sent) =>
+  (source === undefined) === (html === undefined)
+    ? [{ code: "html-or-source", problem: "A screen is either a page or an App.", fix: "Send html for a page, or source for an App. Never both." }]
+    : [];
+// In storage an App is a screen whose content is its source.
+const stored = ({ source, html, ...screen }: Sent) =>
+  source === undefined ? { ...screen, html: html! } : { ...screen, mode: "component" as const, html: source };
 const design: Adapter = {
-  content: { design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
+  content: { app: ["title", "screens"], design: ["title", "screens", "controls"], slides: ["title", "screens", "controls", "planned"] },
   ops: (deck) => ["screen", "element", "replace", ...(deck ? (["notes", "move"] as const) : [])],
   parts: ["screen", "element", "find", "start", "end"],
   async check({ format, screens = [] }) {
     const problems: Problem[] = [];
     const seen = new Set<string>();
     const size = (index: number) => ({ width: screens[index].width ?? slideSize.width, height: screens[index].height ?? slideSize.height });
-    if (format === "design" && screens.length > 24)
+    if (format !== "slides" && screens.length > 24)
       problems.push({ code: "too-many-screens", problem: `This has ${screens.length} screens.`, fix: "Keep a design to 24." });
-    for (const [index, { id, html, mode, notes }] of screens.entries()) {
+    for (const [index, screen] of screens.entries()) {
+      const { id, html, source, mode, notes } = screen;
       if (seen.has(id))
         problems.push({ code: "duplicate-screen", screen: id, problem: "Two screens share this ID.", fix: "Give every screen its own ID." });
       seen.add(id);
       const wrong = format === "slides" && sizeError(size(index), index ? size(0) : undefined);
       if (wrong) problems.push({ code: "slide-size", screen: id, problem: `This slide is ${size(index).width}×${size(index).height}.`, fix: wrong });
-      if (format === "design" && notes !== undefined)
+      if (format !== "slides" && notes !== undefined)
         problems.push({ code: "unexpected-field", screen: id, problem: "Only slides have notes.", fix: "Leave out notes, or use format slides." });
-      problems.push(...[...boardProblems(html, mode), ...(await imageProblems(html))].map((problem) => ({ ...problem, screen: id })));
+      const found =
+        source !== undefined && format === "slides"
+          ? [{ code: "app-in-slides", problem: "A slide can’t be an App.", fix: "Send the slide as html, or make the App an artifact of its own." }]
+          : source === undefined && format === "app"
+            ? [{ code: "missing-source", problem: "This screen has no source.", fix: "Send the App’s complete TSX in source, not in html." }]
+            : unclear(screen);
+      if (!found.length) found.push(...(source === undefined ? [...boardProblems(html!, mode), ...(await imageProblems(html!))] : await appProblems(source)));
+      problems.push(...found.map((problem) => ({ ...problem, screen: id })));
     }
-    problems.push(...(await pixelProblems(screens.map(({ html }) => html))));
+    problems.push(...(await pixelProblems(screens.map(({ html, source }) => source ?? html ?? ""))));
     return problems;
   },
   create: ({ root, project }, { format, title, screens, controls, planned }, owner, suffix) =>
     createDesign(root, project, suffix, {
-      title: title!, owner, controls, planned, screens: screens!, kind: format === "slides" ? "deck" : undefined,
+      title: title!, owner, controls, planned, screens: screens!.map(stored), kind: format === "slides" ? "deck" : undefined,
     }),
   async describe({ root, project }, key) {
     const { kind, title, revision, boards, planned } = await preview(root, key, project);
@@ -176,7 +193,7 @@ const design: Adapter = {
       ].map((warning) => ({ screen: board.id, warning })),
     );
     return {
-      format: kind ? "slides" : "design", title, revision, screens: ids,
+      format: displayFormat({ type: "design", kind, ...opensApp(saved) }), title, revision, screens: ids,
       ...(planned && {
         unfinished: {
           saved: saved.length, planned,
@@ -282,7 +299,11 @@ const design: Adapter = {
   async revise({ root, project }, key, revision, changes, options) {
     const unnamed = changes.findIndex((change) => change.op === "replace" && !change.screen);
     if (unnamed >= 0) throw reject("missing-field", "This change names no screen.", "Pass the screen to change.", { change: unnamed + 1 });
-    return { revision: await reviseDesign(root, key, project, revision, changes as DesignChange[], options) };
+    const wrong = changes.flatMap((change, index) =>
+      change.op === "screen" ? unclear(change).map((problem) => ({ ...problem, change: index + 1, screen: change.id })) : []);
+    if (wrong.length) throw new InvalidChanges(wrong);
+    const ready = changes.map((change) => (change.op === "screen" ? { op: change.op, ...stored(change) } : change));
+    return { revision: await reviseDesign(root, key, project, revision, ready as DesignChange[], options) };
   },
 };
 
@@ -432,8 +453,9 @@ export const adapters: Record<StoredFormat, Adapter> = { design, document, sprea
 
 const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
 const interactive = `Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts. ${remembering}`;
-export const guides: Record<Exclude<Format, "app">, string> = {
-  design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. ${interactive}\n${guidance.design.replace(revisionGuide + "\n", "").replace(addApp, "")}`,
+export const guides: Record<Format, string> = {
+  app: `Use format app. ${chatApp(inspectName, reviseName)}`,
+  design: `Each screen is ${page} Link screens with <button data-art-id="open" data-art-to="screen-id">. ${interactive}\n${guidance.design.replace(revisionGuide + "\n", "").replace(addApp, "")}\nMockups and page layouts are pages like these. For something that has to work with data or input, such as a dashboard, calculator or tracker, use format app, or add a screen with source to this design. Read the app guide first.`,
   slides: `Each slide is a screen of 1920×1080: ${page} ${interactive} Order the screens as the deck. One call takes about 100 KB. For a longer deck set planned to the full number of slides, send the first ones, then add the rest with ${reviseName} and op screen. The deck is unfinished until every planned slide is saved.\n${guidance.slides.replace(revisionGuide + " " + slideGuide + "\n", "").replace("On each new render include screen.notes", "On every slide include notes")}`,
   document: `Send complete plain Markdown. No front matter, wrapper fence or HTML.\n${guidance.document}`,
   spreadsheet: `Send every sheet with its rows from A1. Cells hold what a person would type in Excel: 14.5, "2027-05-01", "=SUM(D2:D9)". Start with a header row, keep one kind of value per column and give amounts a number format. A count of days between dates shows as a date unless you give its column the format "0". Use live formulas for totals, and refer to other sheets as Rates!B2. Later insert rows inside a total’s range so its formula expands. A saved workbook can still list formulaErrors. Fix those before you call it done.`,

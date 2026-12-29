@@ -5030,27 +5030,18 @@ test("the read of an emptied HTML screen is refused, not recorded and gives no A
   assert.deepEqual(await known(), ["screen " + id]);
 });
 
-test("a check says that it can’t draw an App, and the tools for any chat don’t offer to make one", async (t) => {
-  const { artifact, run, view, key, saved, open, revise } = await savedApp(t);
-  assert.doesNotMatch(saved.text!, /paseo_artifacts_check/);
-  const { revision } = await view(key);
-  for (const input of [{}, { screens: ["sales"] }]) {
-    const result = await run("check", { artifact, revision, ...input });
-    assert.equal(result.status, "validated", JSON.stringify(result));
-    assert.match(result.preview, /can’t draw an App/);
-  }
-  // Beside a page, the page is drawn and the App still counts as not checked.
+test("a check opens an App and says that nobody used it", async (t) => {
+  const { artifact, run, view, key, saved, revise } = await savedApp(t);
+  assert.match(saved.text!, /paseo_artifacts_check/);
+  const app = await run("check", { artifact, revision: (await view(key)).revision });
   const page = '<html><body><h1 data-art-id="title">Page</h1></body></html>';
   assert.equal((await revise({ op: "screen", id: "about", title: "About", width: 900, height: 600, html: page })).status, "saved");
   const mixed = await run("check", { artifact, revision: (await view(key)).revision });
-  assert.equal(mixed.status, "validated", JSON.stringify(mixed));
-  if (mixed.screens) {
-    assert.deepEqual(mixed.screens.map(({ screen }: { screen: string }) => screen), ["about"]);
-    assert.match(mixed.next, /can’t draw an App/);
-  } else assert.match(mixed.preview, /unavailable/); // No Chrome here.
-  const create = (await open())!.find(({ name }) => name === "paseo_artifacts_create")!;
-  const screens = (mode?: string) => [{ id: "one", title: "One", html: "<html><body></body></html>", mode }];
-  const input = { request: "one", format: formatSchema.enum.design, title: "One" };
-  assert.ok(create.input.safeParse({ ...input, screens: screens("interactive") }).success);
-  assert.ok(!create.input.safeParse({ ...input, screens: screens("component") }).success);
+  if (!app.screens) return void assert.match(app.preview, /unavailable/); // No Chrome here.
+  assert.equal(app.status, "preview-checked", JSON.stringify(app));
+  // At its own width and the panel's.
+  assert.deepEqual(app.screens.map(({ screen }: { screen: string }) => screen), ["sales", "sales"]);
+  assert.match(app.next, /open all 2 images.*Nobody clicked or typed/s);
+  assert.equal(mixed.status, "preview-checked", JSON.stringify(mixed));
+  assert.deepEqual(mixed.screens.map(({ screen }: { screen: string }) => screen), ["sales", "sales", "about"]);
 });

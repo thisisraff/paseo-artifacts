@@ -567,6 +567,8 @@ try {
     await page.getByText("Error on line 3", { exact: true }).first().waitFor();
     assert.equal(await typed(), "Half a thought");
     await shot("attached");
+    // Paseo 0.21 shows the button only under the pointer.
+    await page.getByText("Error on line 3", { exact: true }).first().hover();
     await page.getByRole("button", { name: /^remove/i }).first().click();
     await button("Fix with agent").waitFor();
     // The studio still shows the version before this edit, so the server refuses.
@@ -581,7 +583,7 @@ try {
   });
   // Opens another tab beside the studio, then comes back.
   const away = async (meanwhile = () => page.waitForTimeout(1000)) => {
-    const studioTab = page.getByTestId(/^workspace-tab-/).getByText("Artifacts", { exact: true }).last();
+    const studioTab = page.getByTestId(/^workspace-tab-.*artifacts-studio/).last();
     const bar = await studioTab.boundingBox();
     await page.getByRole("button", { name: "New tab" }).last().click();
     await page.getByRole("menuitem", { name: /^Agent/ }).or(page.getByText("Agent", { exact: true })).last().click();
@@ -932,7 +934,7 @@ try {
   });
   const askedElsewhere = dataSent;
   group = "data";
-  const packed = (text) => frame.getByText(text, { exact: true }).waitFor();
+  const packed = (text) => see(text);
   const item = (name) => frame.getByLabel(name, { exact: true });
   // What a still shows, wherever it is drawn.
   const pictured = (text) => until(`a picture with "${text}"`, async () =>
@@ -946,7 +948,10 @@ try {
     }
     await item("Towel").check();
     await packed("1 of 3 packed");
+    // Never saved, so it's gone once the new run is here.
+    await frame.getByLabel("New item").fill("Half typed");
     await act("Restart");
+    await until("the App to start again", async () => (await frame.getByLabel("New item").inputValue({ timeout: 500 }).catch(() => "gone")) === "", 10000);
     await packed("1 of 3 packed");
     assert.deepEqual([await item("Towel").isChecked(), await item("Passport").isChecked()], [true, false]);
     // Closed right after a change, which still has to arrive.
@@ -971,8 +976,11 @@ try {
     await packed("2 of 3 packed");
     await item("Charger").check();
     await packed("3 of 3 packed");
-    const { data } = JSON.parse(await readFile(join(studio, "artifacts/designs", saved["Packing app"].key, "state.json"), "utf8"));
-    assert.deepEqual(data.items.map((x) => x.done), [true, true, true]);
+    // The App shows a tick before it's saved.
+    await until("the third tick to be saved", async () => {
+      const { data } = JSON.parse(await readFile(join(studio, "artifacts/designs", saved["Packing app"].key, "state.json"), "utf8"));
+      return data.items.length === 3 && data.items.every((x) => x.done);
+    });
     assert.ok(await button("Undo").or(button("Undo revision")).isDisabled(), "saved data went into history");
     return "and it still saves, outside the history";
   });
@@ -1062,8 +1070,7 @@ try {
     await button("Delete").click();
     const dir = (root) => join(root, "artifacts/designs", saved["Packing app"].key, "state.json");
     await until("the data to be deleted", () => readFile(dir(studio)).then(() => false, (e) => e.code === "ENOENT"));
-    const copy = JSON.parse(await readFile(dir(second), "utf8"));
-    assert.equal(copy.data.items.length, 4);
+    await until("the copy's new item to be saved", async () => JSON.parse(await readFile(dir(second), "utf8")).data.items.length === 4);
     return "the copy kept its own 4 items";
   });
   group = "";

@@ -114,3 +114,37 @@ test("on Linux a preview's memory is its share of pages, read from smaps_rollup"
   // A process whose share can't be read counts its whole RSS, never nothing.
   assert.equal(footprint([{ rss: 400_000, pss: 90_000 }, { rss: 300_000, pss: undefined }, { rss: 50_000 }]), 440_000);
 });
+
+test("an App is opened and drawn at its own width and the panel's, with its crash", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "preview-app-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = (body: string, before = "") =>
+    `import { useBoardData } from "artifacts";\nimport { BarChart, Bar } from "recharts";\nexport default function App() {\n  const [items] = useBoardData("items", ["Towel"]);\n  ${before}\n  return ${body};\n}`;
+  const size = { width: 900, height: 300, mode: "component" as const };
+  const { key } = await createDesign(root, root, "a1b2c3d4e5f7", {
+    title: "List", owner: "chat",
+    screens: [
+      { id: "fine", ...size, html: app('<main className="bg-red-600" style={{ height: 1200 }}><p>{items[0]}</p><BarChart width={300} height={200} data={[{ a: 1 }]}><Bar dataKey="a" isAnimationActive={false} /></BarChart></main>') },
+      { id: "wide", ...size, html: app("<div style={{ width: 700 }}>Wide</div>") },
+      { id: "crash", ...size, html: app("<p>{items.missing.length}</p>") },
+      { id: "loop", ...size, html: app("<p>Never</p>", "for (;;) {}") },
+    ],
+  });
+  const design = await preview(root, key);
+  const board = (id: string) => design.boards.filter((item) => item.id === id);
+  const now = async () => true;
+  const result = await drawScreens(root, key, design, [...board("fine"), ...board("wide"), ...board("crash")], now);
+  assert.ok("checked" in result, JSON.stringify(result));
+  assert.deepEqual(result.checked.map(({ screen, status }) => [screen, status]),
+    ["fine", "fine", "wide", "wide", "crash", "crash"].map((id) => [id, "preview-checked"]));
+  const [fine, narrow, wide, cut, crash] = result.checked;
+  assert.deepEqual([fine.findings, narrow.findings, wide.findings], [undefined, undefined, undefined]);
+  assert.match(fine.shows!, /App just opened.*no saved data/);
+  assert.match(cut.findings!.join(), /700px wide on a 480px screen/);
+  assert.match(crash.findings!.join(), /The App crashed: .*undefined/);
+  const sizes = await Promise.all([fine, narrow].map(async ({ image }) => imageSize(await readFile(image!))));
+  assert.deepEqual(sizes.map(({ width }) => width), [900, 480]);
+  assert.ok(sizes.every(({ height }) => height >= 1200));
+  const stuck = await drawScreens(root, key, design, board("loop"), now);
+  assert.ok("checked" in stuck && stuck.checked.every(({ status }) => status === "failed"), JSON.stringify(stuck));
+});

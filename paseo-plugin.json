@@ -2,6 +2,7 @@
   "id": "paseo-artifacts",
   "name": "Artifacts",
   "description": "Designs, documents, spreadsheets and slides you and your agents make and revise together.",
+  "icon": "assets/icon.png",
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
   "media": [
     "docs/media/design-1440-light.png",

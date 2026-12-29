@@ -131,8 +131,7 @@ export function NewArtifact({
   };
   const { agentId, attachment, newWorkspace } = state;
   const copy = attachment?.mode === "copy";
-  const choice = copy ? displayFormat(attachment.card) : state.choice;
-  const format = output(state);
+  const choice = output(state);
   const [picking, pick] = useState(false);
   const [checking, check] = useState(false);
   const verify = useRpc(inspectVersion);
@@ -170,7 +169,8 @@ export function NewArtifact({
   const model = useLibraryModel(
     host,
     workspaceId ?? (anywhere ? { project: anywhere } : undefined),
-    format,
+    // Before a choice, the models for the first type. They only differ when a provider lacks some tools.
+    choice ?? formatKeys[0],
   );
   const create = useRpc(createArtifact);
   function keep(state: BriefState) {
@@ -253,7 +253,7 @@ export function NewArtifact({
   const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 };
   const running = chat?.status === "running" && !pending;
   const stuck = placed && !agentId && model.stuck;
-  const disabled = busy || !draft.trim() || !placed || (agentId ? !chosen || running : !model.model);
+  const disabled = busy || !draft.trim() || !choice || !placed || (agentId ? !chosen || running : !model.model);
 
   // One line, above Create, for whatever needs saying. The most urgent wins.
   const failure =
@@ -294,6 +294,7 @@ export function NewArtifact({
     if (state.notice) return { text: state.notice };
     if (places.projects && !places.projects.length)
       return { text: "Add a project in Paseo to create an artifact." };
+    if (!choice) return { text: "Choose a type to create." };
     if (!projectId) return { text: "Choose a project and a workspace to create." };
     if (!placed) return { text: "Choose a workspace to create." };
     if (!agentId && model.problem) return { text: model.problem, bad: model.failed };
@@ -644,29 +645,34 @@ export function NewArtifact({
           accessibilityLabel="Type"
           style={{
             ...row,
-            gap: 2,
+            gap: 5,
             alignContent: "flex-start",
             // A phone needs two rows for all types. Keep both, whatever they hold.
-            ...(compact ? { flexWrap: "wrap", height: 66 } : { height: 32 }),
+            ...(compact ? { flexWrap: "wrap", height: 69 } : { height: 32 }),
           }}
         >
-          {(copy ? [choice] : [undefined, ...formatKeys]).map((key) => (
+          {(copy && choice ? [choice] : formatKeys).map((key) => (
             <Pressable
-              key={key ?? "auto"}
+              key={key}
               accessibilityRole="radio"
-              accessibilityLabel={key ? formats[key] : "Auto"}
+              accessibilityLabel={formats[key]}
               aria-checked={choice === key}
               accessibilityState={{ checked: choice === key }}
               disabled={busy || copy}
               onPress={() => update({ ...state, choice: key })}
               style={{
                 height: 32,
-                justifyContent: "center",
-                paddingHorizontal: 10,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 8,
                 borderRadius: 8,
+                borderWidth: 1,
+                borderColor: choice === key ? c.foregroundMuted : c.border,
                 backgroundColor: choice === key ? c.surface2 : "transparent",
               }}
             >
+              <Icon name={formatTable[key].icon} size={14} color={choice === key ? c.foreground : c.foregroundMuted} />
               <Text
                 numberOfLines={1}
                 style={{
@@ -675,7 +681,7 @@ export function NewArtifact({
                   fontWeight: choice === key ? "600" : "400",
                 }}
               >
-                {key ? formats[key] : choice ? "Auto" : "Auto · " + formats[format]}
+                {formats[key]}
               </Text>
             </Pressable>
           ))}

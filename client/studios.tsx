@@ -14,7 +14,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { type ComponentType, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { creating } from "../shared/settings";
-import { fileTitle, formats, listArtifacts, storedFormat, type StoredFormat } from "../shared/library";
+import { displayFormat, fileTitle, formats, formatTable, listArtifacts, storedFormat, type StoredFormat } from "../shared/library";
 import {
   chatArtifact,
   pillTarget,
@@ -28,6 +28,7 @@ import {
   besideChat,
   reuseChooser,
   sessionSchema,
+  showing,
   type OpenStudio,
   type Target,
   type CanvasState,
@@ -37,6 +38,7 @@ import { Editor, FilePicker, LibraryPoster } from "./editor";
 import { DocumentEditor } from "./document";
 import { Chooser } from "./chooser";
 import { SpreadsheetEditor } from "./spreadsheet";
+import { artifactsIcon } from "../shared/icon";
 
 const editors = {
   design: Editor,
@@ -99,7 +101,7 @@ export function ArtifactPill({
   if (settings.status !== "ready" || !settings.values.pill) return null;
   return (
     <ComposerPill
-      icon="Layers"
+      icon={artifactsIcon}
       label="Artifact"
       title="Create an artifact"
       onPress={() => {
@@ -133,7 +135,8 @@ function ChatCard({
     refetchInterval: agent?.running ? 5000 : false,
   });
   const file = chatArtifact(agent?.link, workspaceId, agentId, files.data ?? []);
-  if (!file || files.isError) return null;
+  const shown = useWorkspaceLayout(workspaceId, (layout) => !!file && showing(layout, file.type, file.key));
+  if (!file || files.isError || shown) return null;
   const c = theme.colors;
   const badge = (
     <View
@@ -147,7 +150,7 @@ function ChatCard({
       }}
     >
       <Icon
-        name={file.type === "document" ? "FileText" : file.type === "spreadsheet" ? "Table" : file.app ? "AppWindow" : "Layers"}
+        name={formatTable[displayFormat(file)].icon}
         size={22}
         color={c.foregroundMuted}
       />
@@ -161,6 +164,8 @@ function ChatCard({
       style={({ pressed }) => ({
         maxWidth: 400,
         width: "100%",
+        // Paseo leaves room below this, but none above.
+        marginTop: 16,
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
@@ -205,7 +210,7 @@ function Workspace(props: PluginWorkspacePanelProps<Target> & { open: OpenStudio
   // Functional updates keep a late save or brief completion scoped to its own key.
   const [session, update] = useState(restored);
   const layout = useWorkspaceLayout(workspaceId);
-  const { setModified, id, state } = tab;
+  const { setModified, setTitle, id, state } = tab;
   const { compact } = props.layout;
   useLayoutEffect(() => {
     if (choosing && reuseChooser(layout, { id, state })) return;
@@ -241,6 +246,9 @@ function Workspace(props: PluginWorkspacePanelProps<Target> & { open: OpenStudio
     enabled: !choosing && !barred,
     refetchInterval: 5000,
   });
+  const shown = files.data?.find((f) => f.key === (design ?? document ?? spreadsheet));
+  const title = shown && !shown.broken ? fileTitle(shown.key, shown.title) : null;
+  useEffect(() => setTitle(title), [setTitle, title]);
   if (choosing)
     return (
       <Chooser

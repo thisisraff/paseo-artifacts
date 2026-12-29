@@ -384,10 +384,15 @@ export function Canvas(props: CanvasProps) {
     focus(id);
     recent.set(identity, id);
   }
+  // The widest a single page's content has been, for this version of the page.
+  const [content, setContent] = useState<{ html: string | null; width: number }>();
   const layout = layoutBoards(boards).map((b) => (draft?.id === b.id ? { ...b, ...draft } : b));
   const single =
     !active && layout.length === 1
-      ? singleBoardView(layout[0], size.width, size.height, fitSingle)
+      ? singleBoardView(
+          layout[0], size.width, size.height, fitSingle,
+          content?.html === boards[0].html ? content?.width : 0,
+        )
       : null;
   const placed = single ? [single.rect] : layout;
   const visible = active ? placed.filter((b) => b.id === active.id) : placed;
@@ -661,6 +666,11 @@ export function Canvas(props: CanvasProps) {
     if (!m || m.board !== board.id) return;
     if (m.type === "geometry") {
       editor.measure(board.id, m.elements);
+      // Skip a measurement of an earlier size, such as before the pane was laid out.
+      const { frame = 0, content: width = 0 } = m;
+      const { html } = boards.find((b) => b.id === board.id)!;
+      if (single && size.width > 0 && Math.abs(frame - board.width) <= 1 && width > frame + 1)
+        setContent((old) => (old?.html === html && old.width >= width ? old : { html, width }));
       return;
     }
     if (active?.id !== board.id) return;
@@ -836,7 +846,7 @@ export function Canvas(props: CanvasProps) {
                 label: "100%",
                 press: () => {
                   if (single) setFitSingle(false);
-                  setView(single ? null : zoomAt(view, 1, size.width / 2, size.height / 2));
+                  setView(single && single.rect.width <= size.width ? null : zoomAt(view, 1, size.width / 2, size.height / 2));
                 },
               },
               {
@@ -996,7 +1006,7 @@ export function Canvas(props: CanvasProps) {
                     width: b.width,
                     height:
                       singleLive && !fitSingle
-                        ? Math.min(b.height, Math.max(1, size.height - 32))
+                        ? Math.min(b.height, Math.max(1, (size.height - 32) / (single?.view.zoom ?? 1)))
                         : b.height,
                   }}
                 >

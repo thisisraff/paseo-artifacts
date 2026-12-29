@@ -102,6 +102,7 @@ export async function recordDemo(url) {
       await brief.evaluate(input => { input.spellcheck = false; });
       await brief.pressSequentially(forRecording("Design a summer booking page for Northwind. Port Azure to Pine Bay, 54 minutes, $28. Include a coastal illustration."), { delay: 20 });
       await wait(300);
+      await click(page.getByRole("radio", { name: "Design", exact: true }));
       for (const [name, value] of [["Project", "Northwind"], ["Workspace", "Coast Line"], ["Chat", "Design studio"]]) {
         await click(page.getByRole("button", { name: new RegExp("^" + name + ", ") }));
         await click(page.getByRole("menuitemradio", { name: value, exact: true }));
@@ -136,7 +137,7 @@ export async function recordDemo(url) {
       await click(button("Restore pane"));
       await click(button("Ask · 1"));
       await text("1 pin is in the chat.").waitFor();
-      await page.waitForFunction(() => document.activeElement.tagName === "TEXTAREA");
+      await page.waitForFunction(() => document.activeElement.matches("textarea, [contenteditable=true]"));
       console.log("Pin attached");
       await wait(900);
       await page.keyboard.type(forRecording("Apply the pin and keep the illustration."), { delay: 57 });

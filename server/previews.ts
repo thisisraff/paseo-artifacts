@@ -5,6 +5,9 @@ import { usesData } from "../shared/board-data";
 import { variables } from "../shared/controls";
 import type { Controls } from "../shared/design";
 import { guard } from "../shared/guard";
+import { appPage } from "../shared/app-runtime";
+import { checkApp } from "./app";
+import { appRuntime } from "./app-runtime";
 import { draw, NoBrowser, type Sheet } from "./browser";
 import { artifactRoot, artifactsFolder } from "./files";
 import { embedImages } from "./images";
@@ -28,6 +31,14 @@ const emptyData = `<script>(() => {
   });
   document.currentScript.remove();
 })()</script>`;
+
+// The App runtime reports a crash to the studio in a message. Here the page is its own studio, so
+// throw it again for the browser to see.
+const crashes = `<script>addEventListener("message", ({ data }) => {
+  if (data?.type === "app-error" && data.kind === "crash") setTimeout(() => { throw Error("The App crashed: " + data.message); });
+}); document.currentScript.remove();</script>`;
+// The Artifacts panel beside a chat, where the user usually sees an App first.
+const panel = 480;
 
 type Board = Awaited<ReturnType<typeof preview>>["boards"][number];
 export type Checked = {
@@ -76,12 +87,31 @@ async function keep(root: string, key: string, { revision, boards }: { revision:
     names.set(screen, join(root, artifactsFolder, folder, name));
   }
   // A long deck is checked in several calls, so the pictures from the earlier ones have to stay.
-  const checking = new Set(boards.map(({ id }) => picture(key, revision, id)));
+  const checking = new Set(boards.flatMap(({ id }) => [id, id + " panel"].map((name) => picture(key, revision, name))));
   const own = await pictures(dir, key);
   const dated = await Promise.all(own.map(async (name) => ({ name, at: (await stat(join(dir, name))).mtimeMs })));
   for (const { name } of dated.sort((a, b) => b.at - a.at).slice(kept))
     if (!checking.has(name)) await unlink(join(dir, name)).catch(() => {});
   return names;
+}
+
+type View = Sheet & { board: Board; name: string; data: boolean };
+async function views(board: Board, controls: Controls | null): Promise<View[]> {
+  const { id, html, mode, width, height } = board;
+  if (mode === "component") {
+    const source = ("source" in board && board.source) || "";
+    const { code = "" } = await checkApp(source);
+    const page = "<!doctype html>" + guard + emptyData + crashes + appPage(appRuntime().text, await embedImages(code));
+    const sheet = { board, html: page, height, scripts: true, app: true, data: usesData(source) || source.includes("useBoardData") };
+    return [...new Set([width, Math.min(width, panel)])].map((width, index) => ({ ...sheet, width, name: id + (index ? " panel" : "") }));
+  }
+  const live = mode === "interactive";
+  const page = await embedImages(html!);
+  // The viewer's frame puts a doctype first too. Without it the guard, or a page that has none, means quirks mode.
+  return [{
+    board, name: id, html: "<!doctype html>" + (live ? guard + emptyData : "") + page, width, height, scripts: live,
+    variables: live ? {} : values(html!, controls), data: live && usesData(html!),
+  }];
 }
 
 // `current` says whether the drawn revision is still the saved one, after drawing took its time.
@@ -94,14 +124,7 @@ export async function drawScreens(
   signal?: AbortSignal,
 ): Promise<{ checked: Checked[] } | { unavailable: string } | { stale: true }> {
   const { revision, controls } = design;
-  const sheets: Sheet[] = await Promise.all(
-    boards.map(async ({ html, mode, width, height }) => {
-      const live = mode === "interactive";
-      const page = await embedImages(html!);
-      // The viewer's frame puts a doctype first too. Without it the guard, or a page that has none, means quirks mode.
-      return { html: "<!doctype html>" + (live ? guard + emptyData : "") + page, width, height, scripts: live, variables: live ? {} : values(html!, controls) };
-    }),
-  );
+  const sheets = (await Promise.all(boards.map((board) => views(board, controls)))).flat();
   let drawn;
   try {
     drawn = await draw(sheets, signal);
@@ -111,15 +134,15 @@ export async function drawScreens(
   }
   if (!(await current())) return { stale: true };
   const files = await keep(root, key, design, drawn.flatMap((result, index) =>
-    "png" in result ? [{ screen: boards[index].id, png: result.png }] : []));
+    "png" in result ? [{ screen: sheets[index].name, png: result.png }] : []));
   return {
     checked: drawn.map((result, index) => {
-      const { id, html, mode, width, height } = boards[index];
+      const { board: { id }, name, width, height, app, data } = sheets[index];
       if ("failed" in result) return { screen: id, status: "failed", problem: result.failed };
       return {
-        screen: id, status: "preview-checked", image: files.get(id),
-        shows: `Screen ${id} at revision ${revision}, in a ${width}×${height} viewport` +
-          (mode === "interactive" && usesData(html!) ? ". It was drawn with no saved data: the user’s entries were neither shown nor tested" : ""),
+        screen: id, status: "preview-checked", image: files.get(name),
+        shows: `Screen ${id} at revision ${revision}, ` + (app ? `an App just opened, at a width of ${width}px and full length` : `in a ${width}×${height} viewport`) +
+          (data ? ". It was drawn with no saved data: the user’s entries were neither shown nor tested" : ""),
         ...(result.findings.length && { findings: result.findings }),
       };
     }),

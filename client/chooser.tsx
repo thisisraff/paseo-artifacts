@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { listGallery } from "../shared/gallery";
 import { storageMessage } from "../shared/storage";
-import { displayFormat, fileTitle, formats, listArtifacts, type Format } from "../shared/library";
+import { displayFormat, fileTitle, formats, formatTable, listArtifacts, type Format } from "../shared/library";
 import { ago, duplicateDetails } from "./artifact-labels";
 import { projectless, projectNeeded } from "./destinations";
 import { chooserRows } from "./workspace";
@@ -14,8 +14,6 @@ type Props = Pick<PluginWorkspacePanelProps, "theme" | "host" | "workspaceId"> &
   select: (type: Format, key: string) => void;
   create: () => void;
 };
-
-const icons = { design: "Layers", document: "FileText", spreadsheet: "Table" } as const;
 
 export function Chooser({ theme, host, workspaceId, select, create }: Props) {
   const list = useRpc(listArtifacts);
@@ -153,7 +151,7 @@ export function Chooser({ theme, host, workspaceId, select, create }: Props) {
                       justifyContent: "center",
                     }}
                   >
-                    <Icon name={icons[item.type]} size={18} color={c.foregroundMuted} />
+                    <Icon name={formatTable[displayFormat(item)].icon} size={18} color={c.foregroundMuted} />
                   </View>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text numberOfLines={1} style={text}>

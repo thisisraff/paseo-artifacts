@@ -1035,13 +1035,12 @@ for (const kind of [format, "slides"] as const)
     assert.match(guide, /Show an error if saving fails/);
   });
 
-test("the guides of tools that can't make an App don't ask for one", async (t) => {
+test("the design guide points to the App guide, and the slides guide doesn't", async (t) => {
   const c = await chat(t);
-  for (const kind of [format, "slides"]) {
-    const { guide } = await c.call(inspect, { guide: kind });
-    assert.doesNotMatch(guide, /\bApps?\b|mode component|recharts/);
-    assert.match(guide, /set mode interactive/);
-  }
+  const { guide } = await c.call(inspect, { guide: format });
+  assert.match(guide, /Mockups.*tracker, use format app.*Read the app guide first/s);
+  assert.doesNotMatch(guide, /mode component|recharts/);
+  assert.doesNotMatch((await c.call(inspect, { guide: "slides" })).guide, /app guide|format app|mode component|recharts/);
 });
 
 const readSheet = "paseo_artifacts_read_spreadsheet";
@@ -1262,4 +1261,64 @@ test("a width someone sets doesn't hold up an edit", async (t) => {
   const saved = await c.change("b", c.start, c.set("B3", 5));
   assert.deepEqual([saved.status, saved.others], ["saved", undefined]);
   assert.equal((await c.rpc("artifacts.spreadsheet", { key: c.name, fromRow: 1, toRow: 5 })).widths.A, 30);
+});
+
+const appSource = (label: string) =>
+  `import { useBoardData } from "artifacts";\nexport default function App() {\n  const [count, setCount] = useBoardData("count", 0);\n  return <button data-art-id="add" onClick={() => setCount((n) => n + 1)}>${label} {count}</button>;\n}`;
+const appFormat = formatSchema.enum.app;
+
+test("an ordinary chat makes an App, checks its source and changes it", async (t) => {
+  const c = await chat(t);
+  const { guide } = await c.call(inspect, { guide: appFormat });
+  assert.match(guide, /useBoardData/);
+  assert.match(guide, /op replace/);
+  assert.doesNotMatch(guide, /paseo_artifacts_(?:render|patch)|screen\.mode/);
+  const ask = (source: string, more: object = {}) =>
+    c.call(create, { request: "tally", format: appFormat, title: "Tally", screens: [{ id: "tally", title: "Tally", source, ...more }] });
+  const broken = await ask(appSource("Add").replace("</button>", ""));
+  assert.deepEqual([broken.status, codes(broken), broken.problems[0].screen], ["rejected", ["app"], "tally"]);
+  assert.deepEqual(codes(await ask(appSource("Add").replace('"artifacts"', '"lodash"'))), ["app"]);
+  assert.deepEqual(codes(await ask(appSource("Add"), { html: page("Add") })), ["html-or-source"]);
+  assert.deepEqual(await c.designs(), []);
+
+  const saved = await ask(appSource("Add"));
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+  assert.equal(saved.format, appFormat);
+  assert.match(saved.preview, /paseo_artifacts_check/);
+  assert.equal((await ask(appSource("Add"))).repeated, true);
+  const [item] = await c.rpc("artifacts.list", {});
+  assert.deepEqual([item.title, item.app], ["Tally", true]);
+  const read = await c.call(inspect, { artifact: saved.artifact, screen: "tally" });
+  assert.equal(read.source, appSource("Add"));
+  const { sourceRevision } = (await c.rpc("artifacts.preview", { key: key(saved.artifact) })).boards[0];
+  assert.ok((await c.rpc("artifacts.app.open", { key: key(saved.artifact), board: "tally", sourceRevision })).code);
+
+  const change = (revision: string, ...changes: object[]) => c.call(revise, { artifact: saved.artifact, revision, changes });
+  const small = await change(saved.revision, { op: "replace", screen: "tally", find: "Add {", replace: "Plus {" });
+  assert.equal(small.status, "saved", JSON.stringify(small));
+  // A whole new source keeps the App's file, so the user can undo it.
+  const whole = await change(small.revision, { op: "screen", id: "tally", title: "Tally", source: appSource("More") });
+  assert.equal(whole.status, "saved", JSON.stringify(whole));
+  assert.equal((await c.call(inspect, { artifact: saved.artifact, screen: "tally" })).source, appSource("More"));
+  assert.deepEqual(codes(await change(whole.revision, { op: "screen", id: "tally", title: "Tally", html: page("Page") })), ["app-source"]);
+});
+
+test("an App joins a design as a new screen, never over a page or in a deck", async (t) => {
+  const c = await chat(t);
+  const made = await c.call(create, { request: "site", format, title: "Site", screens: [screen("home")] });
+  const add = (artifact: string, revision: string, id: string) =>
+    c.call(revise, { artifact, revision, changes: [{ op: "screen", id, title: "Tally", source: appSource("Add") }] });
+  assert.deepEqual(codes(await add(made.artifact, made.revision, "home")), ["app-source"]);
+  const both = await add(made.artifact, made.revision, "tally");
+  assert.equal(both.status, "saved", JSON.stringify(both));
+  assert.deepEqual(both.screens, ["home", "tally"]);
+  assert.equal(both.format, format);
+  const nothing = await c.call(revise, { artifact: made.artifact, revision: both.revision, changes: [{ op: "screen", id: "empty", title: "Empty" }] });
+  assert.deepEqual(codes(nothing), ["html-or-source"]);
+
+  const slides = { request: "deck", format: "slides", title: "Deck" };
+  assert.deepEqual(codes(await c.call(create, { ...slides, screens: [{ id: "one", title: "One", source: appSource("Add") }] })), ["app-in-slides"]);
+  const deck = await c.call(create, { ...slides, screens: [{ id: "one", title: "One", html: page("One") }] });
+  assert.equal(deck.status, "saved", JSON.stringify(deck));
+  assert.deepEqual(codes(await add(deck.artifact, deck.revision, "two")), ["app-in-slides"]);
 });

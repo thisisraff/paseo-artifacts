@@ -74,14 +74,18 @@ export interface View {
 
 // A single page reflows at native scale, independent of its stored canvas
 // coordinates. Keep the declared size intact for Preview and multi-board layouts.
-export function singleBoardView(board: Placed, width: number, height: number, fit: boolean) {
+// `needs` is the width its content takes: a fixed-width page can't reflow, so it is scaled instead of cut.
+export function singleBoardView(board: Placed, width: number, height: number, fit: boolean, needs = 0) {
   const inset = 16;
   // Explicit Fit must also reveal fixed-width content outside a narrow pane.
   if (fit) return { rect: board, view: fitView(board, width, height, inset) };
-  const rect = { ...board, width: Math.min(board.width, Math.max(1, width - 2 * inset)) };
+  const room = Math.max(1, width - 2 * inset);
+  const rect = { ...board, width: Math.min(board.width, Math.max(room, needs)) };
+  const zoom = Math.min(1, room / rect.width);
+  const top = zoom < 1 ? Math.max(inset, (height - rect.height * zoom) / 2) : inset;
   return {
     rect,
-    view: { x: (width - rect.width) / 2 - rect.x, y: inset - rect.y, zoom: 1 },
+    view: { x: (width - rect.width * zoom) / 2 - rect.x * zoom, y: top - rect.y * zoom, zoom },
   };
 }
 

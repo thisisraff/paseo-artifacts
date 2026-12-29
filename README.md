@@ -6,7 +6,7 @@ Open work beside your Paseo chat, edit it yourself, and ask your agent for revis
 
 *Pin a comment on any part of a design, then ask your agent to change it.*
 
-[Watch the demo video](https://github.com/thisisraff/paseo-artifacts/releases/download/v0.1.0/northwind.mp4) (79 seconds, no sound). It creates a booking page from **New artifact**, pins a comment, asks for the change and undoes it. In a second workspace, it opens a document beside the chat from **+ → Artifacts**, then a spreadsheet and a slide deck in the same pane. The chat replies, summaries and revised headline are scripted. The recording uses the actual Artifacts tools to make the edits.
+[Watch the demo video](https://github.com/thisisraff/paseo-artifacts/releases/download/v0.2.0/northwind.mp4) (85 seconds, no sound). It creates a booking page from **New artifact**, pins a comment, asks for the change and undoes it. In a second workspace, it opens a document beside the chat from **+ → Artifacts**, then a spreadsheet and a slide deck in the same pane. The chat replies, summaries and revised headline are scripted. The recording uses the actual Artifacts tools to make the edits.
 
 ## Install
 
@@ -33,7 +33,7 @@ The registry pins each release after review, so a registry install can lag behin
 To pick a specific tag or commit, install from this repository instead:
 
 ```sh
-paseo plugin install git:thisisraff/paseo-artifacts --ref v0.1.0
+paseo plugin install git:thisisraff/paseo-artifacts --ref v0.2.0
 ```
 
 You can also install in Paseo. Open **Settings → Plugins → ⋯ → Install from source**, paste `https://github.com/thisisraff/paseo-artifacts` and choose **Install**.
@@ -47,13 +47,13 @@ To move a Git install to a later release, replace `<tag>` in `paseo plugin updat
 ## Create your first artifact
 
 1. Open **Artifacts** in the sidebar. If your Library is empty and Paseo has only one computer, the creation form opens automatically. Otherwise, choose **New artifact**.
-2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. **Auto** picks the format from your description. You can also choose **Design**, **Document**, **Slides**, **Spreadsheet** or **App** yourself. An App is something that works, such as a dashboard or a calculator. It can keep what you enter, such as a to-do list, in the workspace.
+2. Describe what you want, or start from one of the examples. Try “Write a packing list for a weekend in Lisbon”. Then choose **Design**, **Document**, **Slides**, **Spreadsheet** or **App**. An App is something that works, such as a dashboard or a calculator. It can keep what you enter, such as a to-do list, in the workspace.
 3. Choose a **Project** and a **Workspace**. **New workspace** makes one in the project’s folder, named after your description. In an open workspace, **Chat** lets you start a new chat or use one you have.
 4. For a new chat, click **Choose agent** on first use, then pick a **Provider**. Paseo selects that provider’s default model, and you can change it. An open chat keeps its own agent. Then click **Create**.
 
 To work in an existing chat, just ask there, as described below. For a button above every chat’s message box, turn on **Show the Artifact button in chats** in **Settings → Plugins → Artifacts**. To open an artifact you already have next to a chat, choose **+ → Artifacts** above the chat. Briefs and any context you send through **Ask** go to your chosen agent provider.
 
-You can also just ask in any workspace chat. When you clearly want something to look at or share, such as a plan, mockup, budget or deck, the agent makes it as an artifact, and it can make several of any format in one chat. Ask it to change one and it revises the artifact you name. The agent can’t replace a screen, slide, row or passage that you changed until it has read your version. Its changes can be undone, but adding a screen or slide starts a new undo history. To be asked before anything is made, open **Settings → Plugins → Artifacts** and turn off **Create artifacts automatically when a chat clearly asks for one**. Your choice applies to every chat on that host.
+You can also just ask in any workspace chat. When you clearly want something to look at or share, such as a plan, mockup, budget, deck or habit tracker, the agent makes it as an artifact, and it can make several of any format in one chat. Ask it to change one and it revises the artifact you name. The agent can’t replace a screen, slide, row or passage that you changed until it has read your version. Its changes can be undone, but adding a screen or slide starts a new undo history. To be asked before anything is made, open **Settings → Plugins → Artifacts** and turn off **Create artifacts automatically when a chat clearly asks for one**. Your choice applies to every chat on that host.
 
 The agent can put a picture from the workspace in a design or slide. With Chrome, Chromium or Edge on the computer running the daemon, it can also look at a design it saved. That browser runs without a window, with its own temporary profile and no network. Without one, the agent is told that it hasn’t seen the result.
 
@@ -62,6 +62,7 @@ Chats that were open before you installed or updated Artifacts get this the next
 | Format | What you can do |
 | --- | --- |
 | **Designs** | Compare screens, run interactive prototypes, pin feedback and undo revisions. |
+| **Apps** | Run a small tool such as a calculator or tracker that keeps what you enter, comment on its parts and see its code. |
 | **Documents** | Edit plain Markdown, preview your draft and export a saved document to Word. Mermaid diagrams and SVG blocks show as pictures in both. |
 | **Slides** | Review individual slides and speaker notes, present the deck and export to PowerPoint. |
 | **Spreadsheets (beta)** | Edit cells and formulas, ask for changes and export to Excel. |
