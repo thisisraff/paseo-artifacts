@@ -89,7 +89,7 @@ test("closing keeps typed words and drops an untouched comment, and one thing is
   // Its pin went while it was being edited. The words are still the user's.
   assert.equal(leave({ ...note, pin: 9, text: "Note 9" }, [pin(1)])?.text, "Note 9");
   const typed = { ...note, text: "Shorter" };
-  const opens: (Open | undefined)[] = [undefined, { kind: "list" }, { kind: "pin", pin: 1 }, { kind: "style" }];
+  const opens: (Open | undefined)[] = [undefined, { kind: "list" }, { kind: "pin", pin: 1 }];
   for (const next of opens) {
     assert.deepEqual(close(next, typed, []), { open: next, comment: typed });
     assert.deepEqual(close(next, { ...note, text: "" }, []), { open: next, comment: undefined });

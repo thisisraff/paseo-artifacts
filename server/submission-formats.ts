@@ -41,7 +41,7 @@ export const createInput = z.object({
   title: z.string().trim().min(1).max(64).optional().describe("Short name, not the brief. A document uses its # heading instead"),
   screens: z.array(z.object(newScreen)).min(1).max(slideLimit).optional().describe("Design screens, slides in order, or one App"),
   planned,
-  controls: controlsSchema.optional().describe("Designs and slides: starting values the user can adjust"),
+  controls: controlsSchema.optional().describe("Leave out. Only older chats send it"),
   markdown: z.string().optional().describe("Document: complete Markdown that starts with a # title"),
   sheets: z
     .array(
@@ -451,7 +451,7 @@ const spreadsheet: Adapter = {
 
 export const adapters: Record<StoredFormat, Adapter> = { design, document, spreadsheet };
 
-const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. For adjustable values pass controls and use var(--accent) and var(--spacing) from :root on every screen.`;
+const page = `one complete HTML document ending in </body></html>, with inline CSS, system fonts and inline SVG. Give visible elements unique, stable data-art-id attributes: that exact name. For a picture, import its workspace file with ${importName} and use the src it returns. If you generated it, copy its file into the workspace first. Draw icons and logos as inline SVG. Nothing may point to a file or a URL. No scripts, event handlers, href, imports or forms. The user has no color or spacing panel, so never promise one.`;
 const interactive = `Only for an explicitly requested interactive prototype set mode interactive and use inline classic scripts. ${remembering}`;
 export const guides: Record<Format, string> = {
   app: `Use format app. ${chatApp(inspectName, reviseName)}`,

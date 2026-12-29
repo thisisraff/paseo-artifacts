@@ -2,7 +2,7 @@
 import { serializeOuter } from "parse5";
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import { filesAt, recover, type ArchiveItem } from "./revisions";
-import { inferControls } from "../shared/controls";
+import { variables } from "../shared/controls";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { designFile } from "./storage-format";
@@ -479,6 +479,15 @@ export function publish(
     if (interactiveOwner && previous?.mode === "interactive") design.owner = interactiveOwner;
     if ((initial || rename) && title) design.title = title;
     if (initial && controls) design.controls = controls;
+    // Saved controls win over the page's CSS, so a variable the agent changed has to change there too.
+    else if (design.controls && previous && !app) {
+      const was = variables(files[previous.file] ?? "");
+      const now = variables(html);
+      const changed = (key: "accent" | "spacing") =>
+        was[key] && now[key] && was[key].name === now[key].name && was[key].value !== now[key].value;
+      if (changed("accent")) design.controls.accent = now.accent.value!;
+      if (changed("spacing")) design.controls.spacing = now.spacing.value!;
+    }
     const revision = await save(
       root,
       project,
@@ -529,12 +538,12 @@ export async function edit(
     const state = await checked(root, key);
     const title = state.design.title;
     if (agent) requireDesign(agent.design, key, title);
-    const currentControls = state.design.controls ?? inferControls(state.files);
+    const currentControls = state.design.controls;
     const sameControls =
       action.kind === "controls" &&
       action.base &&
       action.base.accent === currentControls?.accent &&
-      action.base.spacing === currentControls.spacing;
+      action.base.spacing === currentControls?.spacing;
     const boardFile =
       action.kind === "text"
         ? state.design.boards.find((b) => b.id === action.board)?.file
@@ -660,13 +669,7 @@ export async function preview(root: string, key: string, project = root) {
     revision,
     boards,
     generating: design.generating,
-    controls:
-      design.controls ??
-      inferControls(
-        Object.fromEntries(
-          design.boards.filter((b) => b.mode !== "interactive").map((b) => [b.file, files[b.file]]),
-        ),
-      ),
+    controls: design.controls ?? null,
     ...(await available(project, root, design.artifactId, revision)),
   };
 }

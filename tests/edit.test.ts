@@ -191,20 +191,43 @@ test("a control commit ignores unrelated HTML updates but never clobbers changed
   assert.equal((await view()).controls?.spacing, 30);
 });
 
-test("infer CSS colour and card gap controls from an undeclared design", async (t) => {
+test("a design without saved controls shows its own CSS, and saved ones still apply", async (t) => {
   const { root, key, file, view } = await setup(t);
   const css = "<style>:root{--paper:#fff;--brand:#049;--radius:5px;--card-gap:1.5rem}</style>";
   await writeFile(file, html.replace("<body>", css + "<body>"));
-  assert.deepEqual((await view()).controls, { accent: "#004499", spacing: 24 });
+  assert.equal((await view()).controls, null);
   const { frameDocument } = await import("../client/runtime");
+  const { fitBoard } = await import("../client/fit-board");
+  const page = (await view()).boards[0].html!;
+  const drawn = fitBoard({ html: page, width: 800, height: 600 }, 400)!.html.replace(page, "");
+  assert.doesNotMatch(drawn, /--/);
+  assert.match(frameDocument(page, "first", null), /var controls=null/);
   const controls = { accent: "#556677", spacing: 8 };
   await store.edit(root, key, (await view()).revision, { kind: "controls", values: controls });
-  const script = frameDocument((await view()).boards[0].html!, "first", controls).split(
-    "</script>",
-  )[0];
+  assert.deepEqual((await view()).controls, controls);
+  const script = frameDocument(page, "first", controls).split("</script>")[0];
   assert.match(script, /--brand/);
   assert.match(script, /--card-gap/);
   assert.doesNotMatch(script, /--radius/);
+  await store.edit(root, key, (await view()).revision, { kind: "undo" });
+  assert.equal((await view()).controls, null);
+});
+test("an agent's new value for a controlled variable replaces the saved one, and Undo brings it back", async (t) => {
+  const { root, key, view } = await setup(t);
+  const page = html.replace("<body>", "<style>:root{--accent:#112233;--spacing:12px}</style><body>");
+  const size = { id: "first", title: "First", width: 900, height: 720 };
+  const render = async (next: string, batch: string) =>
+    store.publish(root, key, next, undefined, size, (await view()).boards[0].sourceRevision!, root, undefined, batch);
+  await render(page, "one");
+  const saved = { accent: "#aa0000", spacing: 30 };
+  await store.edit(root, key, (await view()).revision, { kind: "controls", values: saved });
+  // Another change to the page keeps what was saved.
+  await render(page.replace("Rain", "Snow"), "two");
+  assert.deepEqual((await view()).controls, saved);
+  await render(page.replace("#112233", "#00aa55"), "three");
+  assert.deepEqual((await view()).controls, { accent: "#00aa55", spacing: 30 });
+  await store.edit(root, key, (await view()).revision, { kind: "undo" });
+  assert.deepEqual((await view()).controls, saved);
 });
 test("text draft is based on its own HTML and survives a different board's revision", async (t) => {
   const { root, key, view, file } = await setup(t);
@@ -225,15 +248,4 @@ test("text draft is based on its own HTML and survives a different board's revis
   await store.edit(root, key, before.revision, action);
   assert.match(await readFile(file, "utf8"), /Hand/);
   await assert.rejects(store.edit(root, key, before.revision, action), store.ChangedDesign);
-});
-
-test("undeclared controls use the best named property across all screens", async () => {
-  const { inferControls } = await import("../shared/controls");
-  assert.deepEqual(
-    inferControls({
-      "a.html": "<style>:root{--ink:#222;--card-gap:22px}</style>",
-      "b.html": "<style>:root{--brand:rgb(0, 74, 90);--radius:8px}</style>",
-    }),
-    { accent: "#004a5a", spacing: 22 },
-  );
 });

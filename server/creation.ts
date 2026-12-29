@@ -150,7 +150,7 @@ const writingInstructions =
 const deckBrief =
   "Render up to 100 slides in order with distinct screen.id values, 1920×1080 and speaker notes in screen.notes. Never use the brief ID as a screen ID.";
 const guide = `Adds only to the design this chat’s brief or Ask attached. For a separate new design use paseo_artifacts_create. Call sequentially once per new screen without baseRevision. For a small full rewrite read first and pass sourceRevision as baseRevision. Prefer patch for edits. Keep the same screen.id for replacement and preserve edits, links and pinned data-art-id values. Restore missing IDs before resolving pins. Limit JSON arguments to 101376 UTF-8 bytes including escapes.
-Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. For adjustable values in html declare controls {accent:"#2563eb",spacing:16} with your chosen values on first render. Use :root var(--accent) on primary buttons and var(--spacing) for gaps and padding on every html screen.
+Pass title, screen {id: lowercase slug, title, width, height, group?: variants only} and complete html ending in </body></html>. Designs have no color or spacing panel, so never promise one.
 Default static HTML with inline CSS, system fonts, inline SVG, plain text headings and unique stable data-art-id on editable elements. Link screens with <button data-art-id="open" data-art-to="target-id">...</button>. No scripts, href, CSS URLs, imports, external resources, forms or file tools. Only for explicitly requested interactive prototypes use screen.mode interactive on every render, inline classic scripts, synthetic data and stable IDs on the root and generated blocks. ${remembering} If denied or unavailable stop.`;
 // send() returns before the chat starts running. Until then idle doesn't mean finished.
 export const startLimit = 30_000;
@@ -975,11 +975,11 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
       .string()
       .max(argumentBudget, sizeAdvice)
       .optional()
-      .describe("Complete TSX source of an App, instead of html and controls. Requires screen.mode component. The default export is a component that imports only from react, recharts and artifacts."),
+      .describe("Complete TSX source of an App, instead of html. Requires screen.mode component. The default export is a component that imports only from react, recharts and artifacts."),
     controls: controlsSchema
       .optional()
       .describe(
-        "Only with html, never with source. Required on first render whenever the brief asks for adjustable colors, spacing or other customizable values. Provide accent as #rrggbb and spacing as pixels.",
+        "Leave out. Only older chats send it.",
       ),
     baseRevision: z
       .string()
@@ -1001,7 +1001,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
         "Send html for a screen, or source with screen.mode component for an App. Never both.",
       );
     if (controls)
-      throw new BoardValidationError("Apps don't use controls. Leave them out and put adjustable values in the App.");
+      throw new BoardValidationError("Apps don't use controls. Leave them out.");
     return source;
   }
   async function saveBoard(

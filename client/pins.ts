@@ -15,7 +15,6 @@ export type Open =
   | { kind: "write"; hint?: string; problem?: string }
   | { kind: "pin"; pin: number; problem?: string }
   | { kind: "list" }
-  | { kind: "style" }
   | { kind: "ask"; message: AskMessage };
 
 // What stays when a comment closes: words the user typed, never an empty or untouched one.

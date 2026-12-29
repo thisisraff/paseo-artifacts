@@ -200,7 +200,7 @@ export async function smoke(url, manifest, sample) {
     await button("Retry").click();
     await visible("Travel planner");
     const longNames = JSON.parse(sample);
-    // Exercise the same controls when an agent forgot to declare them.
+    // A design that declares no controls.
     delete longNames.controls;
     for (const b of longNames.boards) {
       if (b.group) b.title = "Kyoto day itinerary · " + b.title;
@@ -608,57 +608,16 @@ export async function smoke(url, manifest, sample) {
     await button("Use disk").click();
     await capture("undo-refused");
     assert.ok(await button("Undo").isDisabled());
-    await button("Accent and spacing").click();
-    await page.getByLabel("Spacing", { exact: true }).fill("36");
-    await page.keyboard.press("Escape");
-    await visible("Saved");
-    assert.equal(JSON.parse(await readFile(manifest, "utf8")).controls.spacing, 36);
-    // Escape also closed the popover and gave the focus back.
-    assert.equal(await page.getByLabel("Spacing", { exact: true }).count(), 0);
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("aria-label") === "Accent and spacing",
-    );
-    await page.keyboard.press("Enter");
-    // Transfer focus immediately after changing the accent. The very next input must stick.
-    await page.getByLabel("Accent", { exact: true }).focus();
-    await page.getByLabel("Accent", { exact: true }).fill("#ae3511");
-    await page.getByLabel("Spacing", { exact: true }).evaluate((el) => {
-      el.focus();
-      if (el.disabled) throw Error("Spacing was disabled during the accent commit");
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "28");
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await page.waitForTimeout(950);
-    await page.waitForFunction(
-      () =>
-        !document.body.innerText.includes("Unsaved") &&
-        !document.body.innerText.includes("Saving…"),
-    );
-    assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")).controls, {
-      accent: "#ae3511",
-      spacing: 28,
-    });
-    // Also type during an in-flight write, independently of the debounce period.
-    await page.getByLabel("Spacing", { exact: true }).evaluate((input) => {
-      const observer = new MutationObserver(() => {
-        if (!document.body.innerText.includes("Saving…")) return;
-        observer.disconnect();
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "24");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      observer.observe(document.body, { childList: true, characterData: true, subtree: true });
-    });
-    await page.getByLabel("Accent", { exact: true }).fill("#ac3511");
-    await page.waitForFunction(
-      () =>
-        document.querySelector('[aria-label="Spacing"]').value === "24" &&
-        !document.body.innerText.includes("Unsaved") &&
-        !document.body.innerText.includes("Saving…"),
-    );
-    assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")).controls, {
-      accent: "#ac3511",
-      spacing: 24,
-    });
+    // Without saved controls a design shows its own CSS. Saved ones still apply, with no panel to change them.
+    const root = (rule) => board("trips").frameLocator("iframe").locator(":root" + rule).waitFor({ state: "attached" });
+    await root(':not([style*="--accent"])');
+    const adjusted = JSON.parse(await readFile(manifest, "utf8"));
+    assert.equal(adjusted.controls, undefined);
+    adjusted.controls = { accent: "#ae3511", spacing: 28 };
+    await writeFile(manifest, JSON.stringify(adjusted));
+    await root('[style*="--accent: #ae3511"][style*="--spacing: 28px"]');
+    assert.equal(await button("Accent and spacing").count(), 0);
+    await capture("saved-controls");
     await hit("trips", "heading");
     await button("Pin").click();
     await page.getByLabel("Pin comment").fill("Show the new date");
