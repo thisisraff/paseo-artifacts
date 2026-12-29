@@ -136,7 +136,7 @@ export async function recordDemo(url) {
       await click(button("Restore pane"));
       await click(button("Ask · 1"));
       await text("1 pin is in the chat.").waitFor();
-      await page.waitForFunction(() => document.activeElement.tagName === "TEXTAREA");
+      await page.waitForFunction(() => document.activeElement.matches("textarea, [contenteditable=true]"));
       console.log("Pin attached");
       await wait(900);
       await page.keyboard.type(forRecording("Apply the pin and keep the illustration."), { delay: 57 });
