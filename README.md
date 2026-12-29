@@ -68,8 +68,8 @@ Chats that were open before you installed or updated Artifacts get this the next
 
 ## Give feedback
 
-- **Design** — Choose the **Comment** tool (speech bubble), click an element and type your request in the card that opens. Choose **Add pin**, then **Ask**. The button shows how many pins it will attach. Click a pin’s marker to read or edit its comment, or open **Pins** to see them all.
-- **Document** — Select text in **Source** and choose **Ask**. With no selection, **Ask** includes the whole document.
+- **Design** — Choose the **Comment** tool (speech bubble), click an element and type your request in the card that opens. Choose **Add pin**, then **Ask**. The button shows how many pins it will attach. Click a pin’s marker to read or edit its comment, or open the list beside **Comment** to see them all.
+- **Document** — Select text and choose **Ask**. For repeated phrases, open **⋯ → Edit source** and select there. With no selection, **Ask** includes the whole document.
 - **Slides** — Click part of a slide, then choose **Ask**.
 - **Spreadsheet** — Select a cell and choose **Ask · A1**. The label shows the selected cell’s address.
 
@@ -77,7 +77,7 @@ If the workspace has several chats open, Artifacts may ask which one to use. Rev
 
 ## Export
 
-Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for spreadsheets). Artifacts saves the file beside the original under `artifacts/`. The confirmation shows the file’s path, with **Copy path** beside it.
+Save your changes, then open the **⋯** menu and choose **Export to Word**, **Export to PowerPoint** or **Export to Excel**. Artifacts saves the file beside the original under `artifacts/`. The confirmation shows the file’s path, with **Copy path** beside it.
 
 ## Screenshots
 
@@ -87,7 +87,7 @@ Save your changes, then choose **Export** in the toolbar (**Export .xlsx** for s
 
 ![Launch plan deck with the demand slide’s title selected for Ask](docs/media/slides-1440-light.png)
 
-*Click part of a slide to ask your agent about it, with speaker notes below.*
+*Click part of a slide to ask your agent about it.*
 
 ![Ticket sales grid with the revenue formula selected](docs/media/spreadsheet-1440-light.png)
 

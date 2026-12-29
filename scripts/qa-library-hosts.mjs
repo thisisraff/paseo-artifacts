@@ -144,7 +144,8 @@ async function browse() {
     await card("Packing list", "Desktop B").click();
     await kept("B").waitFor();
     assert.ok(page.url().includes(b.serverId), page.url());
-    await button("Source").click();
+    await button("Artifact actions").click();
+    await page.getByRole("menuitem", { name: "Edit source", exact: true }).click();
     const source = page.getByRole("textbox", { name: "Markdown source" });
     await source.fill("# Packing list\n\nEdited on B.\n");
     await button("Save").click();
@@ -154,7 +155,7 @@ async function browse() {
     await shot("opened-on-b");
     await button("Undo").click();
     await until("Undo in the editor", async () => /Kept on B/.test(await source.inputValue()));
-    if (await button("Save").isEnabled()) await button("Save").click();
+    if (await button("Save").count()) await button("Save").click();
     await until("Undo in B's file", async () => /Kept on B/.test(await readFile(b.packing, "utf8")));
     await page.goto(home);
     await card("Packing list", "Laptop A").click();
@@ -166,7 +167,8 @@ async function browse() {
     await b.cli("run", "--provider", "echo/echo", "--workspace", b.workspace, "--title", "Desktop chat", "hello");
     await page.goto(home);
     await card("Beta plan", "Desktop B").click();
-    await button("Source").click();
+    await button("Artifact actions").click();
+    await page.getByRole("menuitem", { name: "Edit source", exact: true }).click();
     const source = page.getByRole("textbox", { name: "Markdown source" });
     await source.evaluate((el) => { el.focus(); el.setSelectionRange(2, 11); });
     await button("Ask").click();

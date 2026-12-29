@@ -7,8 +7,9 @@ import { appCrashed, appPage, openApp, readAppRuntime } from "../shared/app-runt
 import { prepareAsk } from "../shared/feedback";
 import { appScreen, attachFailure, type Failure, type Stopped } from "./app-screen";
 import { askProblem, focusAttached } from "./ask-failure";
+import { BarMenu } from "./bar-menu.web";
 import { Canvas } from "./canvas.web";
-import type { CanvasProps, Page, PickerProps } from "./canvas-types";
+import type { CanvasProps, Page } from "./canvas-types";
 import { ChatOption } from "./document-ask.web";
 import { address, Running, type Phase } from "./interactive.web";
 import { useAppPins } from "./app-pins.web";
@@ -17,7 +18,7 @@ import { StillImage, usePoster } from "./poster.web";
 import { HoldLoad, LiveSlot } from "./recovery.web";
 import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 
-type Props = CanvasProps & { files: PickerProps };
+type Props = CanvasProps;
 
 // Designs that hold an App. Their HTML screens, if any, keep the canvas.
 export function Apps(props: Props) {
@@ -186,20 +187,15 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
     font: "inherit", fontWeight: 550, color: c.foreground, background: "transparent", whiteSpace: "nowrap",
   };
   const filled = { ...button, background: c.surface2, padding: "0 10px" };
-  const tab = (label: string, on: boolean) => (
-    <button
-      role="radio"
-      aria-checked={on}
-      tabIndex={on ? 0 : -1}
-      onClick={() => showCode(label === "Code")}
-      style={{
-        ...button, minHeight: 24, padding: "0 9px",
-        background: on ? c.surface0 : "transparent", color: on ? c.foreground : c.foregroundMuted,
-      }}
-    >
-      {label}
-    </button>
-  );
+  const copy = {
+    key: "copy",
+    label: "Copy code",
+    icon: "Copy",
+    press: () =>
+      void copyText(page.source ?? "")
+        .then(() => setCopied("Copied"), () => setCopied("Couldn’t copy"))
+        .then(() => setTimeout(() => setCopied(""), 2000)),
+  };
   const history = (kind: "undo" | "redo", agent: boolean) => {
     const label = (kind === "undo" ? "Undo" : "Redo") + (agent ? " revision" : "");
     const off = saving || !props[kind];
@@ -230,7 +226,6 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
         .artifacts-app-bar > :is(select[aria-label="Artifact file"],[role="combobox"]) {
           width:min(36%,168px) !important;min-width:64px !important;height:28px !important;font-weight:500 !important}
         @container (max-width: 560px) {
-          .artifacts-app-wide {display:none}
           .artifacts-app-bar {gap:1px !important}
           .artifacts-app-bar > :is(select[aria-label="Artifact file"],[role="combobox"]) {width:30% !important}
         }
@@ -242,46 +237,31 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
       `}</style>
       <div className="artifacts-app-bar" style={{ ...bar, display: "flex", alignItems: "center", gap: 4, minHeight: 41, overflowX: "auto" }}>
         {picker}
-        <div
-          role="radiogroup"
-          aria-label="View"
-          onKeyDown={(e) => {
-            if (!e.key.startsWith("Arrow")) return;
-            e.preventDefault();
-            showCode(!code);
-            e.currentTarget.querySelector<HTMLElement>('[aria-checked="false"]')?.focus();
-          }}
-          style={{ display: "flex", flexShrink: 0, padding: 2, borderRadius: 8, background: c.surface2 }}>
-          {tab("Preview", !code)}
-          {tab("Code", code)}
-        </div>
+        {code && (
+          <button style={filled} onClick={() => showCode(false)}>
+            <Icon name="ArrowLeft" size={15} color={c.foreground} />
+            Back to App
+          </button>
+        )}
         <span role="status" className="artifacts-app-status" style={{ color: c.foregroundMuted, fontSize: 12, whiteSpace: "nowrap" }}>
           {updated || copied}
         </span>
         <span style={{ flex: 1 }} />
         {history("undo", props.undoAgent)}
         {history("redo", props.redoAgent)}
-        {code ? (
-          <button
-            style={button}
-            aria-label="Copy code"
-            title="Copy code"
-            onClick={() =>
-              void copyText(page.source ?? "")
-                .then(() => setCopied("Copied"), () => setCopied("Couldn’t copy"))
-                .then(() => setTimeout(() => setCopied(""), 2000))
-            }
-          >
-            <Icon name="Copy" size={15} color={c.foreground} />
-            <span className="artifacts-app-wide">Copy</span>
-          </button>
-        ) : (
-          <button style={button} aria-label="Restart" title="Restart" onClick={restart}>
-            <Icon name="RefreshCw" size={15} color={c.foreground} />
-            <span className="artifacts-app-wide">Restart</span>
-          </button>
-        )}
         {!code && pins.tools}
+        <BarMenu
+          label="Artifact actions"
+          theme={theme}
+          items={
+            code
+              ? [{ key: "app", label: "Show App", icon: "Play", press: () => showCode(false) }, copy]
+              : [
+                  { key: "code", label: "Show code", icon: "Code", press: () => showCode(true) },
+                  { key: "restart", label: "Restart", icon: "RefreshCw", press: restart },
+                ]
+          }
+        />
       </div>
       {(screen.banner || unloaded) && (
         <div style={{ ...bar, padding: "9px 12px", background: `color-mix(in srgb, ${c.statusDanger} 12%, ${c.surface0})` }}>
@@ -293,6 +273,7 @@ function AppView(props: Props & { page: Page; go: (board: string, pin?: number) 
             {screen.banner ? (
               <>
                 <button style={filled} aria-expanded={details} onClick={() => showDetails(!details)}>Details</button>
+                <button style={filled} onClick={restart}>Restart</button>
                 <button
                   disabled={fix.busy}
                   onClick={() => void fix.start()}
@@ -398,7 +379,7 @@ function LastStill({ place, colors: c, failed }: { place: ReturnType<typeof addr
         <div>
           The App failed before it drew anything.
           <br />
-          Use <b>Fix with agent</b> above, or open <b>Code</b>.
+          Use <b>Fix with agent</b> above, or choose <b>Show code</b> in the ⋯ menu.
         </div>
       )}
     </div>

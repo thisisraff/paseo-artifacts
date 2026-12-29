@@ -10,12 +10,14 @@ import { prepareAsk, source } from "../shared/feedback";
 import { notesLimit } from "../shared/slides";
 import type { Edit } from "../shared/edit";
 import type { Page, CanvasProps } from "./canvas-types";
+import { BarMenu } from "./bar-menu.web";
+import { IconButton } from "./popover.web";
 import { usePresentation } from "./presentation.web";
 import { SlideStill, SlideStage } from "./slide-still.web";
 import { SlideParts } from "./slide-parts.web";
 import { askTarget, keepsPart, slideParts, type SlidePart } from "./slide-parts";
 import type { ElementInfo } from "../shared/runtime-protocol";
-import { DeckExport } from "./slide-export.web";
+import { useDeckExport } from "./slide-export.web";
 import { Poster, StillImage } from "./poster.web";
 import { chatPane, placeChat, unsureChat, useAskChat } from "./workspace";
 
@@ -208,6 +210,7 @@ export function Slides(studio: CanvasProps) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [message, report] = useState("");
   const [busy, setBusy] = useState(false);
+  const [notesShown, showNotes] = useState(false);
   const focused = useRef<HTMLButtonElement>(null);
   const runStill = useRef<HTMLButtonElement>(null);
   const dragged = useRef<string | undefined>(undefined);
@@ -261,7 +264,19 @@ export function Slides(studio: CanvasProps) {
     void save({ kind: "slide", board: id, change: { op: "moveSlide", to: to + 1 } });
   }
   const line = "1px solid " + c.border;
+  // Unsaved notes stay in sight.
+  const notesOpen = notesShown || !!draft;
   const { action, presentation } = usePresentation(studio, at, button);
+  const exporter = useDeckExport({
+    studio,
+    button,
+    busy,
+    draft: Object.keys(drafts).length > 0,
+    selectStill: (id) => {
+      choose(id);
+      requestAnimationFrame(() => runStill.current?.focus());
+    },
+  });
   const editor = (
     <div
       onKeyDown={(e) => {
@@ -283,31 +298,46 @@ export function Slides(studio: CanvasProps) {
     >
       <div style={{ ...row, padding: "7px 12px", borderBottom: line }}>
         <div style={{ flex: "1 1 120px", minWidth: 0 }}>{studio.picker}</div>
-        <button
-          style={button}
-          disabled={busy || !!draft || !studio.undo}
-          onClick={() => save({ kind: "undo" })}
-        >
-          Undo
-        </button>
-        <button
-          style={button}
-          disabled={busy || !!draft || !studio.redo}
-          onClick={() => save({ kind: "redo" })}
-        >
-          Redo
-        </button>
+        {(["undo", "redo"] as const).map((kind) => (
+          <IconButton
+            key={kind}
+            name={kind === "undo" ? "Undo2" : "Redo2"}
+            label={kind === "undo" ? "Undo" : "Redo"}
+            color={c.foreground}
+            disabled={busy || !!draft || !studio[kind]}
+            onClick={() => void save({ kind })}
+          />
+        ))}
         {action}
-        <DeckExport
-          studio={studio}
-          button={button}
-          busy={busy}
-          draft={Object.keys(drafts).length > 0}
-          selectStill={(id) => {
-            choose(id);
-            requestAnimationFrame(() => runStill.current?.focus());
-          }}
+        <BarMenu
+          label="Artifact actions"
+          theme={studio.theme}
+          items={[
+            exporter.item,
+            {
+              key: "notes",
+              label: notesOpen ? "Hide speaker notes" : "Show speaker notes",
+              icon: "StickyNote",
+              disabled: !!draft,
+              press: () => showNotes(!notesOpen),
+            },
+            {
+              key: "earlier",
+              label: "Move slide earlier",
+              icon: "ArrowLeft",
+              disabled: busy || at === 0,
+              press: () => move(page.id, at - 1),
+            },
+            {
+              key: "later",
+              label: "Move slide later",
+              icon: "ArrowRight",
+              disabled: busy || at === boards.length - 1,
+              press: () => move(page.id, at + 1),
+            },
+          ]}
         />
+        {exporter.notice}
       </div>
       <div
         role="group"
@@ -386,27 +416,9 @@ export function Slides(studio: CanvasProps) {
         ))}
       </div>
       <div style={{ ...row, padding: "9px 12px", justifyContent: "space-between" }}>
-        <div style={row}>
-          <button
-            style={button}
-            aria-label="Move slide earlier"
-            disabled={busy || at === 0}
-            onClick={() => move(page.id, at - 1)}
-          >
-            ←
-          </button>
-          <strong>
-            Slide {at + 1} of {boards.length}
-          </strong>
-          <button
-            style={button}
-            aria-label="Move slide later"
-            disabled={busy || at === boards.length - 1}
-            onClick={() => move(page.id, at + 1)}
-          >
-            →
-          </button>
-        </div>
+        <strong>
+          Slide {at + 1} of {boards.length}
+        </strong>
         <SlideAsk
           key={page.id}
           studio={studio}
@@ -442,6 +454,7 @@ export function Slides(studio: CanvasProps) {
           )}
         </SlideStage>
       )}
+      {notesOpen && (
       <div style={{ padding: 12, display: "grid", gap: 6 }}>
         <div style={row}>
           <label htmlFor={notesId} style={{ fontWeight: 600, marginRight: "auto" }}>
@@ -455,16 +468,17 @@ export function Slides(studio: CanvasProps) {
               Discard
             </button>
           )}
-          <button
-            style={button}
-            disabled={busy || !draft}
-            onClick={() =>
-              draft &&
-              save({ kind: "slide", board: page.id, change: { op: "notes", text: draft.text } })
-            }
-          >
-            {changed ? "Replace notes" : "Save notes"}
-          </button>
+          {draft && (
+            <button
+              style={button}
+              disabled={busy}
+              onClick={() =>
+                save({ kind: "slide", board: page.id, change: { op: "notes", text: draft.text } })
+              }
+            >
+              {changed ? "Replace notes" : "Save notes"}
+            </button>
+          )}
         </div>
         {changed && (
           <span role="alert">Notes changed elsewhere. Current notes: {notes || "(empty)"}</span>
@@ -486,8 +500,9 @@ export function Slides(studio: CanvasProps) {
           value={draft?.text ?? notes}
           onChange={(e) => update(e.target.value)}
         />
-        {message && <span role="alert">{message}</span>}
       </div>
+      )}
+      {message && <div role="alert" style={{ padding: "6px 12px 12px" }}>{message}</div>}
       {studio.status}
     </div>
   );

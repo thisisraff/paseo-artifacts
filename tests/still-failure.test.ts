@@ -42,7 +42,7 @@ const stubs: Record<string, string> = {
 const script = `
   import { start, draw, jsx } from "react";
   import { Poster } from "./client/poster.web";
-  import { DeckExport } from "./client/slide-export.web";
+  import { useDeckExport } from "./client/slide-export.web";
   const page = (text) => ({ html: "<html><body>" + text + "</body></html>", width: 320, height: 180 });
   export function cards() {
     window.saved = { one: page("One"), bad: page("\\ud800"), two: page("Two") };
@@ -53,9 +53,10 @@ const script = `
   export async function exported() {
     window.sent = [];
     const boards = [page("One"), page("\\ud800")].map((p, i) => ({ ...p, id: "s" + i }));
-    const show = () => { start(); return DeckExport({ button: {}, studio: { boards, theme: { colors: {} } } }); };
-    await show().props.children[0].props.onClick();
-    return draw(show()) + " / " + window.sent.join();
+    const show = () => { start(); return useDeckExport({ button: {}, studio: { boards, theme: { colors: {} } } }); };
+    show().item.press();
+    while (!show().notice || show().item.disabled) await new Promise((done) => setTimeout(done, 5));
+    return draw(show().notice) + " / " + window.sent.join();
   }`;
 
 test("a page whose still can't be made shows as missing, beside the others, and is named by Export", async (t) => {
@@ -80,7 +81,7 @@ test("a page whose still can't be made shows as missing, beside the others, and 
   await page.addScriptTag({ content: outputFiles[0]!.text });
   assert.equal(
     await page.evaluate("screens.exported()"),
-    "Retry exportCouldn’t render slide 2. Check the slide and retry. / start,part,cancel",
+    "Couldn’t render slide 2. Check the slide and retry.Retry export / start,part,cancel",
   );
   assert.equal(
     await page.evaluate("screens.library()"),

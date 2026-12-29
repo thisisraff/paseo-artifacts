@@ -10,6 +10,16 @@ export async function smoke(url, manifest, sample) {
     const page = await browser.newPage({ colorScheme: "light" });
     page.setDefaultTimeout(15000);
     const button = (name) => page.getByRole("button", { name, exact: true });
+    // The rarely used actions sit in a menu.
+    const act = async (name, menu = "Artifact actions") => {
+      await button(menu).click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    };
+    const zoom = async (name) => {
+      await button(/^Zoom, /).click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+      if (name.startsWith("Zoom")) await page.keyboard.press("Escape");
+    };
     const visible = (text) => page.getByText(text, { exact: true }).first().waitFor();
     const capture = async (name) => {
       await page.screenshot({ path: `.qa/chrome-${name}.png` });
@@ -240,19 +250,19 @@ export async function smoke(url, manifest, sample) {
         .getByText("Itinerary · Kyoto day itinerary · " + label, { exact: true })
         .waitFor();
     }
-    await button("Fit").focus();
+    await button(/^Zoom, /).focus();
     await capture("compact-studio");
     await button("Preview").click();
     await follow("trips");
     await button("Back").waitFor();
     const row = await Promise.all(
-      ["Canvas", "Back", "Fit"].map(async (name) => (await button(name).boundingBox()).y),
+      ["Canvas", "Back", /^Zoom, /].map(async (name) => (await button(name).boundingBox()).y),
     );
     assert.ok(Math.max(...row) - Math.min(...row) < 3);
     await capture("compact-preview");
     await button("Canvas").click();
     await page.setViewportSize({ width: 1440, height: 960 });
-    await button("Fit").click();
+    await zoom("Fit");
     await hit("trips", "heading", true);
     const inline = page.getByLabel("Edit text in place");
     await inline.fill("Autumn in Kyoto");
@@ -308,7 +318,7 @@ export async function smoke(url, manifest, sample) {
     await page.reload();
     await board("place").waitFor();
     assert.equal(await board("place").evaluate((el) => el.style.left), saved.x + "px");
-    await button("Zoom in").click();
+    await zoom("Zoom in");
     const transform = () => board("place").evaluate((el) => el.parentElement.style.transform);
     const before = await transform();
     const file = join(dirname(manifest), "map.html");
@@ -358,7 +368,7 @@ export async function smoke(url, manifest, sample) {
     await card.click();
     await visible("Essentials");
     await capture("document");
-    await button("Source").click();
+    await act("Edit source");
     {
       const source = page.getByRole("textbox", { name: "Markdown source" });
       const path = join(documents, "packing-list.md");
@@ -368,7 +378,10 @@ export async function smoke(url, manifest, sample) {
       const word = join(documents, "packing-list.docx");
       assert.equal(await source.inputValue(), packing);
       await source.fill(edited);
-      assert.ok(await button("Export").isDisabled());
+      await button("Artifact actions").click();
+      const exporting = page.getByRole("menuitem", { name: "Export to Word", exact: true });
+      assert.equal(await exporting.getAttribute("aria-disabled"), "true");
+      await page.keyboard.press("Escape");
       await visible("Unsaved");
       await source.pressSequentially("raincoat");
       await source.press("ControlOrMeta+z");
@@ -413,7 +426,7 @@ export async function smoke(url, manifest, sample) {
       const { mode } = await stat(documents);
       await chmod(documents, 0o555);
       try {
-        await button("Export").click();
+        await act("Export to Word");
         await button("Retry export").waitFor();
         await visible("Couldn’t export Word. Check the Markdown file, folder permissions and available space, then retry.");
         assert.deepEqual((await readdir(documents)).sort(), ["packing-list.docx", "packing-list.md"]);
@@ -430,8 +443,7 @@ export async function smoke(url, manifest, sample) {
       await visible("Travel essentials");
       await button("Artifacts").first().click();
       await card.click();
-      await button("Source").waitFor();
-      await button("Preview").click();
+      await button("Artifact actions").waitFor();
       await visible("Travel essentials");
       await page
         .getByText("Travel essentials", { exact: true })
@@ -443,7 +455,7 @@ export async function smoke(url, manifest, sample) {
           window.getSelection().addRange(range);
         });
       await visible("Line 3");
-      await button("Source").click();
+      await act("Edit source");
       const manual = "# Draft retained";
       const expectSource = async (value) =>
         page.waitForFunction(
@@ -545,7 +557,7 @@ export async function smoke(url, manifest, sample) {
 
     // Change the manifest during a drag. An unsaved position must stay with
     // this file, even when the next one contains a board with the same id.
-    await button("Fit").click();
+    await zoom("Fit");
     const handle = await board("trips").getByRole("button").first().boundingBox();
     assert.ok(handle);
     await page.mouse.move(handle.x + 6, handle.y + 12);
@@ -572,7 +584,7 @@ export async function smoke(url, manifest, sample) {
         !document.body.innerText.includes("Saving…"),
     );
     assert.equal(JSON.parse(await readFile(manifest, "utf8")).boards[0].x + "px", pending);
-    await button("Fit").click();
+    await zoom("Fit");
     await hit("trips", "heading", true);
     await inline.fill("Local heading");
     await picker.selectOption("weekend");
@@ -756,7 +768,7 @@ export async function smoke(url, manifest, sample) {
     await page.getByRole("button", { name: /^Document Pictures/ }).first().click();
     await page.getByTestId("document-scroll").getByRole("img").first().waitFor();
     await page.getByText(/takes too long to draw/).waitFor();
-    await button("Export").click();
+    await act("Export to Word");
     await page.getByText(/Exported artifacts.*couldn’t be drawn/).waitFor();
     await capture("pictures");
   } finally {

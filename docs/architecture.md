@@ -147,7 +147,7 @@ A page can’t send requests, but it can still send saved data out in DNS lookup
 
 ## Slides
 
-Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can target a whole slide or an element. The manifest stores speaker notes alongside each slide. **Present** displays one slide at a time. **Export** writes a `.pptx` with one image per slide and its speaker notes. Edit the source deck in Artifacts.
+Decks use ordered 16:9 boards in a design manifest with `kind: "deck"`. Ask can target a whole slide or an element. The manifest stores speaker notes alongside each slide. **Present** displays one slide at a time. **⋯ → Export to PowerPoint** writes a `.pptx` with one image per slide and its speaker notes. Edit the source deck in Artifacts.
 
 ## Apps
 
@@ -215,7 +215,7 @@ The frame reports a problem as `{type: "app-error"}`. App code can forge that me
 | A click handler or promise | The App keeps running under a banner |
 | A stylesheet React waits for | The App draws without it, under a banner that points to Tailwind |
 | Rendering, after something was drawn | The last screen, dimmed, under a banner |
-| The first version | An empty state that points to **Fix with agent** and **Code** |
+| The first version | An empty state that points to **Fix with agent** and **Show code** |
 | A first render that takes over 6 seconds, such as an endless loop | The last good still under a banner |
 | Nothing: it runs but its screen is empty | A quiet note, until something is drawn |
 | Opening another page | The last good still under a banner. No request leaves |

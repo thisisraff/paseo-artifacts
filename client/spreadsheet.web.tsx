@@ -44,6 +44,8 @@ import { chatPane, placeChat, unsureChat, useAskChat, type SheetView } from "./w
 import { useCopyPath } from "./copy-path";
 import { useCatchingUp } from "./caught-up";
 import { Floating } from "./loader";
+import { BarMenu } from "./bar-menu.web";
+import { IconButton } from "./popover.web";
 
 const ROW = 26;
 const HEADER = 26;
@@ -369,20 +371,16 @@ export function SpreadsheetGrid({
         <span role="status" style={muted}>
           {view.resize && !saving && !draft ? "Not saved" : status}
         </span>
-        <button
-          style={button(!data?.undo || !!draft || !!resizing || saving)}
-          disabled={!data?.undo || !!draft || !!resizing || saving}
-          onClick={() => void undo("undo")}
-        >
-          Undo
-        </button>
-        <button
-          style={button(!data?.redo || !!draft || !!resizing || saving)}
-          disabled={!data?.redo || !!draft || !!resizing || saving}
-          onClick={() => void undo("redo")}
-        >
-          Redo
-        </button>
+        {(["undo", "redo"] as const).map((kind) => (
+          <IconButton
+            key={kind}
+            name={kind === "undo" ? "Undo2" : "Redo2"}
+            label={kind === "undo" ? "Undo" : "Redo"}
+            color={colors.foreground}
+            disabled={!data?.[kind] || !!draft || !!resizing || saving}
+            onClick={() => void undo(kind)}
+          />
+        ))}
         {data && (
           <Ask
             {...{ theme, workspaceId, name, remember }}
@@ -395,13 +393,20 @@ export function SpreadsheetGrid({
             disabled={!!draft || saving}
           />
         )}
-        <button
-          style={{ ...button(exportFile.isPending || !data), background: colors.accent, color: colors.accentForeground }}
-          disabled={exportFile.isPending || !data}
-          onClick={() => exportFile.mutate()}
-        >
-          {exportFile.isPending ? "Exporting…" : "Export .xlsx"}
-        </button>
+        <BarMenu
+          label="Artifact actions"
+          theme={theme}
+          items={[
+            {
+              key: "export",
+              label: "Export to Excel",
+              icon: "Download",
+              disabled: exportFile.isPending || !data,
+              press: () => exportFile.mutate(),
+            },
+          ]}
+        />
+        {exportFile.isPending && <span role="status" style={muted}>Exporting…</span>}
         {exportFile.isSuccess && (
           <>
             <span style={{ ...muted, overflowWrap: "anywhere" }}>Saved {exportFile.data}</span>
@@ -965,7 +970,7 @@ function Ask({
   return (
     <>
       <button
-        style={{ ...control, fontWeight: 600, opacity: disabled || pending ? 0.55 : 1 }}
+        style={{ ...control, background: c.accent, color: c.accentForeground, fontWeight: 600, opacity: disabled || pending ? 0.55 : 1 }}
         disabled={disabled || pending}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void ask()}
