@@ -1,9 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useHosts, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AppState } from "react-native";
 import { viewBoard } from "../shared/board-view";
+import { posterChanged, type PosterAddress } from "../shared/poster";
 import { BoardView } from "./board-view";
+
+// Watch only the selected interactive board, including when its first capture
+// has yet to arrive. Source changes and new desktop captures use the same event.
+function WatchBoard({ address, refresh }: { address: PosterAddress; refresh: () => void }) {
+  useSubscription(posterChanged, address, refresh);
+  return null;
+}
 
 type Address = { workspaceId: string; file: string };
 export function BoardReader({
@@ -13,31 +22,64 @@ export function BoardReader({
 }: Address & { theme: PluginTheme; hostId: string }) {
   const read = useRpc(viewBoard);
   const [index, onStep] = useState(0);
+  const connection = useHosts().find((host) => host.serverId === hostId)?.status;
+  const offline = connection !== undefined && connection !== "online";
   const page = useQuery({
+    // Re-enabling a stale query fetches again. A subscription alone cannot
+    // recover a source change or capture missed while the phone was offline.
+    enabled: !offline,
+    staleTime: 0,
+    refetchInterval: (query) => (!connection || query.state.error ? 3000 : false),
     queryKey: ["paseo-artifacts", hostId, "read-only", address, index],
     queryFn: () => read({ workspaceId: address.workspaceId, key: address.file, index }),
     placeholderData: keepPreviousData,
     gcTime: 0,
     retry: false,
   });
-  const { data } = page;
+  const { data, refetch } = page;
+  useEffect(() => {
+    if (offline) return;
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refetch();
+    });
+    return () => listener.remove();
+  }, [offline, refetch]);
   return (
-    <BoardView
-      theme={theme}
-      boards={data?.labels ?? []}
-      index={index}
-      onStep={onStep}
-      capture={data?.capture ?? null}
-      controls={data?.controls}
-      loading={page.isPending || page.isPlaceholderData}
-      message={
-        page.isError
-          ? "Can’t load the board. Check your connection and try again."
-          : data?.interactive
-            ? "Open this board on desktop or web to save a preview."
-            : "This board is unavailable. Check its source on desktop or web."
-      }
-      retry={() => void page.refetch()}
-    />
+    <>
+      {!offline && data?.board && !page.isPlaceholderData && (
+        <WatchBoard
+          address={{ workspaceId: address.workspaceId, key: address.file, board: data.board }}
+          refresh={() => void page.refetch()}
+        />
+      )}
+      <BoardView
+        theme={theme}
+        boards={data?.labels ?? []}
+        index={index}
+        onStep={onStep}
+        capture={offline && page.isPlaceholderData ? null : (data?.capture ?? null)}
+        page={data?.page}
+        refreshNotice={
+          offline
+            ? "Offline. This preview may be out of date."
+            : page.isError
+              ? "Couldn’t refresh. This preview may be out of date."
+              : undefined
+        }
+        staleSavedAt={data?.staleSavedAt}
+        controls={data?.controls}
+        loading={!offline && (page.isPending || page.isPlaceholderData)}
+        message={
+          offline
+            ? "Offline. Reconnect to load the board."
+            : page.isError
+              ? "Can’t load the board. Check your connection and try again."
+              : data?.interactive
+                ? "Open this board on desktop or web to save a preview."
+                : "This board is unavailable. Check its source on desktop or web."
+        }
+        retry={offline ? undefined : () => void refetch()}
+      />
+    </>
   );
 }

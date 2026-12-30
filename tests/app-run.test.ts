@@ -1,6 +1,6 @@
 import { home } from "./home";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BoardValidationError, ChangedDesign } from "../server/files";
@@ -9,7 +9,7 @@ import { crashPoster, loadPoster, readStill, storePoster } from "../server/poste
 import { formatSchema, inspectArchive } from "../shared/library";
 import { quickLook } from "../server/quick-look";
 import { readBoard } from "../server/read-board";
-import { archive, archived, commit } from "../server/revisions";
+import { archive, archived, commit, posterDirectory } from "../server/revisions";
 import { edit, initialize, openApp, preview, publish, sourceRevision, updatePins } from "../server/store";
 
 const app = (title: string) => `export default function App() {
@@ -103,6 +103,27 @@ test("the still stays on the last good run, and says when the App needs a fix", 
   assert.deepEqual(await still(), ["Two again", true]);
   const phone = await readBoard(root, key, 0);
   assert.deepEqual([phone.interactive, phone.capture?.width], [true, 1000]);
+});
+
+test("the phone dates an App's older still, and a crash report doesn't change when it was saved", async () => {
+  const { root, key, file } = await studio(app("One"), app("Two"));
+  const two = sourceRevision(app("Two"));
+  await storePoster(root, key, "sales", two, shot("Two"));
+  const current = await readBoard(root, key, 0);
+  assert.deepEqual([current.staleSavedAt, current.page], [undefined, { deviceWidth: false }]);
+  const path = join(
+    await posterDirectory(sourceRevision(await realpath(root)), false),
+    sourceRevision(JSON.stringify([key, "sales"])) + ".json",
+  );
+  const saved = new Date("2026-04-01T10:00:00Z");
+  await utimes(path, saved, saved);
+  await writeFile(file, app("Three"));
+  const older = await readBoard(root, key, 0);
+  assert.match(older.capture!.html, />Two</);
+  assert.equal(older.staleSavedAt, saved.getTime());
+  await crashPoster(root, key, "sales", sourceRevision(app("Three")));
+  const crashed = await readBoard(root, key, 0);
+  assert.deepEqual([crashed.capture?.needsFix, crashed.staleSavedAt], [true, saved.getTime()]);
 });
 
 test("an App whose first version can't compile needs a fix, without a still", async () => {

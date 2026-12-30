@@ -2,25 +2,259 @@ import { variables } from "../shared/controls";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 
-// HtmlFrame supplies the viewport and CSP. CSS zoom scales layout as well as
-// paint so a long page scrolls without a full-size, invisible overflow area.
-export function fitBoard(board: Snapshot, paneWidth: number, controls?: Controls) {
-  if (!Number.isFinite(paneWidth) || paneWidth <= 0) return null;
-  const scale = paneWidth / board.width;
-  let tweaks = "";
-  if (controls) {
-    const vars = variables(board.html);
-    for (const name of new Set(["--accent", vars.accent?.name]))
-      if (name) tweaks += name + ":" + controls.accent + "!important;";
-    for (const name of new Set(["--spacing", vars.spacing?.name]))
-      if (name) tweaks += name + ":" + controls.spacing + "px!important;";
+// Resolve viewport units against the original pane (or slide), never a frame
+// that grows around the page. Touch Inspect also opens trapped scrollers.
+// Use parsed declarations so text, quoted CSS content and markup stay intact.
+export function readerScript(width: number, height: number, mode: "fixed" | "inspect") {
+  return String.raw`<script>
+(function () {
+  const root = document.documentElement;
+  const width = ${width}, height = ${height};
+  const units = { h: height, b: height, w: width, i: width, min: Math.min(width, height), max: Math.max(width, height) };
+  function freeze(style) {
+    for (const property of Array.from(style)) {
+      const value = style.getPropertyValue(property);
+      const fixed = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\)|(?<![\w.])(-?(?:\d*\.)?\d+)[dsl]?v(min|max|[hbwi])\b/gi,
+        (token, n, unit) => unit ? n * units[unit.toLowerCase()] / 100 + "px" : token);
+      if (fixed !== value) style.setProperty(property, fixed, style.getPropertyPriority(property));
+    }
   }
-  const css = `html:root{${tweaks}width:${board.width}px!important;height:${board.height}px!important;zoom:${scale}!important;overflow-x:clip!important}
-body{pointer-events:none!important;interactivity:inert!important}
-*,*::before,*::after{animation:none!important;transition:none!important;pointer-events:none!important}`;
+  document.addEventListener("DOMContentLoaded", function () {
+    const rules = Array.from(document.styleSheets);
+    for (const rule of rules) {
+      if (rule.style) freeze(rule.style);
+      if (rule.cssRules) for (const child of rule.cssRules) rules.push(child);
+    }
+    for (const el of root.querySelectorAll("[style]")) freeze(el.style);
+    if (${mode === "fixed"}) return;
+
+    // Touch Inspect scrolls the whole frame from outside, so each inner
+    // scroller it can reach is opened to its full height. A scroller in a
+    // closed menu or sheet stays as authored. Nothing visible is hidden or moved.
+    const body = root.querySelector("body");
+    const beyond = r => r.right <= 0 || r.left >= width || r.bottom <= 0 || r.top >= height;
+    // Whether a box that contains this positioned element cuts it off. A
+    // scroller on the way could bring it into view, so that counts as reachable.
+    function clipped(el, r, side) {
+      let holder = el.offsetParent;
+      for (let box = el.parentElement; box && box !== root; box = box.parentElement) {
+        const style = getComputedStyle(box), overflow = side ? style.overflowX : style.overflowY;
+        if (/^(auto|scroll)$/.test(overflow)) return false;
+        if (box !== holder) continue;
+        holder = box.offsetParent;
+        const edge = box.getBoundingClientRect();
+        if ((style.position === "fixed" || overflow !== "visible") &&
+          (side ? r.left >= edge.right : r.top >= edge.bottom)) return true;
+      }
+      return false;
+    }
+    // Expects the body to be exactly one pane. Content the reader could still
+    // scroll to is no menu, such as a list further down or a sideways column.
+    function closedMenu(el) {
+      const rtl = getComputedStyle(root).direction === "rtl";
+      for (let p = el; p !== body; p = p.parentElement) {
+        const r = p.getBoundingClientRect(), { position } = getComputedStyle(p);
+        if (!beyond(r)) break;
+        const holder = p.offsetParent || body, h = holder.getBoundingClientRect();
+        const fixed = position === "fixed" && holder === body;
+        if (!fixed && !p.offsetHeight) continue; // An empty wrapper says nothing about its children.
+        const side = r.right <= 0 || r.left >= width;
+        const unreachable = fixed || r.bottom <= 0 || (rtl ? r.left >= width : r.right <= 0) ||
+          position === "absolute" && clipped(p, r, side);
+        // Offsets ignore transforms, so they tell where the page laid it out.
+        const x = h.left + p.offsetLeft, y = h.top + p.offsetTop;
+        const moved = side ? x < width && x + p.offsetWidth > 0 : y < height && r.top - y >= p.offsetHeight;
+        if (unreachable || moved) return true;
+      }
+      return false;
+    }
+
+    function fit() {
+      const scrollers = [], locked = new Set();
+      for (const el of root.querySelectorAll("body, body *")) {
+        // Inspect can inherit a tall frame from the previous still until
+        // the first height report. Check against the visible pane as well.
+        if (el.scrollHeight <= Math.min(el.clientHeight, height) + 1 || !/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) continue;
+        if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+        scrollers.push(el);
+      }
+      // Fixed to the viewport, so no scrolling ever brings them into view.
+      const pinned = Array.from(root.querySelectorAll("body *")).filter(el => el.offsetParent === null && getComputedStyle(el).position === "fixed");
+      let unseen = [];
+      if (scrollers.length || pinned.length) {
+        // The frame may be one pixel or a whole page tall. Give fixed and
+        // absolute elements a real pane while looking for closed menus.
+        const authored = body.style.cssText;
+        for (const [property, value] of Object.entries({ margin: "0", border: "0", "box-sizing": "border-box",
+          width: width + "px", "min-width": "0", "max-width": "none",
+          height: height + "px", "min-height": "0", "max-height": "none", transform: "translate(0)" }))
+          body.style.setProperty(property, value, "important");
+        const menus = scrollers.map(closedMenu);
+        unseen = pinned.filter(el => { const r = el.getBoundingClientRect(); return (r.width || r.height) && beyond(r); });
+        body.style.cssText = authored;
+        scrollers.forEach(function (el, i) {
+          if (!menus[i]) for (let p = el; p !== root && !locked.has(p); p = p.parentElement) locked.add(p);
+        });
+      }
+      // An out-of-flow shell contributes no height, so auto alone still clips it.
+      const detached = Array.from(locked).filter(el => /^(fixed|absolute)$/.test(getComputedStyle(el).position));
+      for (const el of detached) {
+        el.style.setProperty("position", "relative", "important");
+        el.style.setProperty("inset", "auto", "important");
+      }
+      for (const el of locked) {
+        el.style.setProperty("height", "auto", "important");
+        el.style.setProperty("max-height", "none", "important");
+      }
+      // A fixed box outside a pane-sized viewport never shows in a browser.
+      // The host still counts it as page height, which would grow the frame
+      // on every update, so it waits above the page instead.
+      for (const el of unseen) el.style.setProperty("transform", "translateY(-200000px)", "important");
+      // The canvas owns zoom and hit testing. The bridge measures again on this event.
+      window.dispatchEvent(new Event("resize"));
+    }
+    // The viewport can have its width a frame before the page does. Fit once
+    // both do. The observer waits for a size change, so an unsized frame idles.
+    let done = false;
+    const watch = new ResizeObserver(() => requestAnimationFrame(ready));
+    function ready() {
+      if (done || !root.clientWidth || !root.getBoundingClientRect().width) return;
+      done = true;
+      watch.disconnect();
+      window.removeEventListener("resize", ready);
+      fit();
+    }
+    function start() {
+      watch.observe(root);
+      window.addEventListener("resize", ready);
+      ready();
+    }
+    if (document.fonts && document.fonts.status === "loading") document.fonts.ready.then(start);
+    else start();
+  }, { once: true });
+})();
+</script>`;
+}
+
+function tweaks(board: Snapshot, controls?: Controls) {
+  let css = "";
+  if (!controls) return css;
+  const vars = variables(board.html);
+  for (const name of new Set(["--accent", vars.accent?.name]))
+    if (name) css += name + ":" + controls.accent + "!important;";
+  for (const name of new Set(["--spacing", vars.spacing?.name]))
+    if (name) css += name + ":" + controls.spacing + "px!important;";
+  return css;
+}
+
+const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
+
+/** Where a page is read: the page's own scroll and its scrolled inner lists. */
+export type Place = { top: number; inner: number[][] };
+/** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
+export type ReaderPage = { deviceWidth: boolean; frame?: number } & Partial<Place>;
+const placeType = "artifacts-place";
+
+// A slide or fixed artboard keeps its own viewport for bottom anchors and is
+// scaled to the pane. A transform scales glyphs and boxes together even with
+// the host's iOS text-size-adjust rule. HtmlFrame supplies the viewport and CSP.
+export function fitBoard(board: Snapshot, paneWidth: number, controls?: Controls, page?: ReaderPage) {
+  if (!Number.isFinite(paneWidth) || paneWidth <= 0) return null;
+  if (page) return scrollingPage(board, paneWidth, controls, page);
+  const scale = paneWidth / board.width;
+  // Transform the body only. WebKit paints the viewport background into
+  // a second, smaller rectangle when the root itself is transformed.
+  const css = `html:root{${tweaks(board, controls)}width:${board.width}px!important;height:${board.height}px!important;overflow:hidden!important}
+body{display:flow-root;min-height:100%;transform-origin:0 0!important;transform:scale(${scale})!important;touch-action:pan-y!important;user-select:none!important}
+a,button,input,select,textarea,summary,[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
+*,*::before,*::after{animation:none!important;transition:none!important}`;
+  const script = viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
   return {
     scale,
     height: Math.ceil((paneWidth * board.height) / board.width),
-    html: "<style>" + css + "</style>" + board.html,
+    html: "<style>" + css + "</style>" + script + board.html,
   };
+}
+
+// The frame fills the pane and scrolls itself, as in a browser. Viewport
+// units, fixed shells, inner lists and closed menus behave as authored, so
+// nothing is moved, opened or hidden. Controls stay inert, so a tap does
+// nothing and a swipe that starts on one still scrolls.
+function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | undefined, page: ReaderPage) {
+  const scale = page.deviceWidth ? 1 : paneWidth / board.width;
+  // A page without the device-width tag keeps its recorded width and viewport
+  // units, zoomed to the pane. Zoom, unlike a transform, keeps fixed elements
+  // attached to the viewport and leaves no blank space below the page.
+  const layout = page.deviceWidth ? "" : `width:${board.width}px!important;zoom:${scale}!important;`;
+  const css = `html:root{${tweaks(board, controls)}${layout}}body{user-select:none!important}
+a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
+*,*::before,*::after{animation:none!important;transition:none!important}`;
+  const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
+  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + board.html };
+}
+
+// Our one script in a phone page. A page at the phone's width that is still
+// wider than the pane is zoomed out once, like a phone browser's overview;
+// inner sideways scrollers and fixed elements don't count. The page reports
+// where it is read, including the inner lists last scrolled, by their
+// position in the tree. The next still of the board resumes there before
+// its first paint. References are taken before the page's own named
+// elements can replace document properties.
+function placeScript({ deviceWidth, frame = 0, ...read }: ReaderPage) {
+  const place = readPlace({ type: placeType, frame, top: read.top ?? 0, inner: read.inner ?? [] }, frame) ?? { top: 0, inner: [] };
+  return `<script>(function(){
+ var root=document.documentElement,doc=document,fonts=document.fonts,top=${Math.round(place.top)},inner=${JSON.stringify(place.inner)},moved=false,timer=0,seen=[];
+ function place(){
+  if(moved)return;
+  inner.forEach(function(entry){
+   var el=root;
+   for(var i=0;i<entry.length-1&&el;i++)el=el.children[entry[i]];
+   if(el&&el!==root)el.scrollTop=entry[entry.length-1];
+  });
+  if(top)window.scrollTo(0,top);
+ }
+ function path(el){
+  var steps=[];
+  for(;el&&el!==root&&el.parentElement;el=el.parentElement)steps.unshift(Array.prototype.indexOf.call(el.parentElement.children,el));
+  return el===root&&steps.length<=${maxDepth}?steps:null;
+ }
+ function fit(){
+  var width=root.clientWidth,full=root.scrollWidth;
+  if(!width)return window.addEventListener("resize",fit,{once:true});
+  if(full>width+2&&full<=1e6)root.style.setProperty("zoom",String(width/full),"important");
+  place();
+ }
+ ["touchstart","wheel"].forEach(function(type){window.addEventListener(type,function(){moved=true},{passive:true,once:true})});
+ window.addEventListener("scroll",function(event){
+  var el=event.target;
+  if(el&&el.nodeType===1&&el!==root){seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift()}
+  if(timer)return;
+  timer=setTimeout(function(){
+   timer=0;
+   var lists=[];
+   seen.forEach(function(el){var steps=path(el);if(steps)lists.push(steps.concat(Math.round(el.scrollTop)))});
+   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),inner:lists},"*");
+  },150);
+ },{passive:true,capture:true});
+ doc.addEventListener("DOMContentLoaded",function(){
+  place();
+  if(${deviceWidth}){if(fonts&&fonts.status==="loading")fonts.ready.then(fit);else fit()}
+ },{once:true});
+ window.addEventListener("load",place,{once:true});
+})()</script>`;
+}
+
+const maxInner = 8, maxDepth = 64, maxTop = 1e6;
+const offset = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= maxTop;
+
+/** The reading place a phone page reported, or undefined for any other message. */
+export function readPlace(message: unknown, frame: number): Place | undefined {
+  if (typeof message !== "object" || message === null) return;
+  const { type, frame: from, top, inner = [] } = message as Record<string, unknown>;
+  if (type !== placeType || from !== frame || !Number.isSafeInteger(frame)) return;
+  if (typeof top !== "number" || !Number.isFinite(top) || top < 0) return;
+  if (!Array.isArray(inner) || inner.length > maxInner) return;
+  for (const entry of inner)
+    if (!Array.isArray(entry) || entry.length < 2 || entry.length > maxDepth + 1 || !entry.every(offset)) return;
+  return { top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
 }

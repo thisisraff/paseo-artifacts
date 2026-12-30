@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Reading designs on a phone** — In the Paseo phone app, interactive designs and Apps now scroll to the end. A page made for phones is laid out at the phone’s width with full-size text.
+- **After a change** — The phone app keeps showing the last saved picture of a design or App, with a line that says when it was saved and that the page has changed since.
+
 ## 0.2.0
 
 ### Added

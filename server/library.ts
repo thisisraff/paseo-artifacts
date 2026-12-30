@@ -10,6 +10,7 @@ import { documentContent } from "./documents";
 import { ChangedDesign, atomic, folder, read, serialize } from "./files";
 import { gallery } from "./gallery";
 import { appPoster, cachedPoster, neverWorked } from "./posters";
+import { readerLayout } from "./read-board";
 import { keepState, keptState, liveState, stateName } from "./board-data";
 import { copyDocument, documentSnapshot } from "./restore-document";
 import { archivedSnapshot, commit, recover, type Files } from "./revisions";
@@ -78,7 +79,10 @@ export async function readArchive(item: ArchiveItem, index: number, cover = fals
       }
     }
   }
-  return { labels, capture, controls: design.controls };
+  const reader = !cover && capture && typeof html === "string"
+    ? readerLayout(html, board, design.kind === "deck", capture)
+    : undefined;
+  return { labels, capture, controls: design.controls, reader };
 }
 
 export function continueIn(

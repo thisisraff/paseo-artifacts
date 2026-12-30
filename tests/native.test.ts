@@ -55,7 +55,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
-        'export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
+        'export {BoardReader} from "./client/board-reader"; export {BoardView} from "./client/board-view"; export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -86,6 +86,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
         press: props.onPress as () => void,
       });
     if (element === "HtmlFrame") frames.push(props);
+    if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
+      pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor; // The innermost wrapper.
     if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
@@ -131,14 +133,26 @@ async function libraryHost(os: "android" | "ios" | "web") {
             useCallback: (x: unknown) => x,
             useMemo: (make: () => unknown) => make(),
             useSyncExternalStore: () => "",
-            useRef: () => ({}),
+            // Tests that render twice set `refs` and reset `slot` before each render.
+            useRef: (v: unknown) => {
+              const refs = pages.refs as { current: unknown }[] | undefined;
+              if (!refs) return { current: v };
+              const slot = (pages.slot = ((pages.slot as number) ?? 0) + 1) - 1;
+              return (refs[slot] ??= { current: v });
+            },
             useId: () => "id",
             // Only the effect that depends on this value.
-            useEffect: (run: () => void, on?: unknown[]) => void (pages.effect && on?.includes(pages.effect) && run()),
+            useEffect: (run: () => void, on?: unknown[]) => void ((pages.reader || (pages.effect && on?.includes(pages.effect))) && run()),
           };
         case "react-native":
           return {
             Platform: { OS: os },
+            AppState: {
+              addEventListener: (_: string, change: unknown) => {
+                pages.appState = change;
+                return { remove() {} };
+              },
+            },
             View: "View",
             Pressable: "Pressable",
             TextInput: "TextInput",
@@ -149,6 +163,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
         case "@getpaseo/plugin/client":
           return {
             useRpc: () => {},
+            useHosts: () => [{ serverId: "host", status: pages.connection }],
+            useSubscription: () => ({ status: "live" }),
             useAgents: ({ where, groupBy }: { where: (a: unknown) => boolean; groupBy?: (a: unknown) => unknown }) => {
               if (!groupBy) return [];
               return (pages.chats = ((pages.agents ?? []) as unknown[]).filter(where).map(groupBy));
@@ -197,7 +213,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
                 ],
               },
             }),
-            useQuery: ({ queryKey }: { queryKey: string[] }) => {
+            useQuery: ({ queryKey, enabled }: { queryKey: string[]; enabled?: boolean }) => {
+              if (queryKey[2] === "read-only") pages.enabled = enabled;
               queries.set(queryKey[2], JSON.stringify(queryKey));
               return {
                 isFetching: !!pages.loading,
@@ -680,4 +697,147 @@ test("native board viewing, Quick look, archives and slide export accept the ent
     assert.ok(schema.safeParse(slideLimit - 1).success);
     assert.ok(!schema.safeParse(slideLimit).success);
   }
+});
+
+test("the native reader lets the page scroll inside its own frame", async () => {
+  const { module, props, frames } = await libraryHost("android");
+  const tree = module.exports.BoardView({
+    ...props, boards: ["Coast"], index: 0, page: { deviceWidth: true },
+    capture: { width: 817, height: 860, html: "<main>Coast</main>" },
+  });
+  const frame = frames.at(-1) as Record<string, unknown>;
+  assert.equal(frame.scrollEnabled, true);
+  assert.equal(frame.fill, true);
+  assert.equal(frame.autoHeight, undefined);
+  assert.equal(JSON.stringify(frame.csp), '{"resourceDomains":[],"connectDomains":[]}');
+  assert.doesNotMatch(String(frame.html), /transform:scale|height:860px|overflow:hidden/);
+  assert.doesNotMatch(JSON.stringify(tree), /ScrollView/);
+});
+
+test("a new still of the board being read keeps the reading place, and other boards start at the top", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.refs = [];
+  const read = (index: number, html: string) => {
+    pages.slot = 0;
+    module.exports.BoardView({
+      ...props, boards: ["Log", "Map"], index, page: { deviceWidth: true },
+      capture: { width: 817, height: 860, html },
+    });
+    const frame = frames.at(-1) as { html: string; onMessage: (message: unknown) => void };
+    return { ...frame, id: Number(/frame:(\d+)/.exec(frame.html)?.[1]) };
+  };
+  let frame = read(0, "<main>One</main>");
+  assert.match(frame.html, /top=0,inner=\[\],/);
+  const place = { type: "artifacts-place", frame: frame.id, top: 1500, inner: [[1, 0, 300]] };
+  frame.onMessage(place);
+  // Only a finite place from the current frame counts.
+  for (const bad of [
+    { ...place, frame: frame.id + 1, top: 10 }, { ...place, top: "9" }, { ...place, top: -1 },
+    { ...place, top: Infinity }, { ...place, type: "other", top: 20 }, null, "1500", 7,
+  ]) frame.onMessage(bad);
+  frame = read(0, "<main>Two</main>");
+  assert.match(frame.html, /top=1500,inner=\[\[1,0,300\]\],/, "an update keeps the place");
+  assert.match(frame.html, /<main>Two<\/main>/);
+  frame.onMessage({ ...place, frame: frame.id, top: 2400 });
+  frame = read(1, "<main>Map</main>");
+  assert.match(frame.html, /top=0,inner=\[\],/, "another board opens at the top");
+  frame = read(0, "<main>Three</main>");
+  assert.match(frame.html, /top=0,inner=\[\],/, "returning to a board opens it at the top");
+});
+
+test("only an older phone preview carries its save time and a source-change warning", async () => {
+  const { module, props } = await libraryHost("android");
+  const saved = new Date("2026-04-01T10:00:00Z");
+  const render = (staleSavedAt?: number) => JSON.stringify(module.exports.BoardView({
+    ...props, boards: ["Coast"], index: 0, staleSavedAt,
+    capture: { width: 817, height: 860, html: "<main>Coast</main>" },
+  }));
+  assert.doesNotMatch(render(), /page has changed/i);
+  const older = render(saved.getTime());
+  assert.match(older, /page has changed/i);
+  assert.ok(older.includes(saved.toLocaleString()));
+});
+
+test("the reader keeps its last page while offline and refreshes on reconnect and foreground", async () => {
+  const { module, props, pages, refetched } = await libraryHost("android");
+  pages.reader = true;
+  pages["read-only"] = {
+    labels: ["Coast"], board: "log", interactive: true,
+    capture: { width: 817, height: 860, html: "<main>Last capture</main>" },
+  };
+  const render = () => JSON.stringify(module.exports.BoardReader({
+    ...props, hostId: "host", file: "coast",
+  }));
+  pages.connection = "offline";
+  assert.match(render(), /offline/i);
+  assert.equal(pages.enabled, false);
+  pages.connection = "online";
+  pages.failed = "read-only";
+  const failed = render();
+  assert.equal(pages.enabled, true, "enabling a stale query fetches the latest capture");
+  assert.match(failed, /HtmlFrame/);
+  assert.match(failed, /couldn.t refresh/i);
+  pages.failed = undefined;
+  pages.loading = true;
+  assert.doesNotMatch(render(), /offline|couldn.t refresh|Checking for updates/i);
+  const change = pages.appState as (state: string) => void;
+  change("background");
+  change("active");
+  assert.deepEqual(refetched, ["read-only"]);
+});
+
+test("a fixed board retains its own height and the host scrolls it in a short pane", async () => {
+  const { module, props, frames } = await libraryHost("android");
+  for (const [width, height] of [[1920, 1080], [1000, 1500]]) {
+    const tree = module.exports.BoardView({
+      ...props, boards: ["Corner"], index: 0,
+      capture: { width, height, html: '<p style="position:absolute;bottom:0">Corner</p>' },
+    });
+    const frame = frames.at(-1) as Record<string, unknown>;
+    assert.equal(frame.height, Math.ceil(390 * height / width));
+    assert.equal(!!frame.fill, false);
+    assert.match(JSON.stringify(tree), /ScrollView/);
+  }
+});
+
+test("an interactive still without the device-width tag keeps its width, zoomed to the pane", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  for (const reader of [
+    () => module.exports.BoardView({
+      ...props, boards: ["Walk"], index: 0, page: { deviceWidth: false },
+      capture: { width: 1200, height: 900, html: '<main style="height:3000px">Finish</main>' },
+    }),
+    () => {
+      pages.archived = {
+        labels: ["Log"], reader: { page: { deviceWidth: false }, width: 1200, height: 900 },
+        capture: { width: 1200, height: 900, html: "<main>Log</main>" },
+      };
+      module.exports.ArchivePreview({ ...props, item: {} });
+    },
+  ]) {
+    reader();
+    const frame = frames.at(-1) as Record<string, unknown>;
+    assert.equal(frame.fill, true);
+    assert.equal(frame.height, undefined);
+    assert.match(String(frame.html), /width:1200px!important;zoom:0\.325!important/);
+  }
+});
+
+test("labels, inputs and focusable elements in a phone still ignore taps", async () => {
+  const { module, props, frames } = await libraryHost("android");
+  module.exports.BoardView({
+    ...props, boards: ["Walk"], index: 0, page: { deviceWidth: true },
+    capture: { width: 817, height: 860, html: '<div tabindex="0"><label><input></label></div>' },
+  });
+  assert.match(String((frames.at(-1) as { html: string }).html),
+    /a,button,input,select,textarea,summary,label,\[tabindex\],\[contenteditable\],audio,video\{interactivity:inert!important;pointer-events:none!important\}/);
+});
+
+test("the phone paints white behind transparent stills in dark mode", async () => {
+  const { module, props, pages } = await libraryHost("android");
+  module.exports.BoardView({
+    ...props, boards: ["Coast"], index: 0, page: { deviceWidth: true },
+    capture: { width: 817, height: 860, html: "<main>Transparent</main>" },
+  });
+  assert.equal(pages.backing, "#fff");
 });
