@@ -796,30 +796,33 @@ test("a fixed board retains its own height and the host scrolls it in a short pa
     const frame = frames.at(-1) as Record<string, unknown>;
     assert.equal(frame.height, Math.ceil(390 * height / width));
     assert.equal(!!frame.fill, false);
+    assert.equal(frame.scrollEnabled, true);
     assert.match(JSON.stringify(tree), /ScrollView/);
   }
 });
 
-test("an interactive still without the device-width tag keeps its width, zoomed to the pane", async () => {
-  const { module, props, pages, frames } = await libraryHost("android");
-  for (const reader of [
-    () => module.exports.BoardView({
-      ...props, boards: ["Walk"], index: 0, page: { deviceWidth: false },
-      capture: { width: 1200, height: 900, html: '<main style="height:3000px">Finish</main>' },
-    }),
-    () => {
-      pages.archived = {
-        labels: ["Log"], reader: { page: { deviceWidth: false }, width: 1200, height: 900 },
-        capture: { width: 1200, height: 900, html: "<main>Log</main>" },
-      };
-      module.exports.ArchivePreview({ ...props, item: {} });
-    },
-  ]) {
-    reader();
-    const frame = frames.at(-1) as Record<string, unknown>;
-    assert.equal(frame.fill, true);
-    assert.equal(frame.height, undefined);
-    assert.match(String(frame.html), /width:1200px!important;zoom:0\.325!important/);
+test("an interactive still without the device-width tag keeps its width, scaled to the pane", async () => {
+  for (const [os, scaled] of [["android", /width:1200px!important;zoom:0\.325!important/], ["ios", /content="width=device-width,initial-scale=0\.325,/]] as const) {
+    const { module, props, pages, frames } = await libraryHost(os);
+    for (const reader of [
+      () => module.exports.BoardView({
+        ...props, boards: ["Walk"], index: 0, page: { deviceWidth: false },
+        capture: { width: 1200, height: 900, html: '<main style="height:3000px">Finish</main>' },
+      }),
+      () => {
+        pages.archived = {
+          labels: ["Log"], reader: { page: { deviceWidth: false }, width: 1200, height: 900 },
+          capture: { width: 1200, height: 900, html: "<main>Log</main>" },
+        };
+        module.exports.ArchivePreview({ ...props, item: {} });
+      },
+    ]) {
+      reader();
+      const frame = frames.at(-1) as Record<string, unknown>;
+      assert.equal(frame.fill, true);
+      assert.equal(frame.height, undefined);
+      assert.match(String(frame.html), scaled);
+    }
   }
 });
 

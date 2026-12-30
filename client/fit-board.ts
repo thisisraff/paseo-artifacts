@@ -155,24 +155,34 @@ export type Place = { top: number; inner: number[][] };
 export type ReaderPage = { deviceWidth: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
 
-// A slide or fixed artboard keeps its own viewport for bottom anchors and is
-// scaled to the pane. A transform scales glyphs and boxes together even with
-// the host's iOS text-size-adjust rule. HtmlFrame supplies the viewport and CSP.
-export function fitBoard(board: Snapshot, paneWidth: number, controls?: Controls, page?: ReaderPage) {
+// Fits a page laid out at its own width into the pane. Unlike a transform, both ways
+// also scale the body's margin and the page background, and keep fixed elements
+// attached to the viewport. Under Paseo's text-size-adjust, iOS skips text when it
+// zooms, so there the browser scales the finished page. Android's web view ignores a
+// viewport scale below 1, so there it's zoom. The last viewport tag counts, so a page
+// with its own gets ours again after it.
+function scaled(board: Snapshot, scale: number, ios: boolean) {
+  const width = `width:${board.width}px!important;`;
+  if (!ios) return { css: `${width}zoom:${scale}!important;`, html: board.html };
+  const tag = `<meta name="viewport" content="width=device-width,initial-scale=${scale},minimum-scale=${scale},maximum-scale=${scale},viewport-fit=cover">`;
+  return { css: width, html: tag + board.html + (/viewport/i.test(board.html) ? tag : "") };
+}
+
+// A slide or fixed artboard keeps its own size for bottom anchors. HtmlFrame supplies the CSP.
+export function fitBoard(board: Snapshot, paneWidth: number, controls?: Controls, page?: ReaderPage, ios = false) {
   if (!Number.isFinite(paneWidth) || paneWidth <= 0) return null;
-  if (page) return scrollingPage(board, paneWidth, controls, page);
+  if (page) return scrollingPage(board, paneWidth, controls, page, ios);
   const scale = paneWidth / board.width;
-  // Transform the body only. WebKit paints the viewport background into
-  // a second, smaller rectangle when the root itself is transformed.
-  const css = `html:root{${tweaks(board, controls)}width:${board.width}px!important;height:${board.height}px!important;overflow:hidden!important}
-body{display:flow-root;min-height:100%;transform-origin:0 0!important;transform:scale(${scale})!important;touch-action:pan-y!important;user-select:none!important}
+  const fitted = scaled(board, scale, ios);
+  const css = `html:root{${tweaks(board, controls)}${fitted.css}height:${board.height}px!important;overflow:hidden!important}
+body{touch-action:pan-y!important;user-select:none!important}
 a,button,input,select,textarea,summary,[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const script = viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
   return {
     scale,
     height: Math.ceil((paneWidth * board.height) / board.width),
-    html: "<style>" + css + "</style>" + script + board.html,
+    html: "<style>" + css + "</style>" + script + fitted.html,
   };
 }
 
@@ -180,17 +190,15 @@ a,button,input,select,textarea,summary,[contenteditable],audio,video{interactivi
 // units, fixed shells, inner lists and closed menus behave as authored, so
 // nothing is moved, opened or hidden. Controls stay inert, so a tap does
 // nothing and a swipe that starts on one still scrolls.
-function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | undefined, page: ReaderPage) {
+function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | undefined, page: ReaderPage, ios: boolean) {
   const scale = page.deviceWidth ? 1 : paneWidth / board.width;
-  // A page without the device-width tag keeps its recorded width and viewport
-  // units, zoomed to the pane. Zoom, unlike a transform, keeps fixed elements
-  // attached to the viewport and leaves no blank space below the page.
-  const layout = page.deviceWidth ? "" : `width:${board.width}px!important;zoom:${scale}!important;`;
-  const css = `html:root{${tweaks(board, controls)}${layout}}body{user-select:none!important}
+  // A page without the device-width tag keeps its recorded width and viewport units.
+  const fitted = page.deviceWidth ? { css: "", html: board.html } : scaled(board, scale, ios);
+  const css = `html:root{${tweaks(board, controls)}${fitted.css}}body{user-select:none!important}
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + board.html };
+  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + fitted.html };
 }
 
 // Our one script in a phone page. A page at the phone's width that is still
@@ -221,7 +229,11 @@ function placeScript({ deviceWidth, frame = 0, ...read }: ReaderPage) {
  function fit(){
   var width=root.clientWidth,full=root.scrollWidth;
   if(!width)return window.addEventListener("resize",fit,{once:true});
-  if(full>width+2&&full<=1e6)root.style.setProperty("zoom",String(width/full),"important");
+  if(full>width+2&&full<=1e6){
+   root.style.setProperty("zoom",String(width/full),"important");
+   // Paseo's own value makes iOS keep the text at full size inside the smaller boxes.
+   if(CSS.supports("-webkit-touch-callout","none"))root.style.setProperty("-webkit-text-size-adjust","auto","important");
+  }
   place();
  }
  ["touchstart","wheel"].forEach(function(type){window.addEventListener(type,function(){moved=true},{passive:true,once:true})});

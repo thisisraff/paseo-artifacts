@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { HtmlFrame, Icon, Select, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useState, useLayoutEffect, useRef, useMemo, type ComponentType } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard, readPlace, type Place } from "./fit-board";
@@ -118,13 +118,14 @@ export function BoardView(props: BoardViewProps | Slide) {
   const fitted = useMemo(() => {
     if (index === undefined || !stillHtml || !stillWidth || !stillHeight) return null;
     const still = { html: stillHtml, width: stillWidth, height: stillHeight };
-    if (deviceWidth === undefined) return fitBoard(still, width, controls);
+    const ios = Platform.OS === "ios";
+    if (deviceWidth === undefined) return fitBoard(still, width, controls, undefined, ios);
     // A first open or another board starts at the top. A new still of the
     // board being read resumes where the last page reported.
     const last = place.current;
     if (last.board !== index) Object.assign(last, { board: index, read: { top: 0, inner: [] } });
     last.frame += 1;
-    return fitBoard(still, width, controls, { deviceWidth, ...last.read, frame: last.frame });
+    return fitBoard(still, width, controls, { deviceWidth, ...last.read, frame: last.frame }, ios);
   }, [stillHtml, stillWidth, stillHeight, width, controls, deviceWidth, index]);
   const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
@@ -160,7 +161,9 @@ export function BoardView(props: BoardViewProps | Slide) {
       csp={closed}
       height={fitted?.height}
       fill={!!onMessage || !!page}
-      scrollEnabled={!!onMessage || !!page}
+      // Also for a fixed board, which fits and takes no touches. When scrolling is off, the iOS
+      // web view resets its own bounds on each scroll event, which can move the page off the frame.
+      scrollEnabled
       onMessage={
         (onMessage || page) &&
         ((message) => {

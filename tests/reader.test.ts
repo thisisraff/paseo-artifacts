@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, mkdir, realpath, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Page } from "playwright-core";
 import { loadPoster, storePoster } from "../server/posters";
 import { sourceRevision } from "../server/files";
 // @ts-expect-error Plain JS shared with the QA scripts.
@@ -19,7 +20,7 @@ test("a fixed board without viewport units needs only static CSS", async () => {
     assert.equal(fitted.scale, width / 1440);
     assert.equal(fitted.height, Math.ceil((width * 960) / 1440));
     assert.ok(fitted.html.includes("width:1440px"));
-    assert.ok(fitted.html.includes("transform:scale(" + fitted.scale + ")"));
+    assert.ok(fitted.html.includes("zoom:" + fitted.scale + "!important"));
     assert.match(fitted.html, /<h1>Lisbon<\/h1>/);
     assert.doesNotMatch(fitted.html, /<script|postMessage|https?:|@import/i);
   }
@@ -233,6 +234,21 @@ async function chrome(t: TestContext) {
   return browser;
 }
 
+async function pixel(page: Page, x: number, y: number) {
+  const png = (await page.screenshot()).toString("base64");
+  return page.evaluate<number[]>(`(async () => {
+    const image = new Image(), context = document.createElement("canvas").getContext("2d");
+    image.src = "data:image/png;base64,${png}";
+    await image.decode();
+    context.drawImage(image, ${-x}, ${-y});
+    return Array.from(context.getImageData(0, 0, 1, 1).data);
+  })()`);
+}
+
+// What Paseo puts around a page.
+const frame = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">' +
+  "<style>html{-webkit-text-size-adjust:100%}</style>";
+
 test("a phone page wider than the pane zooms out once without shrinking clipped or scrolling children", async (t) => {
   const { fitBoard } = await import("../client/fit-board");
   const browser = await chrome(t);
@@ -269,24 +285,68 @@ test("slides resolve viewport units against the slide, not the frame", async (t)
   const { fitBoard } = await import("../client/fit-board");
   const browser = await chrome(t);
   if (!browser) return;
-  const page = await browser.newPage({ viewport: { width: 360, height: 80 } });
-  const slide = fitBoard({
+  const page = await browser.newPage({ viewport: { width: 360, height: 203 }, isMobile: true });
+  const slide = (ios: boolean) => fitBoard({
     width: 1200, height: 675,
-    html: '<style>@media screen{main{width:100vw;height:100vh}}</style>' +
+    // Its own viewport tag must not undo the scale.
+    html: '<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media screen{main{width:100vw;height:100vh}}</style>' +
       '<main><div style="height:10vmin"></div><div style="height:10vmax"></div><div style="height:10vb"></div></main>',
-  }, 360)!;
-  await page.setContent('<!doctype html><style>html{-webkit-text-size-adjust:100%}</style>' + slide.html);
-  assert.deepEqual(await page.evaluate("Array.from(document.querySelectorAll('main,div'), e => e.offsetHeight)"),
-    [675, 68, 120, 68]);
-  assert.equal(await page.evaluate("document.querySelector('main').offsetWidth"), 1200);
+  }, 360, undefined, undefined, ios)!;
+  for (const ios of [true, false]) {
+    await page.setContent(frame + slide(ios).html);
+    assert.deepEqual(await page.evaluate("Array.from(document.querySelectorAll('main,div'), e => e.offsetHeight)"),
+      [675, 68, 120, 68]);
+    assert.equal(await page.evaluate("document.querySelector('main').offsetWidth"), 1200);
+    const drawn = "document.querySelector('main').getBoundingClientRect().width * visualViewport.scale";
+    assert.equal(Math.round(await page.evaluate<number>(drawn)), 360);
+  }
 });
 
-test("phone scales fixed boards and slide text together under the SDK text-size-adjust style", async () => {
+test("a fixed board keeps its body margins, text and background inside the frame", async (t) => {
   const { fitBoard } = await import("../client/fit-board");
-  const slide = fitBoard({ width: 1200, height: 675, html: "<h1>Title</h1>" }, 360)!;
-  assert.match(slide.html, /body\{[^}]*transform:scale\(0\.3\)/);
-  assert.doesNotMatch(slide.html, /html:root\{[^}]*transform:/, "WebKit also scales the viewport background");
-  assert.doesNotMatch(slide.html, /zoom:0\.3/);
+  const browser = await chrome(t);
+  if (!browser) return;
+  const content = '<header style="display:flex;justify-content:space-between"><b>Plan</b><b id="right">RIGHT EDGE</b></header>' +
+    '<div style="height:560px"></div><p id="last">LAST LINE</p>';
+  const margins = { none: "margin:0", default: "", even: "margin:40px", centred: "max-width:760px;margin:40px auto" };
+  for (const ios of [true, false]) for (const width of [360, 393, 780]) {
+    const height = Math.ceil((width * 800) / 1200);
+    const page = await browser.newPage({ viewport: { width, height }, isMobile: true });
+    for (const [name, css] of Object.entries(margins)) {
+      const html = "<html><head><style>body{font:24px sans-serif;background:linear-gradient(#fff,#08f);" + css + "}</style></head><body>" + content + "</body></html>";
+      const fitted = fitBoard({ width: 1200, height: 800, html }, width, undefined, undefined, ios)!;
+      assert.equal(fitted.height, height);
+      await page.setContent(frame + fitted.html);
+      // The gradient ends with the board, not further down.
+      const [red] = await pixel(page, width - 2, height - 3);
+      assert.ok(red! < 12, name + " at " + width + ": background " + red);
+      const [right, last, across, down] = await page.evaluate<number[]>(`(() => {
+        const { scale } = visualViewport, box = id => document.getElementById(id).getBoundingClientRect();
+        const drawn = [box("right").right * scale, box("last").bottom * scale];
+        scrollTo(9999, 9999);
+        return [...drawn, scrollX * scale, scrollY * scale];
+      })()`);
+      const at = name + " at " + width + (ios ? " on iOS" : "");
+      assert.ok(right! <= width + 1 && right! > width / 2, at + ": right edge at " + right);
+      assert.ok(last! <= height + 1 && last! > height / 2, at + ": last line at " + last);
+      // A page larger than its frame can be scrolled out of it, even with hidden overflow.
+      assert.ok(across! <= 2 && down! <= 2, at + ": moved by " + across + " and " + down);
+      assert.equal(await page.evaluate("getComputedStyle(document.getElementById('last')).fontSize"), "24px");
+    }
+    await page.close();
+  }
+});
+
+test("an iPhone scales a page through the viewport, so its text shrinks with its boxes", async () => {
+  const { fitBoard } = await import("../client/fit-board");
+  const board = { width: 1200, height: 675, html: "<h1>Title</h1>" };
+  for (const page of [undefined, { deviceWidth: false }]) {
+    const { html } = fitBoard(board, 360, undefined, page, true)!;
+    assert.match(html, /<meta name="viewport" content="width=device-width,initial-scale=0\.3,/);
+    // Under Paseo's text-size-adjust, iOS ignores zoom for text. It also paints the background
+    // of a transformed root twice, and a transformed body leaves its margin at full size.
+    assert.doesNotMatch(html, /zoom:|transform:/);
+  }
 });
 
 test("touch Inspect fixes the viewport before measuring pins, leaving the saved still alone", async (t) => {
