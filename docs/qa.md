@@ -10,7 +10,7 @@ Open **Artifacts** in the sidebar and choose a design or Markdown document in th
 
 The board menu and arrows step through one board at a time. Swipe vertically to read long pages. An interactive page that declares `<meta name="viewport" content="width=device-width">` is laid out at the phone’s width, with its text at the size you gave it. If something in it is wider than the phone, the whole page is zoomed out to fit. Other pages, Apps, boards and slides keep their own width and are scaled to the pane.
 
-Interactive boards and Apps show a saved still and run no page scripts. After a change, the phone keeps the last still, with a line that says when it was saved and that the page has changed since. It is replaced when that version has run on desktop or web. If there is no still at all, open the board on desktop or web to capture it, then tap **Retry** on Android. A version archived without a still may have no preview. Creation, editing, feedback and export remain on desktop and web.
+Interactive boards and Apps show a saved still and run no page scripts. After a change, the phone keeps the last still, with a line that says when it was saved and that the page has changed since. It is replaced when that version has run on desktop or web. If there is no still at all, open the board on desktop or web to capture it, then tap **Retry** on Android. In a phone browser, a design with one page scrolls by touch in **Inspect** and while it runs. A version archived without a still may have no preview. Creation, editing, feedback and export remain on desktop and web.
 
 ## Make an App with a real agent
 

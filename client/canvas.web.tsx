@@ -43,7 +43,13 @@ type Gesture = {
   pointer: number;
 };
 
+// The visible pane, for a page that a touch screen scrolls as one tall frame.
+type TouchPage = { width: number; height: number };
+// Below such a page, so the floating Undo and Redo don't cover its end.
+const touchFoot = 56;
+
 export function Frame({
+  touchPage,
   sourceIds,
   html,
   id,
@@ -52,6 +58,7 @@ export function Frame({
   onMessage,
 }: {
   html: string;
+  touchPage?: TouchPage;
   sourceIds?: string[];
   id: string;
   zoom: number;
@@ -77,8 +84,9 @@ export function Frame({
           key={attempt}
           testID={sourceIds ? "inspect-preview" : undefined}
           csp={{ resourceDomains: [], connectDomains: [] }}
-          html={frameDocument(shown, id, controls, sourceIds)}
-          fill
+          html={frameDocument(shown, id, controls, sourceIds, touchPage)}
+          fill={!touchPage}
+          autoHeight={touchPage && { max: 100_000 }}
           onMessage={onMessage}
           onError={({ type }) =>
             dispatch({
@@ -201,6 +209,7 @@ function labelRoom(board: Placed, placed: Placed[], zoom: number) {
 }
 
 function InspectBoard({
+  touchPage,
   props,
   page,
   zoom,
@@ -219,6 +228,7 @@ function InspectBoard({
   forget: (id: string) => void;
   compact: boolean;
   focused: boolean;
+  touchPage?: TouchPage;
   checked?: (hasStill: boolean) => void;
 }) {
   const { data, isFetchedAfterMount, isError } = usePoster(
@@ -226,7 +236,14 @@ function InspectBoard({
     page.sourceRevision,
   );
   const result = isFetchedAfterMount && !isError ? data : undefined;
-  const html = result?.html;
+  // Saving a pin reads the still again. Dropping the tall frame meanwhile would lose the reader's place.
+  const revision = touchPage && page.sourceRevision;
+  const [last, keep] = useState<{ revision: string; html: string }>();
+  useLayoutEffect(() => {
+    if (!revision || result === null || isError) keep(undefined);
+    else if (result) keep({ revision, html: result.html });
+  }, [revision, result, isError]);
+  const html = result === undefined && !isError && revision && last?.revision === revision ? last.html : result?.html;
   useEffect(() => {
     if (result !== undefined) checked?.(result !== null);
   }, [result, checked]);
@@ -311,6 +328,7 @@ function InspectBoard({
       <FrameGate zoom={zoom}>
         <Frame
           key={html}
+          touchPage={touchPage}
           html={html}
           id={page.id}
           zoom={zoom}
@@ -408,7 +426,12 @@ export function Canvas(props: CanvasProps) {
     if (single) setFitSingle(true);
     setView(null);
   }
-  const view = (active ? previewView : manual) ?? single?.view ?? fit(visible);
+  // On a touch screen a single page scrolls as in a browser, from its top. In Inspect the canvas
+  // scrolls one tall frame, so hit tests and pins stay in its coordinates.
+  const touchBoard =
+    !!single && !fitSingle && !manual && focusedPage?.mode === "interactive" && matchMedia("(pointer: coarse)").matches;
+  const opening = single && (touchBoard ? { ...single.view, y: 16 - single.rect.y * single.view.zoom } : single.view);
+  const view = (active ? previewView : manual) ?? opening ?? fit(visible);
   const btn: CSSProperties = {
     font: "inherit",
     fontWeight: 550,
@@ -495,9 +518,15 @@ export function Canvas(props: CanvasProps) {
     !!single && compact,
   );
   const singleLive = !!single && playback.playing;
+  const touchPage = touchBoard && !singleLive;
+  const [scrollTop, setScrollTop] = useState(0);
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [touchPage]);
   const editor = useEditing(
     props,
-    view,
+    touchPage ? { ...view, y: view.y - scrollTop } : view,
     placed,
     !!active,
     { ...size, titled: !single, compact },
@@ -511,6 +540,7 @@ export function Canvas(props: CanvasProps) {
     if (props.apps?.some((b) => b.id === id)) return props.openApp?.(id, pin);
     if (singleLive) playback.stop();
     if (tip && tip.x >= 32 && tip.x <= size.width && tip.y >= 0 && tip.y <= size.height - 60) return;
+    if (touchPage && tip) return viewport.current?.scrollTo({ top: scrollTop + tip.y - size.height / 2 });
     if (single) {
       fitCanvas();
       return;
@@ -921,9 +951,18 @@ export function Canvas(props: CanvasProps) {
         onDoubleClick={() => {
           if (!active) editor.text();
         }}
-        onPointerDown={livePreview ? undefined : (e) => start(e)}
+        onScroll={touchPage ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+        onPointerDown={livePreview ? undefined : (e) => {
+          // A swipe scrolls the page instead of moving the canvas.
+          if (!touchBoard || e.pointerType !== "touch") start(e);
+        }}
         onPointerMove={move}
-        onPointerUp={end}
+        onPointerUp={(e) => {
+          // A swipe ends in pointercancel. Only a completed tap selects or comments.
+          if (touchPage && e.pointerType === "touch" && (e.target as Element).closest("[data-art-board]"))
+            setNotice(editor.start(e, commenting) || !commenting ? "" : "This part can’t be commented on. Choose another part.");
+          end(e);
+        }}
         onPointerCancel={end}
         onLostPointerCapture={(e) => {
           editor.pointer(e, true);
@@ -937,10 +976,11 @@ export function Canvas(props: CanvasProps) {
         }}
         style={{
           flex: 1,
-          overflow: "hidden",
+          overflowX: "hidden",
+          overflowY: touchPage ? "auto" : "hidden",
           position: "relative",
           minHeight: 0,
-          touchAction: livePreview ? "auto" : "none",
+          touchAction: livePreview ? "auto" : touchPage ? "pan-y" : "none",
           outline: "none",
           cursor: singleLive || livePreview ? "auto" : commenting ? "crosshair" : "grab",
           display: "flex",
@@ -1004,9 +1044,11 @@ export function Canvas(props: CanvasProps) {
                     left: b.x,
                     top: b.y,
                     width: b.width,
-                    height:
-                      singleLive && !fitSingle
-                        ? Math.min(b.height, Math.max(1, (size.height - 32) / (single?.view.zoom ?? 1)))
+                    paddingBottom: touchPage ? touchFoot / view.zoom : undefined,
+                    height: touchPage
+                      ? "auto"
+                      : singleLive && !fitSingle
+                        ? Math.min(b.height, Math.max(1, (size.height - (touchBoard ? 16 + touchFoot : 32)) / (single?.view.zoom ?? 1)))
                         : b.height,
                   }}
                 >
@@ -1090,7 +1132,8 @@ export function Canvas(props: CanvasProps) {
                   <div
                     style={{
                       display: "flex",
-                      position: "absolute",
+                      position: touchPage ? "relative" : "absolute",
+                      minHeight: touchPage ? 160 : undefined,
                       inset: 0,
                       overflow: inspect ? "visible" : "hidden",
                       background: "white",
@@ -1117,6 +1160,7 @@ export function Canvas(props: CanvasProps) {
                       ) : (
                         !page.error && (
                           <InspectBoard
+                            touchPage={touchPage ? { width: b.width, height: Math.max(1, (size.height - 16 - touchFoot) / view.zoom) } : undefined}
                             props={props}
                             page={page}
                             zoom={view.zoom}
@@ -1166,7 +1210,10 @@ export function Canvas(props: CanvasProps) {
             })}
           </div>
         )}
-        {!singleLive && !livePreview && editor.overlay}
+        {!singleLive && !livePreview && (
+          // The editor works in the visible pane. Its markers scroll with the page.
+          <div style={{ position: "absolute", left: 0, top: touchPage ? scrollTop : 0 }}>{editor.overlay}</div>
+        )}
       </div>
       {editor.popups}
       </div>

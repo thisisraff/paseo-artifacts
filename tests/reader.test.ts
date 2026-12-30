@@ -289,6 +289,109 @@ test("phone scales fixed boards and slide text together under the SDK text-size-
   assert.doesNotMatch(slide.html, /zoom:0\.3/);
 });
 
+test("touch Inspect fixes the viewport before measuring pins, leaving the saved still alone", async (t) => {
+  const { frameDocument } = await import("../client/runtime");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 80 } });
+  const source = '<style>body{margin:0}section{min-height:100vh}</style>' +
+    "<section>Middle</section>".repeat(3) + '<b data-art-id="end">End</b>';
+  const touch = frameDocument(source, "trip", null, ["end"], { width: 360, height: 560 });
+  assert.ok(touch.endsWith(source));
+  for (const height of [80, 8000]) {
+    await page.setViewportSize({ width: 360, height });
+    await page.setContent('<!doctype html><script>window.onmessage=e=>window.box=e.data.elements?.at(-1)</script>' + touch);
+    await page.waitForFunction("window.box?.element==='end'");
+    assert.equal(await page.evaluate("window.box.top"), 1680);
+  }
+  // A previous tall frame can mask overflow until the host next measures.
+  const shell = '<style>body{margin:0}.app{position:fixed;inset:0;display:flex;flex-direction:column}' +
+    'main{flex:1;overflow:auto}</style><div class="app"><header>Top</header>' +
+    '<main><div style="height:1800px">Rows</div></main><footer>Tabs</footer></div>';
+  await page.setContent("<!doctype html>" + frameDocument(shell, "trip", null, [], { width: 360, height: 560 }));
+  await page.setViewportSize({ width: 360, height: 1187 });
+  assert.equal(await page.evaluate("document.querySelector('main').clientHeight"), 1800);
+  await page.setViewportSize({ width: 360, height: 8000 });
+  await page.setContent("<!doctype html>" + frameDocument(source, "trip", null, ["end"]));
+  assert.equal(await page.evaluate("document.querySelector('section').offsetHeight"), 8000);
+});
+
+test("touch Inspect leaves closed menus as authored, hides nothing and opens lists in cards", async (t) => {
+  const { frameDocument } = await import("../client/runtime");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage();
+  const rows = (n: number) => '<div style="height:60px">Row</div>'.repeat(n);
+  const menu = "<aside>" + rows(22) + "</aside>";
+  const main = (n: number) => "<h1>Title</h1>" + rows(n) + '<b style="display:block">End</b>';
+  const show = async (content: string) => {
+    const html = "<style>body,h1{margin:0}aside{overflow-y:auto}</style>" + content;
+    // Inspect starts the frame at its minimum height.
+    await page.setViewportSize({ width: 360, height: 160 });
+    await page.setContent("<!doctype html>" + frameDocument(html, "trip", null, [], { width: 360, height: 560 }));
+  };
+  const read = () => page.evaluate(`(() => {
+    const box = e => e.getBoundingClientRect(), menu = document.querySelector("aside");
+    return { title: box(document.querySelector("h1")).top, end: box(document.querySelector("b")).bottom,
+      opened: !!menu && (menu.style.height === "auto" || getComputedStyle(menu).position === "relative") };
+  })()`) as Promise<{ title: number; end: number; opened: boolean }>;
+  // Inline styles the layout step may set on the page, apart from the menu itself.
+  const touched = () => page.evaluate("Array.from(document.querySelectorAll('body *:not(aside, aside *)'), e => e.style.display + e.style.transform + e.style.visibility).join('')");
+  // A menu never shows, and a fixed one can't add height below the page.
+  const menuBox = () => page.evaluate(`(() => { const r = document.querySelector("aside").getBoundingClientRect();
+    return { display: getComputedStyle(document.querySelector("aside")).display, shows: r.right > 0 && r.left < 360 && r.bottom > 0 && r.top < 560,
+      below: getComputedStyle(document.querySelector("aside")).position === "fixed" && r.bottom > innerHeight }; })()`);
+  const side = "aside{position:fixed;top:0;width:260px;height:100vh;";
+  const sheet = "aside{position:fixed;left:0;right:0;height:70vh;";
+  const closed = {
+    "left transform": side + "left:0;transform:translateX(-100%)}",
+    "left offset": side + "left:-270px}",
+    "right transform": side + "right:0;transform:translateX(100%)}",
+    "right offset": side + "right:-270px}",
+    "right offset, page margin": "body{margin:8px}" + side + "right:-260px}",
+    "no width": side + "left:0;width:0;overflow-x:hidden}",
+    "absolute right": "body{overflow-x:hidden}aside{position:absolute;top:0;right:-270px;width:260px;height:100vh}",
+    "sheet transform": sheet + "bottom:0;transform:translateY(100%)}",
+    "sheet offset": sheet + "bottom:-75vh}",
+    "sheet top": sheet + "top:100%}",
+    "sheet in a clipped shell": "body{height:100vh;overflow:hidden;position:relative}aside{position:absolute;left:0;right:0;bottom:-75vh;height:70vh}",
+  };
+  for (const [name, css] of Object.entries(closed)) for (const n of [2, 30]) {
+    await show("<style>" + css + "</style>" + main(n));
+    const without = await read(), authored = await touched();
+    await show("<style>" + css + "</style>" + menu + main(n));
+    const label = name + ", " + n;
+    assert.deepEqual(await read(), without, label);
+    assert.equal(await touched(), authored, label);
+    assert.deepEqual(await menuBox(), { display: "block", shows: false, below: false }, label);
+  }
+  // Fixed boxes a pane-sized browser shows stay exactly where they are.
+  for (const fixed of ["top:300px;left:0;width:200px;height:100px", "bottom:0;left:0;right:0;height:50px", "top:0;left:0;right:0;height:40px"]) {
+    await show('<aside style="position:fixed;overflow:visible;' + fixed + '">Bar</aside>' + main(30));
+    assert.equal(await page.evaluate("document.querySelector('aside').style.transform"), "", fixed);
+  }
+  const height = () => page.evaluate("document.querySelector('section').clientHeight");
+  const section = "<section>" + rows(20) + "</section>";
+  const card = (position: string) => '<style>.card{position:relative;height:300px;overflow:hidden}' +
+    "section{position:absolute;inset:0;overflow:auto}</style>" +
+    '<div style="position:' + position + ';inset:0;display:flex;flex-direction:column"><header>Top</header>' +
+    '<main style="flex:1;overflow:auto">' + main(30) + '<div class="card">' + section + "</div></main></div>";
+  for (const [name, content] of Object.entries({
+    "further down": "<style>section{height:300px;overflow:auto}</style>" + main(30) + section,
+    "positioned further down": "<style>section{position:absolute;top:1400px;height:300px;overflow:auto}</style>" + main(30) + section,
+    "sideways column": '<style>section{flex:0 0 300px;height:300px;overflow-y:auto}</style><div style="display:flex;overflow-x:auto"><p style="flex:0 0 400px">One</p>' + section + "</div>",
+    "canvas column": '<style>section{position:absolute;left:400px;top:0;width:300px;height:300px;overflow:auto}</style>' + section,
+    "shell list": '<style>section{height:300px;overflow:auto}</style><div style="position:fixed;inset:0;overflow:auto">' + main(30) + section + "</div>",
+    "shell in an empty root": '<style>section{flex:1;overflow:auto}</style><div><div style="position:fixed;inset:0;display:flex;flex-direction:column">' + section + "</div></div>",
+    "list filling a card in a fixed app shell": card("fixed"),
+    "list filling a card in an absolute app shell": card("absolute"),
+  })) {
+    await show(content);
+    assert.equal(await height(), 1200, name);
+    assert.equal(await page.evaluate("getComputedStyle(document.querySelector('section')).display"), "block", name);
+  }
+});
+
 test("a new still of the same board opens at the reported reading place before its first paint", async (t) => {
   const { fitBoard, readPlace } = await import("../client/fit-board");
   const browser = await chrome(t);
@@ -336,4 +439,25 @@ test("a new still of the same board opens at the reported reading place before i
   await page.waitForFunction("window.painted !== undefined");
   assert.equal(await page.evaluate("getComputedStyle(document.querySelector('html')).zoom"), "0.5");
   await page.waitForFunction("scrollY === 900");
+});
+
+test("touch Inspect lays the page out once it has a width and measures pins afterwards", async (t) => {
+  const { frameDocument } = await import("../client/runtime");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 560 } });
+  // The body keeps its size, so only the layout step itself
+  // can tell the pins that the scroller has grown.
+  const html = '<style>body{margin:0;min-height:3000px}main{height:300px;overflow:auto}</style>' +
+    '<main data-art-id="list"><div style="height:1200px">Rows</div></main>';
+  const doc = frameDocument(html, "trip", null, ["list"], { width: 360, height: 560 });
+  await page.setContent('<!doctype html><style>html{width:0}</style><script>window.onmessage=e=>window.box=e.data.elements?.find(x=>x.element==="list")??window.box;window.frames_=0;const raf=requestAnimationFrame;window.requestAnimationFrame=f=>{window.frames_++;return raf(f)}</script>' + doc);
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate("document.documentElement.clientWidth"), 360);
+  assert.equal(await page.evaluate("document.querySelector('main').style.height"), "", "no layout without a width");
+  assert.ok(await page.evaluate("window.frames_") as number <= 2, "a page that never gets a width must not poll");
+  await page.evaluate("document.querySelector('style').remove()");
+  await page.waitForFunction("window.box?.height===1200", null, { timeout: 3000 });
+  assert.equal(await page.evaluate("document.body.offsetHeight"), 3000);
+  assert.equal(await page.evaluate("document.querySelector('main').clientHeight"), 1200);
 });

@@ -1,4 +1,5 @@
 // Adapted from paseo-design-canvas 0.5.0, Copyright (c) 2026 961853266hyt. See LICENSE.canvas.
+import { readerScript } from "./fit-board";
 import { variables } from "../shared/controls";
 import { controlsSchema, type Controls, slugSchema } from "../shared/design";
 
@@ -9,6 +10,7 @@ export function frameDocument(
   id: string,
   controls: Controls | null = null,
   sourceIds?: string[],
+  touchPage?: { width: number; height: number },
 ) {
   const vars = variables(controls ? html : "");
   // Only IDs from parsed source are editable. Escape HTML delimiters.
@@ -73,7 +75,7 @@ export function frameDocument(
   }
   measure();document.fonts.ready.then(measure);
   new ResizeObserver(measure).observe(document.body);
-  // A fixed-width body keeps its size when the pane gets narrower.
+  // A fixed-width body keeps its size when the pane gets narrower, or a list in it opens.
   window.addEventListener("resize",measure);
  });
  window.addEventListener("click",function(event){
@@ -92,5 +94,8 @@ export function frameDocument(
  },{passive:false});
  window.addEventListener("keydown",function(event){if(event.key==="Escape")post({type:"exit"})},true);
  })()</script>`;
-  return freeze + script + html;
+  // Only the disposable Inspect frame sees these layout overrides. Register
+  // them before geometry is collected, leaving source and pin IDs unchanged.
+  const layout = touchPage ? readerScript(touchPage.width, touchPage.height, "inspect") : "";
+  return freeze + layout + script + html;
 }
