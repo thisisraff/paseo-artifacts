@@ -1,10 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { HtmlFrame, Icon, Select, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useState, useLayoutEffect, useRef, useMemo, type ComponentType } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
-import { fitBoard } from "./fit-board";
+import { fitBoard, readPlace, type Place } from "./fit-board";
 import { useImages } from "./images";
 import { leftMessage } from "./frame";
 
@@ -15,6 +15,11 @@ export type BoardViewProps = {
   onStep: (next: number) => void;
   capture: Snapshot | null;
   controls?: Controls;
+  // An interactive still can extend beyond its recorded screen, so its frame fills the pane and
+  // scrolls itself. A slide or fixed board has none, and keeps its own screen for bottom anchors.
+  page?: { deviceWidth: boolean };
+  staleSavedAt?: number;
+  refreshNotice?: string;
   theme: PluginTheme;
   loading?: boolean;
   message?: string;
@@ -92,7 +97,7 @@ type Slide = { slide: Snapshot } & (
 
 export function BoardView(props: BoardViewProps | Slide) {
   const reader = "boards" in props ? props : undefined;
-  const { capture, controls, loading, message, retry } = reader ?? {};
+  const { capture, controls, page, loading, message, retry, index } = reader ?? {};
   const slide = "slide" in props ? props.slide : undefined;
   const Still = "still" in props ? props.still : undefined;
   const onMessage = "onMessage" in props ? props.onMessage : undefined;
@@ -103,18 +108,36 @@ export function BoardView(props: BoardViewProps | Slide) {
   const [width, measure] = useState(0);
   const [attempt, reset] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
-  const fitted = useMemo(
-    () => capture && fitBoard(capture, width, controls),
-    [capture, width, controls],
-  );
+  // The board that last loaded. Its next still replaces it without a loading screen in between.
+  const shown = useRef<number>(undefined);
+  // Where the board on screen is read. Each page gets a number, so a late
+  // message from a page already replaced can't move the next one.
+  const place = useRef({ board: -1, frame: 0, read: { top: 0, inner: [] } as Place });
+  const { html: stillHtml, width: stillWidth, height: stillHeight } = capture ?? {};
+  const deviceWidth = page?.deviceWidth;
+  const fitted = useMemo(() => {
+    if (index === undefined || !stillHtml || !stillWidth || !stillHeight) return null;
+    const still = { html: stillHtml, width: stillWidth, height: stillHeight };
+    const ios = Platform.OS === "ios";
+    if (deviceWidth === undefined) return fitBoard(still, width, controls, undefined, ios);
+    // A first open or another board starts at the top. A new still of the
+    // board being read resumes where the last page reported.
+    const last = place.current;
+    if (last.board !== index) Object.assign(last, { board: index, read: { top: 0, inner: [] } });
+    last.frame += 1;
+    return fitBoard(still, width, controls, { deviceWidth, ...last.read, frame: last.frame }, ios);
+  }, [stillHtml, stillWidth, stillHeight, width, controls, deviceWidth, index]);
+  const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
   const live = useRef<HtmlFrameHandle>(null);
   useLayoutEffect(() => {
     if (!html) return;
     mounted.current = true;
-    scroll.current?.scrollTo({ y: 0, animated: false });
-    setStatus("loading");
+    if (index === undefined || shown.current !== index) {
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      setStatus("loading");
+    }
     const timer = setTimeout(
       () => setStatus((s) => (s === "loading" ? "failed" : s)),
       onMessage ? 6000 : 12000,
@@ -123,7 +146,7 @@ export function BoardView(props: BoardViewProps | Slide) {
       mounted.current = false;
       clearTimeout(timer);
     };
-  }, [html, attempt, onMessage]);
+  }, [html, attempt, onMessage, index]);
   useLayoutEffect(() => {
     onStatus?.(status);
     return () => onStatus?.("closed");
@@ -137,28 +160,46 @@ export function BoardView(props: BoardViewProps | Slide) {
       html={html}
       csp={closed}
       height={fitted?.height}
-      fill={!!onMessage}
-      scrollEnabled={!!onMessage}
+      fill={!!onMessage || !!page}
+      // Also for a fixed board, which fits and takes no touches. When scrolling is off, the iOS
+      // web view resets its own bounds on each scroll event, which can move the page off the frame.
+      scrollEnabled
       onMessage={
-        onMessage &&
+        (onMessage || page) &&
         ((message) => {
+          if (!onMessage) {
+            place.current.read = readPlace(message, frameId) ?? place.current.read;
+            return;
+          }
           if (!mounted.current) return;
           if (message === leftMessage) return setStatus("failed");
           onMessage(message, (value) => live.current?.postMessage(value));
         })
       }
       onLoad={() => {
+        // While another board loads, this is still the last one.
+        if (!loading) shown.current = index;
         onReady?.();
         setStatus("ready");
       }}
       onError={({ type }) => {
-        if (!onMessage || type !== "message") setStatus("failed");
+        // A refused message leaves the page as it was.
+        if (type !== "message") setStatus("failed");
       }}
     />
   );
+  const notice = { color: c?.foreground, paddingHorizontal: 12, paddingVertical: 6, fontSize: 13 };
   return (
     <View style={{ flex: 1, backgroundColor: c?.surface0 }}>
       {reader && reader.boards.length > 0 && <BoardPicker {...reader} />}
+      {capture && !loading && reader?.refreshNotice && (
+        <Text accessibilityLiveRegion="polite" style={notice}>{reader.refreshNotice}</Text>
+      )}
+      {capture && !loading && reader?.staleSavedAt !== undefined && (
+        <Text accessibilityLiveRegion="polite" style={notice}>
+          Preview saved {new Date(reader.staleSavedAt).toLocaleString()}. The page has changed since then.
+        </Text>
+      )}
       <View
         style={{ flex: 1, backgroundColor: c?.surface1 }}
         onLayout={(e) => measure(e.nativeEvent.layout.width)}
@@ -177,9 +218,11 @@ export function BoardView(props: BoardViewProps | Slide) {
             {frame}
           </View>
         )}
-        {fitted && (
+        {/* A page without its own background is white, as in a browser. */}
+        {fitted && page && <View style={{ flex: 1, backgroundColor: "#fff" }}>{frame}</View>}
+        {fitted && !page && (
           <ScrollView ref={scroll} style={{ flex: 1 }}>
-            <View pointerEvents="none">{frame}</View>
+            <View pointerEvents="none" style={{ backgroundColor: "#fff" }}>{frame}</View>
           </ScrollView>
         )}
         {c && (!html || failed || loading || status === "loading") && (

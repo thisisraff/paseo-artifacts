@@ -1,3 +1,4 @@
+import { readerPage } from "./board-view";
 import { controlsSchema } from "./design";
 import { boardIndex } from "./slides";
 import { defineRpc } from "@getpaseo/plugin";
@@ -276,6 +277,8 @@ export const inspectArchive = defineRpc({
     markdown: z.string().optional(),
     still: z.array(z.array(z.string().max(24)).max(4)).max(5).optional(),
     labels: z.array(z.string()).optional(),
+    // How the phone lays the capture out. Desktop shows it at its own size.
+    reader: z.object({ width: z.number().positive(), height: z.number().positive(), page: readerPage }).optional(),
     controls: controlsSchema.optional(),
     capture: z
       .object({ html: z.string().max(512000), width: z.number(), height: z.number(), needsFix: z.literal(true).optional() })

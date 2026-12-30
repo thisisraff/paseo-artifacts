@@ -87,7 +87,8 @@ export function ArchivePreview({
         index={board}
         onStep={select}
         // An App that never worked has a still without a picture.
-        capture={data.capture?.html ? data.capture : null}
+        capture={data.capture?.html ? { ...data.capture, width: data.reader?.width ?? data.capture.width, height: data.reader?.height ?? data.capture.height } : null}
+        page={data.reader?.page}
         controls={data.controls}
         loading={preview.isPlaceholderData}
         message="No saved preview for this archived board."

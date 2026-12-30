@@ -1,7 +1,7 @@
 import { runs } from "../shared/design";
 import { watch, type FSWatcher, watchFile, unwatchFile } from "node:fs";
 import { join } from "node:path";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath, utimes } from "node:fs/promises";
 import { parse, serialize as toHtml, type DefaultTreeAdapterTypes } from "parse5";
 import { usesData } from "../shared/board-data";
 import { imageRef } from "../shared/images";
@@ -139,6 +139,34 @@ export async function readStill(root: string, key: string, id: string): Promise<
   if (still || !app) return still;
   return neverWorked(sourceRevision(await realpath(root)), key, id, await read(join(path, file)));
 }
+// The phone can't run a page, so it also gets an older still, dated by `staleSavedAt`.
+// Desktop never sees one without that date.
+export async function readerPoster(
+  root: string,
+  key: string,
+  id: string,
+  hash: string,
+): Promise<{ capture: Poster | null; staleSavedAt?: number }> {
+  const capture = await loadPoster(root, key, id, hash);
+  try {
+    const { dir, name } = await location(root, key, id, false);
+    const path = join(dir, name);
+    const before = await lstat(path);
+    const { entries } = await stills(dir, name);
+    if (capture && entries.some((entry) => entry.revision === hash && entry.html === capture.html)) return { capture };
+    const { revision, state: _state, ...latest } = entries[0];
+    // The file's time is when its newest still was saved. Don't misdate one that is being replaced.
+    const after = await lstat(path);
+    if (!/^[a-f0-9]{64}$/.test(revision) || before.ino !== after.ino || before.mtimeMs !== after.mtimeMs)
+      return { capture: null };
+    return {
+      capture: { ...validate(latest), ...(capture?.needsFix && { needsFix: true }) },
+      staleSavedAt: Math.floor(after.mtimeMs),
+    };
+  } catch {
+    return { capture: null };
+  }
+}
 // For an App without a still: says so if its current version crashed or doesn't compile.
 export async function neverWorked(workspace: string, key: string, board: string, source: string): Promise<Poster | null> {
   const name = sourceRevision(JSON.stringify([key, board])) + ".json";
@@ -156,7 +184,10 @@ export async function crashPoster(root: string, key: string, id: string, revisio
     if (!app || sourceRevision(await read(join(path, file))) !== revision) throw new ChangedDesign();
     const { dir, name } = await location(root, key, id, true);
     const saved = await read(join(dir, name)).then((raw) => JSON.parse(raw)).catch(() => ({}));
+    const old = await lstat(join(dir, name)).catch(() => undefined);
     await atomic(dir, name, JSON.stringify({ ...saved, crashed: revision }));
+    // The file's time dates its newest still, which this report doesn't change.
+    if (old) await utimes(join(dir, name), old.atime, old.mtime);
     captures.get(JSON.stringify([path, id]))?.forEach((changed) => changed());
     return true;
   });
