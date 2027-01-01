@@ -1,12 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useHosts, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import type { PosterRef } from "./canvas-types";
-import { AppState, Platform } from "react-native";
+import { AppState, Platform, Pressable, Text, View } from "react-native";
 import { viewBoard } from "../shared/board-view";
 import { posterChanged, type PosterAddress } from "../shared/poster";
+import { PhoneComments, type Selection } from "./phone-comments";
 import { BoardView } from "./board-view";
 
 // Watch only the selected interactive board, including when its first capture
@@ -24,8 +25,14 @@ type Address = { workspaceId: string; file: string };
 export function BoardReader({
   theme,
   hostId,
+  chat,
+  allowComments,
   ...address
-}: Address & { theme: PluginTheme; hostId: string }) {
+}: Address & { theme: PluginTheme; hostId: string; chat?: string; allowComments?: boolean }) {
+  const surface = useRef<View>(null);
+  const [offset, setOffset] = useState(0);
+  const [commenting, comment] = useState(false);
+  const [selection, select] = useState<Selection>();
   const [running, run] = useState<string>();
   const read = useRpc(viewBoard);
   const [index, onStep] = useState(0);
@@ -36,9 +43,10 @@ export function BoardReader({
     // recover a source change or capture missed while the phone was offline.
     enabled: !offline,
     staleTime: 0,
-    refetchInterval: (query) => (!connection || query.state.error ? 3000 : false),
-    queryKey: ["paseo-artifacts", hostId, "read-only", address, index],
-    queryFn: () => read({ workspaceId: address.workspaceId, key: address.file, index }),
+    refetchInterval: (query) => (commenting || !connection || query.state.error ? 3000 : false),
+    queryKey: ["paseo-artifacts", hostId, "read-only", address, index, commenting],
+    queryFn: () =>
+      read({ workspaceId: address.workspaceId, key: address.file, index, comments: commenting }),
     placeholderData: keepPreviousData,
     gcTime: 0,
     retry: false,
@@ -51,8 +59,17 @@ export function BoardReader({
     });
     return () => listener.remove();
   }, [offline, refetch]);
+  const comments = commenting && !page.isPlaceholderData ? data?.comments : undefined;
+  const c = theme.colors;
   return (
-    <>
+    <View
+      ref={surface}
+      style={{ flex: 1 }}
+      onLayout={() => {
+        // The keyboard is measured from the window, the sheet from Paseo’s header.
+        if (Platform.OS !== "web") surface.current?.measureInWindow((_, y) => setOffset(y));
+      }}
+    >
       {!offline && data?.board && !page.isPlaceholderData && (
         <WatchBoard
           address={{ workspaceId: address.workspaceId, key: address.file, board: data.board }}
@@ -71,9 +88,12 @@ export function BoardReader({
       ) : (
         <BoardView
           zoom
+          comments={comments}
+          pick={(target) => comments && select({ target, revision: comments.revision })}
+          openPin={(pin) => comments && select({ pin, revision: comments.revision })}
           deck={data?.deck}
           run={
-            Run && data?.board && !offline && !page.isPlaceholderData
+            !commenting && Run && data?.board && !offline && !page.isPlaceholderData
               ? () => run(data.board)
               : undefined
           }
@@ -105,6 +125,50 @@ export function BoardReader({
           retry={offline ? undefined : () => void refetch()}
         />
       )}
-    </>
+      {allowComments &&
+        !running &&
+        (commenting ? (
+          <PhoneComments
+            offset={offset}
+            {...address}
+            chat={chat}
+            theme={theme}
+            data={comments}
+            offline={offline}
+            selection={selection}
+            select={select}
+            refresh={async () => {
+              await refetch();
+            }}
+            preview={() => {
+              select(undefined);
+              comment(false);
+            }}
+          />
+        ) : (
+          data?.capture &&
+          !offline &&
+          !page.isPlaceholderData && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Comment"
+              onPress={() => comment(true)}
+              style={{
+                position: "absolute",
+                right: 12,
+                bottom: 12,
+                borderRadius: 22,
+                backgroundColor: c.surface0,
+                borderWidth: 1,
+                borderColor: c.border,
+                paddingVertical: 11,
+                paddingHorizontal: 16,
+              }}
+            >
+              <Text style={{ color: c.foreground, fontWeight: "600" }}>Comment</Text>
+            </Pressable>
+          )
+        ))}
+    </View>
   );
 }

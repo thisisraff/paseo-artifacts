@@ -863,3 +863,35 @@ test("the screen title replaces a lone board picker and only one notice is shown
   assert.equal(frames.at(-1)?.height, 300);
   assert.match(render(["Map", "List"]), /Next board/);
 });
+
+test("only Comment mode accepts picks, with the same closed frame policy as Preview", async () => {
+  for (const os of ["android", "ios"] as const) {
+    const { module, props, pages, frames } = await libraryHost(os);
+    pages.refs = [];
+    const picks: unknown[] = [];
+    function render(commenting: boolean) {
+      pages.slot = 0;
+      module.exports.BoardView({
+        ...props, boards: ["Ferry"], index: 0, zoom: true,
+        capture: { width: 780, height: 960, html: '<main data-art-id="bay">Coast</main>' },
+        comments: commenting ? { board: "map", revision: "v1", pins: [], app: false } : undefined,
+        pick: (target: unknown) => picks.push(target),
+      });
+      const frame = frames.at(-1) as { html: string; csp: unknown; onMessage: (m: unknown) => void };
+      assert.equal(JSON.stringify(frame.csp), '{"resourceDomains":[],"connectDomains":[]}');
+      return { ...frame, id: Number(/frame:(\d+)/.exec(frame.html)?.[1]) };
+    }
+    const target = { board: "map", element: "bay", u: 0.5, v: 0.5 };
+    const preview = render(false);
+    assert.doesNotMatch(preview.html, /type:"pick"/);
+    preview.onMessage({ type: "pick", frame: preview.id, target });
+    const comment = render(true);
+    assert.match(comment.html, /type:"pick"/);
+    comment.onMessage({ type: "pick", frame: preview.id, target });
+    comment.onMessage({ type: "send", frame: comment.id, target });
+    comment.onMessage({ type: "pick", frame: comment.id, target });
+    render(false);
+    comment.onMessage({ type: "pick", frame: comment.id, target });
+    assert.equal(JSON.stringify(picks), JSON.stringify([target]));
+  }
+});

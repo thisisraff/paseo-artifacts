@@ -5045,3 +5045,35 @@ test("a check opens an App and says that nobody used it", async (t) => {
   assert.equal(mixed.status, "preview-checked", JSON.stringify(mixed));
   assert.deepEqual(mixed.screens.map(({ screen }: { screen: string }) => screen), ["sales", "sales", "about"]);
 });
+
+test("phone comments share desktop pins and send a single Ask to an idle chat", async (t) => {
+  const f = await setup(t);
+  const { key } = await f.start();
+  const [render, read] = (await f.open())!;
+  await render.execute({ screen, html: page("Bay") }, f.context);
+  await f.finish("completed");
+  const target = { board: "trips", element: "trips", u: 0.3, v: 0.7 };
+  const change = async (action: object) => f.feedback(key, action, (await f.view(key)).revision);
+  await change({ kind: "pin", ...target, text: "Earlier" });
+  await change({ kind: "amend", pin: 1, text: "Add a pier" });
+  await change({ kind: "pin", ...target, text: "Discard" });
+  await change({ kind: "delete", pin: 2 });
+  await change({ kind: "pin", ...target, text: "Mark the ferry" });
+  const { revision } = await f.view(key);
+  const input = { workspaceId: "studio", key, agentId: f.agent.id, revision };
+  const send = () => f.handlers["artifacts.comments.send"](input);
+  const desktop = await f.ask(key, { board: "trips", element: "trips" });
+  const before = f.messages.length;
+  f.agent.status = "running";
+  await assert.rejects(send(), /finish/);
+  assert.equal(f.messages.length, before);
+  f.agent.status = "idle";
+  await send();
+  assert.equal(f.messages.length, before + 1);
+  assert.equal(f.attachments.at(-1)?.[0]?.text, desktop.text);
+  assert.match(desktop.text, /Add a pier/);
+  assert.match(desktop.text, /Mark the ferry/);
+  assert.doesNotMatch(desktop.text, /Discard/);
+  await read.execute({ id: "trips", request: desktop.id }, f.context);
+  assert.ok((await f.view(key)).pins.every((pin: { sent?: string }) => pin.sent === desktop.id));
+});

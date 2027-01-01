@@ -55,6 +55,12 @@ test("the phone returns a validated board or dated fallback without weakening de
   await storePoster(root, "travel", "run", sourceRevision(live), still);
   const result = await readBoard(root, "travel", 2);
   assert.deepEqual(result.capture, still);
+  assert.equal(result.comments, undefined);
+  const comments = await readBoard(root, "travel", 2, true);
+  assert.deepEqual(comments.capture, still);
+  assert.deepEqual(comments.comments?.sourceIds, ["trip"]);
+  assert.doesNotMatch(JSON.stringify(comments), /script|must not run/);
+  assert.equal((await readBoard(root, "travel", 1, true)).capture, null);
   assert.doesNotMatch(JSON.stringify(result), /script|must not run/);
   const { viewPage } = await import("../shared/board-view");
   const { posterDirectory } = await import("../server/revisions");
@@ -563,4 +569,33 @@ test("a phone pinch pans to the last line and double tap toggles actual size and
     assert.equal(await width(), 360);
     assert.equal(await frame.evaluate("scrollX"), 0);
   }
+});
+
+test("phone comments only report a tap and visible pin geometry from the current board", async (t) => {
+  const { readerPicks, readPick } = await import("../client/reader-picks");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 600 }, hasTouch: true });
+  const pin = { pin: 1, board: "map", element: "bay", text: "private note", generation: 0, u: 0.5, v: 0.5 };
+  const bridge = readerPicks({ revision: "v1", board: "map", pins: [pin], app: false }, 1);
+  assert.doesNotMatch(bridge, /private note/);
+  const config = readerPicks({ revision: "v1", board: "map", pins: [pin], app: false, sourceIds: ["</script><script>alert(1)</script>"] }, 1);
+  assert.equal(config.match(/<script>/g)?.length, 1);
+  await page.setContent('<!doctype html><script>window.got=[];addEventListener("message",e=>got.push(e.data))</script>' +
+    bridge + '<body style="margin:0;height:2000px"><button data-art-id="bay" style="width:180px;height:120px">Bay</button></body>');
+  await page.waitForFunction("window.got.length>0");
+  const tips = await page.evaluate("window.got.at(-1)");
+  assert.deepEqual(readPick(tips, 1, "map"), { type:"tips",frame:1,tips:[{pin:1,x:0.25,y:0.1}] });
+  await page.touchscreen.tap(90,60);
+  await page.waitForFunction("window.got.some(m=>m.type==='pick')");
+  const pick = await page.evaluate("window.got.find(m=>m.type==='pick')");
+  assert.equal(readPick(pick, 2, "map"), undefined);
+  assert.equal(readPick(pick, 1, "other"), undefined);
+  assert.deepEqual(readPick(pick, 1, "map"), {type:"pick",frame:1,target:{board:"map",element:"bay",u:0.5,v:0.5}});
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{x:90,y:500}] });
+  await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{x:90,y:100}] });
+  await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForFunction("scrollY>120 && window.got.some(m=>m.type==='tips'&&!m.tips.length)");
+  assert.equal(await page.evaluate("window.got.filter(m=>m.type==='pick').length"), 1);
 });

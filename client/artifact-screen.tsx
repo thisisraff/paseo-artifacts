@@ -57,6 +57,8 @@ export function artifactScreen() {
       );
     return (
       <BoardReader
+        allowComments
+        chat={chat}
         file={name}
         workspaceId={workspaceId}
         hostId={props.host.id}

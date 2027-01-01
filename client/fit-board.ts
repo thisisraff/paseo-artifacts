@@ -1,3 +1,5 @@
+import type { ReaderComments } from "../shared/board-view";
+import { readerPicks } from "./reader-picks";
 import { readerZoom } from "./reader-zoom";
 import { variables } from "../shared/controls";
 import type { Controls } from "../shared/design";
@@ -153,7 +155,7 @@ const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
 /** Where a page is read: the page's own scroll and its scrolled inner lists. */
 export type Place = { range?: number; top: number; inner: number[][] };
 /** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
-export type ReaderPage = { deviceWidth: boolean; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
+export type ReaderPage = { deviceWidth: boolean; comments?: ReaderComments; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
 
 // Fits a page laid out at its own width into the pane. Unlike a transform, both ways
@@ -201,10 +203,11 @@ a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
   const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth) : "";
-  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + fitted.html };
+  const picks = page.comments ? readerPicks(page.comments, page.frame ?? 0) : "";
+  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
 }
 
-// Our one script in a phone page. A page at the phone's width that is still
+// Reading position in a phone page. A page at the phone's width that is still
 // wider than the pane is zoomed out once, like a phone browser's overview;
 // inner sideways scrollers and fixed elements don't count. The page reports
 // where it is read, including the inner lists last scrolled, by their

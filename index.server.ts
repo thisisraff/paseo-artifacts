@@ -10,7 +10,7 @@ import { readImage } from "./shared/images";
 import { readBoard } from "./server/read-board";
 import { viewBoard } from "./shared/board-view";
 import { registerBoardData } from "./server/board-data";
-import { registerCreation, type Job, type Jobs } from "./server/creation";
+import { jobAt, registerCreation, type Job, type Jobs } from "./server/creation";
 import { withSubmissionTools } from "./server/submission";
 import { consent } from "./server/consent";
 import { creating } from "./shared/settings";
@@ -44,11 +44,15 @@ export default function contribute(server: PluginServerContext) {
   });
   // The name is the picture's own hash, so only someone who has a page with it can ask for it.
   server.handle(readImage, ({ image, offset }) => imagePart(image, offset));
-  server.handle(viewBoard, async ({ workspaceId, key, index }, { paseo }) => {
+  server.handle(viewBoard, async ({ workspaceId, key, index, comments }, { paseo }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     if (!(await workspace.refresh()) || !workspace.directory || workspace.current()?.archivingAt)
       throw Error("Workspace unavailable.");
-    return readBoard(workspace.directory, key, index);
+    const view = await readBoard(workspace.directory, key, index, comments);
+    const job = jobs.get(jobAt(workspaceId, key));
+    if (view.comments && job?.working)
+      return { ...view, comments: { ...view.comments, status: "working" as const, generationAgentId: job.agentId } };
+    return view;
   });
   registerBoardData(server);
   const active = new Map<string, Job>();

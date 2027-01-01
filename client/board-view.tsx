@@ -5,6 +5,9 @@ import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard, readPlace, type Place } from "./fit-board";
+import type { ReaderComments } from "../shared/board-view";
+import { readPick, type Picked, type Tip } from "./reader-picks";
+import { pinStatus } from "./pins";
 import { useImages } from "./images";
 import { boardNotice, readingOffset } from "./phone";
 import { leftMessage } from "./frame";
@@ -12,6 +15,9 @@ import { leftMessage } from "./frame";
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
   zoom?: boolean;
+  comments?: ReaderComments;
+  pick?: (target: Picked | null) => void;
+  openPin?: (pin: number) => void;
   deck?: boolean;
   run?: () => void;
   boards: readonly string[];
@@ -142,6 +148,8 @@ export function BoardView(props: BoardViewProps | Slide) {
   // message from a page already replaced can't move the next one.
   const place = useRef({ board: -1, width: 0, frame: 0, read: { top: 0, inner: [] } as Place });
   const { html: stillHtml, width: stillWidth, height: stillHeight } = capture ?? {};
+  const [markers, mark] = useState<{ frame: number; tips: Tip[] }>();
+  const comments = reader?.comments;
   const zoom = reader?.zoom;
   const deviceWidth = page?.deviceWidth;
   const scrollingFrame = !!zoom || !!page;
@@ -165,6 +173,7 @@ export function BoardView(props: BoardViewProps | Slide) {
         deviceWidth: !!deviceWidth,
         fixed: deviceWidth === undefined,
         touch: zoom,
+        comments,
         ...last.read,
         range,
         trackRange: true,
@@ -172,7 +181,7 @@ export function BoardView(props: BoardViewProps | Slide) {
       },
       ios,
     );
-  }, [stillHtml, stillWidth, stillHeight, pane, controls, deviceWidth, zoom, index]);
+  }, [stillHtml, stillWidth, stillHeight, pane, controls, deviceWidth, zoom, comments, index]);
   const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
@@ -215,6 +224,11 @@ export function BoardView(props: BoardViewProps | Slide) {
         (onMessage || scrollingFrame || undefined) &&
         ((message) => {
           if (!onMessage) {
+            if (comments && frameId === place.current.frame) {
+              const event = readPick(message, frameId, comments.board);
+              if (event?.type === "tips") return mark(event);
+              if (event?.type === "pick") return reader?.pick?.(event.target);
+            }
             const location = readPlace(message, frameId);
             if (location) {
               place.current.read = location;
@@ -289,6 +303,48 @@ export function BoardView(props: BoardViewProps | Slide) {
         {fitted && scrollingFrame && (
           <View style={{ flex: 1, alignSelf: "center", width: pane, backgroundColor: "#fff" }}>
             {frame}
+            {comments &&
+              c &&
+              markers?.frame === frameId &&
+              markers.tips.map(({ pin, x, y }) => {
+                const note = comments.pins.find((p) => p.board === comments.board && p.pin === pin);
+                if (!note) return null;
+                const { tone } = pinStatus(note);
+                const outline =
+                  tone === "agent" ? c.accent : tone === "done" ? c.border : undefined;
+                return (
+                  <Pressable
+                    key={pin}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Pin ${pin}`}
+                    hitSlop={6}
+                    onPress={() => reader?.openPin?.(pin)}
+                    style={{
+                      position: "absolute",
+                      top: Math.max(0, Math.min(height - 30, y * height)),
+                      left: Math.max(0, Math.min(pane - 30, x * pane - 30)),
+                      width: 30,
+                      height: 30,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: 15,
+                      borderTopRightRadius: 3,
+                      borderColor: outline,
+                      borderWidth: outline ? 1.5 : 0,
+                      backgroundColor: outline ? c.surface0 : c.accent,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: tone === "done" ? c.foreground : (outline ?? c.accentForeground),
+                        fontWeight: "700",
+                      }}
+                    >
+                      {note.undone ? "↶" : note.noChange ? "–" : note.resolution ? "✓" : pin}
+                    </Text>
+                  </Pressable>
+                );
+              })}
           </View>
         )}
         {fitted && !scrollingFrame && (
