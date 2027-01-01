@@ -6,10 +6,13 @@ import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
 import { fitBoard, readPlace, type Place } from "./fit-board";
 import { useImages } from "./images";
+import { boardNotice, readingOffset } from "./phone";
 import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
+  deck?: boolean;
+  run?: () => void;
   boards: readonly string[];
   index: number;
   onStep: (next: number) => void;
@@ -105,28 +108,60 @@ export function BoardView(props: BoardViewProps | Slide) {
   const onStatus = "onStatus" in props ? props.onStatus : undefined;
   const c = reader?.theme.colors;
   const scroll = useRef<ScrollView>(null);
-  const [width, measure] = useState(0);
+  const [{ width, height }, measure] = useState({ width: 0, height: 0 });
+  // Ignore layout-only scroll events during rotation. A frame can temporarily
+  // have no height while the new document is loading.
+  const fixed = useRef({ y: 0, height: 0, end: false });
+  function restoreBoard() {
+    if (!fitted?.height || !fixed.current.height) return;
+    const old = fixed.current;
+    const range = Math.max(0, fitted.height - height);
+    const y = old.end ? range : Math.min(range, readingOffset(old.y, old.height, fitted.height));
+    scroll.current?.scrollTo({ y, animated: false });
+  }
+  const [hidden, hide] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  function scrolling() {
+    if (!reader || reader.boards.length < 2) return;
+    hide(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => hide(false), 900);
+  }
+  const landscape = width > height && height > 0;
+  const pane =
+    reader?.deck && capture && landscape
+      ? Math.min(width, Math.floor((height * capture.width) / capture.height))
+      : width;
   const [attempt, reset] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   // The board that last loaded. Its next still replaces it without a loading screen in between.
   const shown = useRef<number>(undefined);
   // Where the board on screen is read. Each page gets a number, so a late
   // message from a page already replaced can't move the next one.
-  const place = useRef({ board: -1, frame: 0, read: { top: 0, inner: [] } as Place });
+  const place = useRef({ board: -1, width: 0, frame: 0, read: { top: 0, inner: [] } as Place });
   const { html: stillHtml, width: stillWidth, height: stillHeight } = capture ?? {};
   const deviceWidth = page?.deviceWidth;
   const fitted = useMemo(() => {
     if (index === undefined || !stillHtml || !stillWidth || !stillHeight) return null;
     const still = { html: stillHtml, width: stillWidth, height: stillHeight };
     const ios = Platform.OS === "ios";
-    if (deviceWidth === undefined) return fitBoard(still, width, controls, undefined, ios);
+    if (deviceWidth === undefined) return fitBoard(still, pane, controls, undefined, ios);
     // A first open or another board starts at the top. A new still of the
     // board being read resumes where the last page reported.
     const last = place.current;
     if (last.board !== index) Object.assign(last, { board: index, read: { top: 0, inner: [] } });
     last.frame += 1;
-    return fitBoard(still, width, controls, { deviceWidth, ...last.read, frame: last.frame }, ios);
-  }, [stillHtml, stillWidth, stillHeight, width, controls, deviceWidth, index]);
+    const range = last.width !== width ? last.read.range : undefined;
+    last.width = width;
+    return fitBoard(
+      still,
+      width,
+      controls,
+      { deviceWidth, ...last.read, range, trackRange: true, frame: last.frame },
+      ios,
+    );
+  }, [stillHtml, stillWidth, stillHeight, width, pane, controls, deviceWidth, index]);
   const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
@@ -135,6 +170,7 @@ export function BoardView(props: BoardViewProps | Slide) {
     if (!html) return;
     mounted.current = true;
     if (index === undefined || shown.current !== index) {
+      fixed.current = { y: 0, height: 0, end: false };
       scroll.current?.scrollTo({ y: 0, animated: false });
       setStatus("loading");
     }
@@ -168,7 +204,11 @@ export function BoardView(props: BoardViewProps | Slide) {
         (onMessage || page) &&
         ((message) => {
           if (!onMessage) {
-            place.current.read = readPlace(message, frameId) ?? place.current.read;
+            const location = readPlace(message, frameId);
+            if (location) {
+              place.current.read = location;
+              scrolling();
+            }
             return;
           }
           if (!mounted.current) return;
@@ -179,6 +219,7 @@ export function BoardView(props: BoardViewProps | Slide) {
       onLoad={() => {
         // While another board loads, this is still the last one.
         if (!loading) shown.current = index;
+        restoreBoard();
         onReady?.();
         setStatus("ready");
       }}
@@ -188,21 +229,36 @@ export function BoardView(props: BoardViewProps | Slide) {
       }}
     />
   );
+  const alert = boardNotice(reader?.refreshNotice, reader?.staleSavedAt);
   const notice = { color: c?.foreground, paddingHorizontal: 12, paddingVertical: 6, fontSize: 13 };
   return (
     <View style={{ flex: 1, backgroundColor: c?.surface0 }}>
-      {reader && reader.boards.length > 0 && <BoardPicker {...reader} />}
-      {capture && !loading && reader?.refreshNotice && (
-        <Text accessibilityLiveRegion="polite" style={notice}>{reader.refreshNotice}</Text>
+      {reader && !hidden && (reader.boards.length > 1 || reader.run) && (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
+          {reader.boards.length > 1 && (
+            <View style={{ flex: 1 }}>
+              <BoardPicker {...reader} />
+            </View>
+          )}
+          {reader.run && (
+            <Pressable accessibilityRole="button" onPress={reader.run} style={{ padding: 12 }}>
+              <Text style={{ color: c?.accent, fontWeight: "600" }}>Run</Text>
+            </Pressable>
+          )}
+        </View>
       )}
-      {capture && !loading && reader?.staleSavedAt !== undefined && (
-        <Text accessibilityLiveRegion="polite" style={notice}>
-          Preview saved {new Date(reader.staleSavedAt).toLocaleString()}. The page has changed since then.
+      {capture && !loading && alert && (
+        <Text numberOfLines={1} accessibilityLiveRegion="polite" style={notice}>
+          {alert}
         </Text>
       )}
       <View
         style={{ flex: 1, backgroundColor: c?.surface1 }}
-        onLayout={(e) => measure(e.nativeEvent.layout.width)}
+        onLayout={({
+          nativeEvent: {
+            layout: { width, height },
+          },
+        }) => measure({ width, height })}
       >
         {Still && slide && <Still capture={slide} height="100%" />}
         {slide && onMessage && width > 0 && !failed && (
@@ -221,8 +277,31 @@ export function BoardView(props: BoardViewProps | Slide) {
         {/* A page without its own background is white, as in a browser. */}
         {fitted && page && <View style={{ flex: 1, backgroundColor: "#fff" }}>{frame}</View>}
         {fitted && !page && (
-          <ScrollView ref={scroll} style={{ flex: 1 }}>
-            <View pointerEvents="none" style={{ backgroundColor: "#fff" }}>{frame}</View>
+          <ScrollView
+            ref={scroll}
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              flexGrow: 1,
+              alignItems: "center",
+              justifyContent: reader?.deck ? "center" : undefined,
+            }}
+            scrollEventThrottle={60}
+            onScroll={(e) => {
+              const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+              const y = Math.max(0, contentOffset.y);
+              const range = contentSize.height - layoutMeasurement.height;
+              if (range <= 0 || Math.abs(contentSize.height - fitted.height!) > 1 ||
+                  Math.abs(layoutMeasurement.width - width) > 1) return;
+              if (y !== fixed.current.y) scrolling();
+              fixed.current = { y, height: contentSize.height, end: y >= range - 1 };
+            }}
+            onContentSizeChange={(_, h) => {
+              if (Math.abs(h - fitted.height!) <= 1) restoreBoard();
+            }}
+          >
+            <View pointerEvents="none" style={{ width: pane, backgroundColor: "#fff" }}>
+              {frame}
+            </View>
           </ScrollView>
         )}
         {c && (!html || failed || loading || status === "loading") && (

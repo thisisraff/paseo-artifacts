@@ -21,6 +21,7 @@ import {
   type View,
   type Placed,
 } from "./layout";
+import { canDrag } from "./phone";
 import { destination, fromRuntimeSchema } from "../shared/runtime-protocol";
 import { frameDocument } from "./runtime";
 import { useImages } from "./images";
@@ -721,6 +722,7 @@ export function Canvas(props: CanvasProps) {
     else follow(id);
   }
   function start(e: PointerEvent, board?: Placed) {
+    if (!canDrag(e.pointerType)) return;
     if ((e.target as HTMLElement).closest("button") && !board) return;
     if ((e.button !== 0 && e.button !== 1) || gesture.current) return;
     e.stopPropagation();

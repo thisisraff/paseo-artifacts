@@ -1,3 +1,4 @@
+import { isPhone, phoneScreen } from "./phone";
 import { useGalleryOpen } from "./gallery-open";
 import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon } from "@getpaseo/plugin/client/ui";
@@ -114,6 +115,8 @@ export function ArtifactPill({
 }
 
 function ChatCard({
+  layout,
+  openScreen,
   agentId,
   host,
   theme,
@@ -136,7 +139,8 @@ function ChatCard({
   });
   const file = chatArtifact(agent?.link, workspaceId, agentId, files.data ?? []);
   const shown = useWorkspaceLayout(workspaceId, (layout) => !!file && showing(layout, file.type, file.key));
-  if (!file || files.isError || shown) return null;
+  const phone = isPhone(layout);
+  if (!file || files.isError || (shown && !phone)) return null;
   const c = theme.colors;
   const badge = (
     <View
@@ -160,7 +164,9 @@ function ChatCard({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={"Open artifact " + file.title}
-      onPress={() => open(workspaceId, fileTarget(file.type, file.key, agentId))}
+      onPress={() => phone
+        ? openScreen(phoneScreen(workspaceId, file.type, file.key, file.title, agentId))
+        : open(workspaceId, fileTarget(file.type, file.key, agentId))}
       style={({ pressed }) => ({
         maxWidth: 400,
         width: "100%",
@@ -253,7 +259,9 @@ function Workspace(props: PluginWorkspacePanelProps<Target> & { open: OpenStudio
     return (
       <Chooser
         {...props}
-        select={(type, key) => open(workspaceId, fileTarget(type, key))}
+        select={(type, key, title) => isPhone(props.layout)
+          ? props.openScreen(phoneScreen(workspaceId, storedFormat(type), key, title))
+          : open(workspaceId, fileTarget(type, key))}
         create={() => props.openScreen({ screenId: "artifacts-library", params: { createIn: workspaceId } })}
       />
     );

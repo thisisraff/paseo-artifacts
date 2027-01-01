@@ -12,6 +12,7 @@ export const viewPage = z.object({
   labels: z.array(z.string()),
   capture: poster.extend({ html: z.string().max(512_000) }).nullable(),
   interactive: z.boolean(),
+  deck: z.boolean().optional(),
   // The interactive board to watch for a new still or source.
   board: slugSchema.optional(),
   // When an older still was saved. A still of the current page has none.

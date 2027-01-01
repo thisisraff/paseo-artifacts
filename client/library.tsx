@@ -16,6 +16,7 @@ import { NewArtifact, unfinishedCreate } from "./gallery-create";
 import { briefSettings, defined, type libraryDrafts } from "./briefs";
 import { LibraryActions } from "./library-actions";
 import { type Card, galleryBatch, listGallery, loadingNotice, recent, resultCount } from "../shared/gallery";
+import { isPhone, phoneScreen, recentOnPhone } from "./phone";
 import { useGallerySearch } from "./use-gallery-search";
 import { GalleryCard } from "./gallery";
 import { duplicateDetails } from "./artifact-labels";
@@ -59,6 +60,7 @@ export function Library({
   params,
   drafts,
   navigation,
+  openScreen,
   others,
 }: PluginScreenProps & {
   others?: Others;
@@ -66,6 +68,7 @@ export function Library({
   open: OpenStudio;
   beforeChat: (id: string) => void;
 }) {
+  const phone = isPhone(layout);
   const web = Platform.OS === "web";
   const paseo = usePaseo();
   const toast = useToast();
@@ -176,11 +179,12 @@ export function Library({
   const find = useGallerySearch(
     drafts,
     host.id,
-    shown,
+    phone ? recentOnPhone(shown) : shown,
     loading || (!width && shown.length > 0),
     Math.max(artifacts.dataUpdatedAt, archived.dataUpdatedAt),
     !!card || creating || firstVisit,
     others?.titles,
+    phone,
   );
   const { items, limit, preview, show } = find;
   const details = duplicateDetails(items, now);
@@ -559,7 +563,7 @@ export function Library({
               <GalleryCard
                 key={cardId(item)}
                 item={item}
-                detail={details.get(item)}
+                detail={phone && item === items[0] && item.openedAt && !find.stars && !find.query && !find.updated ? "Last open" : details.get(item)}
                 hit={find.hit(item)}
                 width={cardWidth}
                 now={now}
@@ -577,6 +581,7 @@ export function Library({
                   if (item.archive) return manage(item);
                   setCreating(false);
                   if (item.computer && item.computer.id !== host.id) return others?.open(item as Shown);
+                  if (phone) return openScreen(phoneScreen(item.id, item.type, item.key, item.title));
                   navigation?.openWorkspace({ workspaceId: item.id });
                   open(item.id, fileTarget(item.type, item.key));
                 }}

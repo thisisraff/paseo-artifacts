@@ -11,7 +11,7 @@ import { projectless, projectNeeded } from "./destinations";
 import { chooserRows } from "./workspace";
 
 type Props = Pick<PluginWorkspacePanelProps, "theme" | "host" | "workspaceId"> & {
-  select: (type: Format, key: string) => void;
+  select: (type: Format, key: string, title: string) => void;
   create: () => void;
 };
 
@@ -129,7 +129,7 @@ export function Chooser({ theme, host, workspaceId, select, create }: Props) {
                   onBlur={() => setFocus(undefined)}
                   accessibilityRole="button"
                   accessibilityLabel={title + " · " + details}
-                  onPress={() => select(item.type, item.key)}
+                  onPress={() => select(item.type, item.key, title)}
                   style={({ pressed }) => ({
                     width: "100%",
                     flexDirection: "row",

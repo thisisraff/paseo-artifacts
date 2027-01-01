@@ -2,7 +2,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useHosts, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
+import type { ComponentType } from "react";
+import type { PosterRef } from "./canvas-types";
+import { AppState, Platform } from "react-native";
 import { viewBoard } from "../shared/board-view";
 import { posterChanged, type PosterAddress } from "../shared/poster";
 import { BoardView } from "./board-view";
@@ -14,12 +16,17 @@ function WatchBoard({ address, refresh }: { address: PosterAddress; refresh: () 
   return null;
 }
 
+export type PhoneRunProps = { address: PosterRef; theme: PluginTheme; close: () => void };
+const Run: ComponentType<PhoneRunProps> | null =
+  Platform.OS === "web" ? require("./phone-run.web").PhoneRun : null;
+
 type Address = { workspaceId: string; file: string };
 export function BoardReader({
   theme,
   hostId,
   ...address
 }: Address & { theme: PluginTheme; hostId: string }) {
+  const [running, run] = useState<string>();
   const read = useRpc(viewBoard);
   const [index, onStep] = useState(0);
   const connection = useHosts().find((host) => host.serverId === hostId)?.status;
@@ -52,34 +59,51 @@ export function BoardReader({
           refresh={() => void page.refetch()}
         />
       )}
-      <BoardView
-        theme={theme}
-        boards={data?.labels ?? []}
-        index={index}
-        onStep={onStep}
-        capture={offline && page.isPlaceholderData ? null : (data?.capture ?? null)}
-        page={data?.page}
-        refreshNotice={
-          offline
-            ? "Offline. This preview may be out of date."
-            : page.isError
-              ? "Couldn’t refresh. This preview may be out of date."
+      {Run && running ? (
+        <Run
+          theme={theme}
+          address={{ hostId, workspaceId: address.workspaceId, key: address.file, board: running }}
+          close={() => {
+            run(undefined);
+            void refetch();
+          }}
+        />
+      ) : (
+        <BoardView
+          deck={data?.deck}
+          run={
+            Run && data?.board && !offline && !page.isPlaceholderData
+              ? () => run(data.board)
               : undefined
-        }
-        staleSavedAt={data?.staleSavedAt}
-        controls={data?.controls}
-        loading={!offline && (page.isPending || page.isPlaceholderData)}
-        message={
-          offline
-            ? "Offline. Reconnect to load the board."
-            : page.isError
-              ? "Can’t load the board. Check your connection and try again."
-              : data?.interactive
-                ? "Open this board on desktop or web to save a preview."
-                : "This board is unavailable. Check its source on desktop or web."
-        }
-        retry={offline ? undefined : () => void refetch()}
-      />
+          }
+          theme={theme}
+          boards={data?.labels ?? []}
+          index={index}
+          onStep={onStep}
+          capture={offline && page.isPlaceholderData ? null : (data?.capture ?? null)}
+          page={data?.page}
+          refreshNotice={
+            offline
+              ? "Offline. This preview may be out of date."
+              : page.isError
+                ? "Couldn’t refresh. This preview may be out of date."
+                : undefined
+          }
+          staleSavedAt={data?.staleSavedAt}
+          controls={data?.controls}
+          loading={!offline && (page.isPending || page.isPlaceholderData)}
+          message={
+            offline
+              ? "Offline. Reconnect to load the board."
+              : page.isError
+                ? "Can’t load the board. Check your connection and try again."
+                : data?.interactive
+                  ? "Open this board on desktop or web to save a preview."
+                  : "This board is unavailable. Check its source on desktop or web."
+          }
+          retry={offline ? undefined : () => void refetch()}
+        />
+      )}
     </>
   );
 }

@@ -69,6 +69,7 @@ export async function readBoard(root: string, key: string, index: number) {
   return {
     labels: design.boards.map((b) => b.title ?? b.id),
     interactive,
+    deck: design.kind === "deck",
     board: interactive ? board.id : undefined,
     staleSavedAt,
     page,

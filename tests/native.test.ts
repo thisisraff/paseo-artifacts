@@ -119,6 +119,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
   };
   runInNewContext(outputFiles[0].text, {
     module,
+    setTimeout, clearTimeout,
+    matchMedia: () => ({ matches: false }),
     require(name: string) {
       switch (name) {
         case "react/jsx-runtime":
@@ -126,6 +128,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
         case "react":
           return {
             useState: (v: unknown) => [
+              v && typeof v === "object" && "width" in v && "height" in v
+                ? { width: pages.width ?? 390, height: pages.height ?? 800 } :
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
               (next: unknown) => void (v === 0 && (pages.width = next)),
             ],
@@ -179,7 +183,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
           };
         case "@getpaseo/plugin/client/ui":
           return {
-            HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
+            Select: "Select", HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
             useToast: () => ({ show: (text: string) => toasts.push(text) }),
           };
         case "@tanstack/react-query":
@@ -233,7 +237,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const props = {
     host: { id: "host" },
     theme: { colors: {} },
-    layout: { compact: true },
+    layout: { compact: true, platform: os },
     workspaceId: "studio",
   };
   return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving, frames, layouts };
@@ -843,4 +847,19 @@ test("the phone paints white behind transparent stills in dark mode", async () =
     capture: { width: 817, height: 860, html: "<main>Transparent</main>" },
   });
   assert.equal(pages.backing, "#fff");
+});
+
+test("the screen title replaces a lone board picker and only one notice is shown", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.width = 800;
+  pages.height = 300;
+  const render = (boards: string[]) => JSON.stringify(module.exports.BoardView({
+    ...props, boards, index: 0, deck: true, refreshNotice: "Offline", staleSavedAt: 800,
+    capture: { width: 1600, height: 900, html: "<main>Ferry timings</main>" },
+  }));
+  const one = render(["Map"]);
+  assert.match(one, /Offline/);
+  assert.doesNotMatch(one, /"Select"|Next board|changed since/i);
+  assert.equal(frames.at(-1)?.height, 300);
+  assert.match(render(["Map", "List"]), /Next board/);
 });

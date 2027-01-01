@@ -150,9 +150,9 @@ function tweaks(board: Snapshot, controls?: Controls) {
 const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
 
 /** Where a page is read: the page's own scroll and its scrolled inner lists. */
-export type Place = { top: number; inner: number[][] };
+export type Place = { range?: number; top: number; inner: number[][] };
 /** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
-export type ReaderPage = { deviceWidth: boolean; frame?: number } & Partial<Place>;
+export type ReaderPage = { deviceWidth: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
 
 // Fits a page laid out at its own width into the pane. Unlike a transform, both ways
@@ -208,7 +208,7 @@ a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,
 // position in the tree. The next still of the board resumes there before
 // its first paint. References are taken before the page's own named
 // elements can replace document properties.
-function placeScript({ deviceWidth, frame = 0, ...read }: ReaderPage) {
+function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage) {
   const place = readPlace({ type: placeType, frame, top: read.top ?? 0, inner: read.inner ?? [] }, frame) ?? { top: 0, inner: [] };
   return `<script>(function(){
  var root=document.documentElement,doc=document,fonts=document.fonts,top=${Math.round(place.top)},inner=${JSON.stringify(place.inner)},moved=false,timer=0,seen=[];
@@ -219,7 +219,7 @@ function placeScript({ deviceWidth, frame = 0, ...read }: ReaderPage) {
    for(var i=0;i<entry.length-1&&el;i++)el=el.children[entry[i]];
    if(el&&el!==root)el.scrollTop=entry[entry.length-1];
   });
-  if(top)window.scrollTo(0,top);
+  if(top)window.scrollTo(0,top * ${read.range && offset(read.range) ? "(Math.max(0,root.scrollHeight-innerHeight)/"+read.range+")" : "1"});
  }
  function path(el){
   var steps=[];
@@ -245,7 +245,7 @@ function placeScript({ deviceWidth, frame = 0, ...read }: ReaderPage) {
    timer=0;
    var lists=[];
    seen.forEach(function(el){var steps=path(el);if(steps)lists.push(steps.concat(Math.round(el.scrollTop)))});
-   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),inner:lists},"*");
+   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),${trackRange ? "range:Math.max(0,root.scrollHeight-innerHeight)," : ""}inner:lists},"*");
   },150);
  },{passive:true,capture:true});
  doc.addEventListener("DOMContentLoaded",function(){
@@ -262,11 +262,11 @@ const offset = (n: unknown): n is number => typeof n === "number" && Number.isIn
 /** The reading place a phone page reported, or undefined for any other message. */
 export function readPlace(message: unknown, frame: number): Place | undefined {
   if (typeof message !== "object" || message === null) return;
-  const { type, frame: from, top, inner = [] } = message as Record<string, unknown>;
+  const { type, frame: from, top, range, inner = [] } = message as Record<string, unknown>;
   if (type !== placeType || from !== frame || !Number.isSafeInteger(frame)) return;
   if (typeof top !== "number" || !Number.isFinite(top) || top < 0) return;
   if (!Array.isArray(inner) || inner.length > maxInner) return;
   for (const entry of inner)
     if (!Array.isArray(entry) || entry.length < 2 || entry.length > maxDepth + 1 || !entry.every(offset)) return;
-  return { top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
+  return { ...(offset(range) ? { range } : {}), top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
 }
