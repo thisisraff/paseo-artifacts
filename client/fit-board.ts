@@ -1,3 +1,4 @@
+import { readerZoom } from "./reader-zoom";
 import { variables } from "../shared/controls";
 import type { Controls } from "../shared/design";
 import type { Snapshot } from "../shared/poster";
@@ -152,7 +153,7 @@ const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
 /** Where a page is read: the page's own scroll and its scrolled inner lists. */
 export type Place = { range?: number; top: number; inner: number[][] };
 /** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
-export type ReaderPage = { deviceWidth: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
+export type ReaderPage = { deviceWidth: boolean; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
 
 // Fits a page laid out at its own width into the pane. Unlike a transform, both ways
@@ -194,11 +195,13 @@ function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | 
   const scale = page.deviceWidth ? 1 : paneWidth / board.width;
   // A page without the device-width tag keeps its recorded width and viewport units.
   const fitted = page.deviceWidth ? { css: "", html: board.html } : scaled(board, scale, ios);
-  const css = `html:root{${tweaks(board, controls)}${fitted.css}}body{user-select:none!important}
+  const fixed = page.fixed ? "position:relative!important;height:" + board.height + "px!important;overflow:visible!important;" : "";
+  const css = `html:root{${tweaks(board, controls)}${fitted.css}${fixed}}body{user-select:none!important}
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + fitted.html };
+  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth) : "";
+  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + fitted.html };
 }
 
 // Our one script in a phone page. A page at the phone's width that is still

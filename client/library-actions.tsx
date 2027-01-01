@@ -82,6 +82,7 @@ export function ArchivePreview({
   if (!cover && Platform.OS !== "web")
     return (
       <BoardView
+        zoom
         theme={theme}
         boards={data.labels ?? []}
         index={board}

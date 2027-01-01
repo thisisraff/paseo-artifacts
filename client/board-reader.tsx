@@ -70,6 +70,7 @@ export function BoardReader({
         />
       ) : (
         <BoardView
+          zoom
           deck={data?.deck}
           run={
             Run && data?.board && !offline && !page.isPlaceholderData

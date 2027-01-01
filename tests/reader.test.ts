@@ -521,3 +521,46 @@ test("touch Inspect lays the page out once it has a width and measures pins afte
   assert.equal(await page.evaluate("document.body.offsetHeight"), 3000);
   assert.equal(await page.evaluate("document.querySelector('main').clientHeight"), 1200);
 });
+
+test("a phone pinch pans to the last line and double tap toggles actual size and fit", async (t) => {
+  const { fitBoard } = await import("../client/fit-board");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 560 }, hasTouch: true, isMobile: true });
+  await page.setContent('<meta name="viewport" content="width=device-width"><style>body{margin:0}</style><iframe name="reader" width="360" height="560" style="border:0"></iframe>');
+  const frame = page.frame({ name: "reader" })!;
+  const board = { width: 720, height: 2000, html: '<body style="margin:0"><main style="width:720px;height:1980px">Start</main><div id="end">End</div></body>' };
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", r?: number) =>
+    client.send("Input.dispatchTouchEvent", { type, touchPoints: r ? [{ x: 180-r, y: 260 }, { x: 180+r, y: 260 }] : [] });
+  for (const fixed of [true, false]) {
+    const fit = fitBoard(board, 360, undefined, { deviceWidth: false, touch: true, fixed })!;
+    await frame.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' + fit.html);
+    const width = () => frame.evaluate<number>("document.querySelector('main').getBoundingClientRect().width");
+    const tap = async () => {
+      await page.touchscreen.tap(80, 240);
+      await page.touchscreen.tap(80, 240);
+    };
+    assert.equal(await width(), 360);
+    await tap();
+    assert.equal(await width(), 720);
+    await tap();
+    assert.equal(await width(), 360);
+    await touch("touchStart", 40);
+    await touch("touchMove", 120);
+    await touch("touchEnd");
+    assert.ok(await width() > 800);
+    const before = await frame.evaluate<number>("scrollX");
+    await touch("touchStart", 40);
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 210, y: 260 }, { x: 290, y: 260 }] });
+    await touch("touchEnd");
+    assert.ok(await frame.evaluate<number>("scrollX") < before - 50, "two fingers pan without scaling");
+    await frame.evaluate("scrollTo(1000,10000)");
+    assert.ok(await frame.evaluate("scrollX > 100 && Math.abs(document.querySelector('#end').getBoundingClientRect().bottom-innerHeight) <= 3"));
+    await touch("touchStart", 140);
+    await touch("touchMove", 20);
+    await touch("touchEnd");
+    assert.equal(await width(), 360);
+    assert.equal(await frame.evaluate("scrollX"), 0);
+  }
+});

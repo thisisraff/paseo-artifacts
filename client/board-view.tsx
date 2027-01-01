@@ -11,6 +11,7 @@ import { leftMessage } from "./frame";
 
 const closed = { resourceDomains: [], connectDomains: [] };
 export type BoardViewProps = {
+  zoom?: boolean;
   deck?: boolean;
   run?: () => void;
   boards: readonly string[];
@@ -141,27 +142,37 @@ export function BoardView(props: BoardViewProps | Slide) {
   // message from a page already replaced can't move the next one.
   const place = useRef({ board: -1, width: 0, frame: 0, read: { top: 0, inner: [] } as Place });
   const { html: stillHtml, width: stillWidth, height: stillHeight } = capture ?? {};
+  const zoom = reader?.zoom;
   const deviceWidth = page?.deviceWidth;
+  const scrollingFrame = !!zoom || !!page;
   const fitted = useMemo(() => {
     if (index === undefined || !stillHtml || !stillWidth || !stillHeight) return null;
     const still = { html: stillHtml, width: stillWidth, height: stillHeight };
     const ios = Platform.OS === "ios";
-    if (deviceWidth === undefined) return fitBoard(still, pane, controls, undefined, ios);
+    if (!zoom && deviceWidth === undefined) return fitBoard(still, pane, controls, undefined, ios);
     // A first open or another board starts at the top. A new still of the
     // board being read resumes where the last page reported.
     const last = place.current;
     if (last.board !== index) Object.assign(last, { board: index, read: { top: 0, inner: [] } });
     last.frame += 1;
-    const range = last.width !== width ? last.read.range : undefined;
-    last.width = width;
+    const range = last.width !== pane ? last.read.range : undefined;
+    last.width = pane;
     return fitBoard(
       still,
-      width,
+      pane,
       controls,
-      { deviceWidth, ...last.read, range, trackRange: true, frame: last.frame },
+      {
+        deviceWidth: !!deviceWidth,
+        fixed: deviceWidth === undefined,
+        touch: zoom,
+        ...last.read,
+        range,
+        trackRange: true,
+        frame: last.frame,
+      },
       ios,
     );
-  }, [stillHtml, stillWidth, stillHeight, width, pane, controls, deviceWidth, index]);
+  }, [stillHtml, stillWidth, stillHeight, pane, controls, deviceWidth, zoom, index]);
   const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
@@ -196,12 +207,12 @@ export function BoardView(props: BoardViewProps | Slide) {
       html={html}
       csp={closed}
       height={fitted?.height}
-      fill={!!onMessage || !!page}
+      fill={!!onMessage || scrollingFrame}
       // Also for a fixed board, which fits and takes no touches. When scrolling is off, the iOS
       // web view resets its own bounds on each scroll event, which can move the page off the frame.
       scrollEnabled
       onMessage={
-        (onMessage || page) &&
+        (onMessage || scrollingFrame || undefined) &&
         ((message) => {
           if (!onMessage) {
             const location = readPlace(message, frameId);
@@ -275,8 +286,12 @@ export function BoardView(props: BoardViewProps | Slide) {
           </View>
         )}
         {/* A page without its own background is white, as in a browser. */}
-        {fitted && page && <View style={{ flex: 1, backgroundColor: "#fff" }}>{frame}</View>}
-        {fitted && !page && (
+        {fitted && scrollingFrame && (
+          <View style={{ flex: 1, alignSelf: "center", width: pane, backgroundColor: "#fff" }}>
+            {frame}
+          </View>
+        )}
+        {fitted && !scrollingFrame && (
           <ScrollView
             ref={scroll}
             style={{ flex: 1 }}
@@ -290,8 +305,12 @@ export function BoardView(props: BoardViewProps | Slide) {
               const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
               const y = Math.max(0, contentOffset.y);
               const range = contentSize.height - layoutMeasurement.height;
-              if (range <= 0 || Math.abs(contentSize.height - fitted.height!) > 1 ||
-                  Math.abs(layoutMeasurement.width - width) > 1) return;
+              if (
+                range <= 0 ||
+                Math.abs(contentSize.height - fitted.height!) > 1 ||
+                Math.abs(layoutMeasurement.width - width) > 1
+              )
+                return;
               if (y !== fixed.current.y) scrolling();
               fixed.current = { y, height: contentSize.height, end: y >= range - 1 };
             }}
