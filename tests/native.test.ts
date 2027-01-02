@@ -86,6 +86,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
         press: props.onPress as () => void,
       });
     if (element === "HtmlFrame") frames.push(props);
+    if (element === "ScrollView" && props.horizontal) pages.horizontal = props.children;
     if (element === "Modal") pages.androidBack = props.onRequestClose;
     if (element === "TextInput" && props.accessibilityLabel === "Comment text") pages.comment = props;
     if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
@@ -188,7 +189,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
           };
         case "@getpaseo/plugin/client/ui":
           return {
-            Select: "Select", HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
+            Select: "Select", ScrollView: "ScrollView", HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
             useToast: () => ({ show: (text: string) => toasts.push(text) }),
           };
         case "@tanstack/react-query":
@@ -912,7 +913,7 @@ test("phone slides use a bounded frame and start in landscape without controls",
   });
   const landscape = JSON.stringify(render());
   assert.doesNotMatch(landscape, /Next board|Comment/);
-  assert.match(String(frames.at(-1)?.html), /slide-tap/);
+  assert.match(String(frames.at(-1)?.html), /reader-tap/);
   pages.width = 400;
   pages.height = 800;
   render();
@@ -962,4 +963,27 @@ test("cancelled phone drafts stay with their own element and never replace a pin
   assert.equal(open({ pin: 1, revision: "new" }).value, "Saved words");
   assert.equal(open(row("third")).value, "Third row");
   assert.equal(open(row("eighth")).value, "Eighth row");
+});
+
+test("a zoomable Android reader isolates horizontal pans from panel navigation", async () => {
+  const { module, props, pages } = await libraryHost("android");
+  module.exports.BoardView({
+    ...props, boards: ["Map"], index: 0, zoom: true,
+    capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
+  });
+  assert.ok(JSON.stringify(pages.horizontal)?.includes("HtmlFrame"));
+});
+
+test("a landscape page reports taps to restore its toolbar only outside Comment", async () => {
+  const { module, props, pages, frames } = await libraryHost("ios");
+  pages.width = 780;
+  pages.height = 240;
+  const render = (comments?: unknown) => module.exports.BoardView({
+    ...props, boards: ["Ferry"], index: 0, zoom: true, comments, comment: () => {},
+    capture: { width: 780, height: 3600, html: "<main>Ferry</main>" },
+  });
+  render();
+  assert.ok(String(frames.at(-1)?.html).includes("reader-tap"));
+  render({ board: "map", pins: [], revision: "first" });
+  assert.ok(!String(frames.at(-1)?.html).includes("reader-tap"));
 });

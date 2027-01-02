@@ -1,5 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { HtmlFrame, Icon, Select, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
+import {
+  HtmlFrame,
+  Icon,
+  Select,
+  ScrollView as PanView,
+  type HtmlFrameHandle,
+} from "@getpaseo/plugin/client/ui";
 import { useState, useLayoutEffect, useRef, useMemo, type ComponentType } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import type { Controls } from "../shared/design";
@@ -135,20 +141,25 @@ export function BoardView(props: BoardViewProps | Slide) {
   const presenting = slidePreview && landscape && !reader?.comments;
   const [revealed, reveal] = useState(false);
   useLayoutEffect(() => {
-    reveal(false);
     hide(false);
     clearTimeout(timer.current);
-  }, [presenting, index]);
-  function tapSlide() {
-    if (!presenting) return;
+  }, [landscape, index]);
+  useLayoutEffect(() => {
+    if (!presenting) reveal(false);
+    if (!presenting || !revealed) return;
+    // Each navigation starts a fresh interval, including a step back.
+    const dismiss = setTimeout(() => reveal(false), 3000);
+    return () => clearTimeout(dismiss);
+  }, [presenting, revealed, index]);
+  function scrolling(direction: number) {
+    if (!reader || reader.deck || (reader.boards.length < 2 && !reader.comment && !reader.run))
+      return;
     clearTimeout(timer.current);
-    reveal(!revealed);
-    if (!revealed) timer.current = setTimeout(() => reveal(false), 3000);
-  }
-  function scrolling() {
-    if (!reader || reader.deck || (reader.boards.length < 2 && !reader.comment)) return;
+    if (reader.zoom && landscape) {
+      if (direction) hide(direction > 0);
+      return;
+    }
     hide(true);
-    clearTimeout(timer.current);
     timer.current = setTimeout(() => hide(false), 900);
   }
   const pane =
@@ -211,6 +222,22 @@ export function BoardView(props: BoardViewProps | Slide) {
     slidePreview,
   ]);
   const frameId = place.current.frame;
+  const horizontal = useRef<ScrollView>(null);
+  const offset = useRef(0);
+  const start = useRef(0);
+  const [scaled, scale] = useState({ frame: 0, level: 1, left: 0 });
+  const [pinching, pinch] = useState(false);
+  const level = scaled.frame === frameId ? scaled.level : 1;
+  const wide = pane * level;
+  // A pinch can move without changing width. When the width does change,
+  // reapply the anchor once the native view accepts the new scroll range.
+  function alignZoom() {
+    horizontal.current?.scrollTo({
+      x: scaled.frame === frameId ? scaled.left : 0,
+      animated: false,
+    });
+  }
+  useLayoutEffect(alignZoom, [scaled, frameId]);
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
   const live = useRef<HtmlFrameHandle>(null);
@@ -253,15 +280,40 @@ export function BoardView(props: BoardViewProps | Slide) {
         ((message) => {
           if (!onMessage) {
             if (
-              presenting &&
+              Platform.OS === "android" &&
+              zoom &&
+              typeof message === "object" &&
+              message &&
+              "type" in message &&
+              message.type === "reader-zoom" &&
+              "frame" in message &&
+              message.frame === place.current.frame &&
+              "level" in message &&
+              typeof message.level === "number" &&
+              message.level >= 1 &&
+              message.level <= 100 &&
+              "dx" in message &&
+              typeof message.dx === "number" &&
+              Number.isFinite(message.dx)
+            ) {
+              const left = Math.max(
+                0,
+                Math.min(pane * (message.level - 1), start.current + message.dx),
+              );
+              scale({ frame: frameId, level: message.level, left });
+              return;
+            }
+            if (
+              landscape &&
+              !comments &&
               typeof message === "object" &&
               message !== null &&
               "type" in message &&
-              message.type === "slide-tap" &&
+              message.type === "reader-tap" &&
               "frame" in message &&
               message.frame === place.current.frame
             )
-              return tapSlide();
+              return presenting ? reveal((shown) => !shown) : hide(false);
             if (comments && frameId === place.current.frame) {
               const event = readPick(message, frameId, comments.board);
               if (event?.type === "tips") return mark(event);
@@ -272,7 +324,12 @@ export function BoardView(props: BoardViewProps | Slide) {
               const previous = place.current.read;
               place.current.read = location;
               // Resizing the viewport can clamp scrollTop. That isn't another swipe.
-              if (previous.range === undefined || previous.range === location.range) scrolling();
+              const clamped =
+                previous.range !== undefined &&
+                previous.range !== location.range &&
+                location.range !== undefined &&
+                location.top >= location.range - 1;
+              if (!clamped) scrolling(location.top - previous.top);
             }
             return;
           }
@@ -293,6 +350,53 @@ export function BoardView(props: BoardViewProps | Slide) {
         if (type !== "message") setStatus("failed");
       }}
     />
+  );
+  const pageContent = (
+    <>
+      {frame}
+      {comments &&
+        c &&
+        markers?.frame === frameId &&
+        markers.tips.map(({ pin, x, y }) => {
+          const note = comments.pins.find((p) => p.board === comments.board && p.pin === pin);
+          if (!note) return null;
+          const { tone } = pinStatus(note);
+          const frameHeight = fitted?.height ?? height;
+          const outline = tone === "agent" ? c.accent : tone === "done" ? c.border : undefined;
+          return (
+            <Pressable
+              key={pin}
+              accessibilityRole="button"
+              accessibilityLabel={`Pin ${pin}`}
+              hitSlop={6}
+              onPress={() => reader?.openPin?.(pin)}
+              style={{
+                position: "absolute",
+                top: Math.max(0, Math.min(frameHeight - 30, y * frameHeight)),
+                left: Math.max(0, Math.min(wide - 30, x * wide - 30)),
+                width: 30,
+                height: 30,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 15,
+                borderTopRightRadius: 3,
+                borderColor: outline,
+                borderWidth: outline ? 1.5 : 0,
+                backgroundColor: outline ? c.surface0 : c.accent,
+              }}
+            >
+              <Text
+                style={{
+                  color: tone === "done" ? c.foreground : (outline ?? c.accentForeground),
+                  fontWeight: "700",
+                }}
+              >
+                {note.undone ? "↶" : note.noChange ? "–" : note.resolution ? "✓" : pin}
+              </Text>
+            </Pressable>
+          );
+        })}
+    </>
   );
   const alert = boardNotice(reader?.refreshNotice, reader?.staleSavedAt);
   const notice = { color: c?.foreground, paddingHorizontal: 12, paddingVertical: 6, fontSize: 13 };
@@ -377,50 +481,34 @@ export function BoardView(props: BoardViewProps | Slide) {
               backgroundColor: "#fff",
             }}
           >
-            {frame}
-            {comments &&
-              c &&
-              markers?.frame === frameId &&
-              markers.tips.map(({ pin, x, y }) => {
-                const note = comments.pins.find((p) => p.board === comments.board && p.pin === pin);
-                if (!note) return null;
-                const { tone } = pinStatus(note);
-                const frameHeight = fitted.height ?? height;
-                const outline =
-                  tone === "agent" ? c.accent : tone === "done" ? c.border : undefined;
-                return (
-                  <Pressable
-                    key={pin}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Pin ${pin}`}
-                    hitSlop={6}
-                    onPress={() => reader?.openPin?.(pin)}
-                    style={{
-                      position: "absolute",
-                      top: Math.max(0, Math.min(frameHeight - 30, y * frameHeight)),
-                      left: Math.max(0, Math.min(pane - 30, x * pane - 30)),
-                      width: 30,
-                      height: 30,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: 15,
-                      borderTopRightRadius: 3,
-                      borderColor: outline,
-                      borderWidth: outline ? 1.5 : 0,
-                      backgroundColor: outline ? c.surface0 : c.accent,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: tone === "done" ? c.foreground : (outline ?? c.accentForeground),
-                        fontWeight: "700",
-                      }}
-                    >
-                      {note.undone ? "↶" : note.noChange ? "–" : note.resolution ? "✓" : pin}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+            {/* Android pans the enlarged frame horizontally before the sidebar
+                can claim the swipe. Vertical scrolling stays inside HtmlFrame. */}
+            {zoom && Platform.OS === "android" ? (
+              <PanView
+                horizontal
+                nestedScrollEnabled
+                decelerationRate="fast"
+                ref={horizontal}
+                scrollEnabled={level > 1 && !pinching}
+                onTouchStart={(e) => {
+                  start.current = level === 1 ? 0 : offset.current;
+                  pinch(e.nativeEvent.touches.length > 1);
+                }}
+                onTouchEnd={() => pinch(false)}
+                onTouchCancel={() => pinch(false)}
+                onScroll={(e) => {
+                  offset.current = e.nativeEvent.contentOffset.x;
+                }}
+                scrollEventThrottle={16}
+                onContentSizeChange={alignZoom}
+                showsHorizontalScrollIndicator={false}
+                style={{ flex: 1 }}
+              >
+                <View style={{ width: wide, flexShrink: 0 }}>{pageContent}</View>
+              </PanView>
+            ) : (
+              pageContent
+            )}
           </View>
         )}
         {fitted && !scrollingFrame && (
@@ -443,7 +531,7 @@ export function BoardView(props: BoardViewProps | Slide) {
                 Math.abs(layoutMeasurement.width - width) > 1
               )
                 return;
-              if (y !== fixed.current.y) scrolling();
+              if (y !== fixed.current.y) scrolling(y - fixed.current.y);
               fixed.current = { y, height: contentSize.height, end: y >= range - 1 };
             }}
             onContentSizeChange={(_, h) => {

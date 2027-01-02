@@ -611,24 +611,38 @@ test("phone comments only report a tap and visible pin geometry from the current
   assert.equal(await page.evaluate("window.got.filter(m=>m.type==='pick').length"), 1);
 });
 
-test("one finger can pan back in a zoomed Android frame with no horizontal scroll", async (t) => {
+test("Android delegates horizontal pan to a full-width native frame at the tap position", async (t) => {
   const { fitBoard } = await import("../client/fit-board");
   const browser = await chrome(t);
   if (!browser) return;
   const page = await browser.newPage({ viewport: { width: 360, height: 560 }, hasTouch: true });
   const board = { width: 720, height: 900, html: '<body style="margin:0"><main>Bay</main></body>' };
-  const fit = fitBoard(board, 360, undefined, { deviceWidth: false, touch: true, android: true })!;
-  await page.setContent("<script>window.scrollTo=()=>{}</script>" + fit.html);
-  const left = () => page.evaluate<number>("document.querySelector('main').getBoundingClientRect().left");
-  await page.touchscreen.tap(150, 200);
-  await page.touchscreen.tap(150, 200);
-  assert.ok(await left() < -120);
-  const initial = await left();
+  const fit = fitBoard(board, 360, undefined, {
+    deviceWidth: false, touch: true, android: true, frame: 7,
+  })!;
+  await page.setContent(`<script>
+    window.scrollTo=()=>{};
+    window.moves=[];
+    addEventListener("message",e=>{if(e.data.type==="reader-zoom") moves.push(e.data)});
+  </script>` + fit.html);
+  const twice = async () => {
+    await page.touchscreen.tap(150, 200);
+    await page.touchscreen.tap(150, 200);
+  };
+  await twice();
+  await page.waitForFunction("moves.length===1", null, { timeout: 2000 });
+  assert.deepEqual(await page.evaluate("moves[0]"), { type: "reader-zoom", frame: 7, level: 2, dx: 150 });
+  await page.setViewportSize({ width: 720, height: 560 });
+  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().width"), 720);
   const session = await page.context().newCDPSession(page);
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 130, y: 180 }] });
   await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 160, y: 180 }] });
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  assert.ok(await left() > initial + 20);
+  // The frame must not also translate the page as the native view pans.
+  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().left"), 0);
+  await twice();
+  await page.waitForFunction("moves.length===2", null, { timeout: 2000 });
+  assert.equal(await page.evaluate("moves[1].level"), 1);
 });
 
 test("the final line stays visible when the phone toolbar returns", async (t) => {

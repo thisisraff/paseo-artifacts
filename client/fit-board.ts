@@ -202,7 +202,7 @@ function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | 
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth, page.slide && !page.comments ? page.frame : undefined, page.android) : "";
+  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth, page.frame ?? 0, !page.comments, page.android) : "";
   const picks = page.comments ? readerPicks(page.comments, page.frame ?? 0) : "";
   return { scale, height: page.slide ? Math.round(board.height * scale) : undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
 }
