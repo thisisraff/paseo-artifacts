@@ -660,3 +660,23 @@ test("the final line stays visible when the phone toolbar returns", async (t) =>
   await page.waitForFunction("scrollY===848", null, { timeout: 2500 });
   assert.equal(await page.evaluate("scrollY+innerHeight"), 1600);
 });
+
+test("toolbar resize can arrive before the last scroll event", async (t) => {
+  const { fitBoard } = await import("../client/fit-board");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  const fit = fitBoard({
+    width: 390, height: 1600, html: '<body style="margin:0;height:1600px">Map</body>',
+  }, 390, undefined, { deviceWidth: false, fixed: true, touch: true })!;
+  await page.setContent('<iframe style="width:390px;height:800px;border:0"></iframe>');
+  await page.frames()[1]!.setContent(fit.html);
+  // Scroll and bring the toolbar back before the browser's next paint.
+  await page.evaluate(`{
+    const frame = document.querySelector("iframe");
+    frame.contentWindow.scrollTo(0,1600);
+    frame.style.height = "752px";
+    frame.contentWindow.dispatchEvent(new Event("resize"));
+  }`);
+  assert.equal(await page.frames()[1]!.evaluate("scrollY+innerHeight"), 1600);
+});

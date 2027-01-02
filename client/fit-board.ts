@@ -245,12 +245,15 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
  ["touchstart","wheel"].forEach(function(type){window.addEventListener(type,function(){moved=true},{passive:true,once:true})});
  // Preserve the final line when a reader toolbar returns. Keep ordinary
  // scroll offsets unchanged away from the bottom.
- let atEnd=false;
+ // A resize can run before the pending scroll event. Check the actual
+ // offset against the previous viewport while it still describes the end.
+ let priorHeight=innerHeight;
  window.addEventListener("resize",function(){
-   if(atEnd)window.scrollTo(scrollX,root.scrollHeight);
+   if(innerHeight<priorHeight && scrollY>0 && scrollY+priorHeight>=root.scrollHeight-2)
+     window.scrollTo(scrollX,root.scrollHeight);
+   priorHeight=innerHeight;
  });
  window.addEventListener("scroll",function(event){
-  if(event.target===doc)atEnd=scrollY>0 && scrollY+innerHeight>=root.scrollHeight-2;
   var el=event.target;
   if(el&&el.nodeType===1&&el!==root){seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift()}
   if(timer)return;
