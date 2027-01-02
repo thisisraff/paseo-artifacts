@@ -227,21 +227,22 @@ export function BoardView(props: BoardViewProps | Slide) {
   const offset = useRef(0);
   const [panLeft, pan] = useState(0);
   const [scaled, scale] = useState({ frame: 0, level: 1, left: 0 });
-  // Do not echo the programmatic scroll back into the zoom gesture.
-  // A new single touch resumes native panning.
-  const adjustingZoom = useRef(false);
+  // A layout change or closing the keyboard can report a scroll to zero.
+  // Only a user drag and its momentum should move the page.
+  const dragFrame = useRef<number>(undefined);
   const [pinching, pinch] = useState(false);
-  const level = scaled.frame === frameId ? scaled.level : 1;
+  // Replacing Preview with Comment must not collapse the native track.
+  // Its resulting scroll-to-zero would be sent back as a new pan.
+  const anchor = scaled.frame === frameId ? scaled : place.current.read.zoom;
+  const level = anchor?.level ?? 1;
   const wide = pane * level;
   // A pinch can move without changing width. When the width does change,
   // reapply the anchor once the native view accepts the new scroll range.
   function alignZoom() {
-    horizontal.current?.scrollTo({
-      x: scaled.frame === frameId ? scaled.left : 0,
-      animated: false,
-    });
+    offset.current = anchor?.left ?? 0;
+    horizontal.current?.scrollTo({ x: offset.current, animated: false });
   }
-  useLayoutEffect(alignZoom, [scaled, frameId]);
+  useLayoutEffect(alignZoom, [anchor, frameId]);
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
   const live = useRef<HtmlFrameHandle>(null);
@@ -301,7 +302,7 @@ export function BoardView(props: BoardViewProps | Slide) {
               Number.isFinite(message.left)
             ) {
               const left = Math.max(0, Math.min(pane * (message.level - 1), message.left));
-              adjustingZoom.current = true;
+              dragFrame.current = undefined;
               scale({ frame: frameId, level: message.level, left });
               return;
             }
@@ -321,7 +322,7 @@ export function BoardView(props: BoardViewProps | Slide) {
               if (event?.type === "tips") return mark(event);
               if (event?.type === "pick") return reader?.pick?.(event.target);
             }
-            const location = readPlace(message, frameId);
+            const location = readPlace(message, place.current.frame);
             if (location) {
               const previous = place.current.read;
               place.current.read = location;
@@ -496,17 +497,19 @@ export function BoardView(props: BoardViewProps | Slide) {
                 ref={horizontal}
                 scrollEnabled={level > 1 && !pinching}
                 onTouchStart={(e) => {
-                  adjustingZoom.current = e.nativeEvent.touches.length > 1;
-                  pinch(adjustingZoom.current);
+                  dragFrame.current = undefined;
+                  pinch(e.nativeEvent.touches.length > 1);
                 }}
                 onTouchEnd={() => pinch(false)}
                 onTouchCancel={() => pinch(false)}
+                onScrollBeginDrag={() => { dragFrame.current = frameId; }}
+                onMomentumScrollEnd={() => { dragFrame.current = undefined; }}
                 onScroll={(e) => {
                   const left = e.nativeEvent.contentOffset.x;
-                  offset.current = left;
                   pan(left);
-                  if (!adjustingZoom.current)
-                    live.current?.postMessage({ type: "reader-pan", frame: frameId, left });
+                  if (dragFrame.current !== frameId || frameId !== place.current.frame) return;
+                  offset.current = left;
+                  live.current?.postMessage({ type: "reader-pan", frame: frameId, left });
                 }}
                 scrollEventThrottle={16}
                 onContentSizeChange={(width) => {

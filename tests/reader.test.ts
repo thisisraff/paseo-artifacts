@@ -477,6 +477,8 @@ test("a new still of the same board opens at the reported reading place before i
   assert.deepEqual(message, { type: "artifacts-place", frame: 3, top: 1500, inner: [] });
   assert.deepEqual(readPlace(message, 3), { top: 1500, inner: [] });
   assert.equal(readPlace(message, 4), undefined, "only the current frame counts");
+  for (const zoom of [{ level: Infinity, left: 10 }, { level: 2, left: -1 }, { level: "2", left: 10 }])
+    assert.deepEqual(readPlace({ ...message, zoom }, 3), { top: 1500, inner: [] });
   for (const top of [Infinity, Number.NaN, -1, "1500", null]) assert.equal(readPlace({ ...message, top }, 3), undefined);
   for (const inner of [[[1, -2, 5]], [["1", 5]], [[]], [[1.5, 5]], "x", Array(9).fill([1, 5]), [Array(66).fill(0)]])
     assert.equal(readPlace({ ...message, inner }, 3), undefined, JSON.stringify(inner).slice(0, 40));
@@ -845,3 +847,46 @@ test("zoomed phone comments and marker tips use the same point after a pan", asy
     await page.close();
   }
 });
+
+for (const shell of [false, true]) {
+  test("commenting mid-page keeps zoom and position in " + (shell ? "a fixed list" : "the page"), async (t) => {
+    const { fitBoard, readPlace } = await import("../client/fit-board");
+    const browser = await chrome(t);
+    if (!browser) return;
+    const page: Page = await browser.newPage({ viewport: { width: 360, height: 600 }, hasTouch: true });
+    const board = {
+      width: 817, height: 860,
+      html: '<style>body{margin:0}article{height:100px}' +
+        (shell ? 'section{position:fixed;inset:0;display:flex;flex-direction:column}main{flex:1;overflow:auto}' : '') +
+        '</style><body><section><main>' +
+        Array.from({ length: 24 }, (_, i) => '<article data-art-id="b' + i + '">Berth ' + (i+1) + '</article>').join("") +
+        '</main></section></body>',
+    };
+    const pin = { pin: 1, board: "map", element: "b12", text: "Here", generation: 0, u: 0.5, v: 0.5 };
+    const comments = { board: "map", revision: "v1", app: false, pins: [] };
+    const modes = [undefined, comments, { ...comments, revision: "v2", pins: [pin] }, undefined];
+    const client = await page.context().newCDPSession(page);
+    let place;
+    for (const [frame, mode] of modes.entries()) {
+      const fit = fitBoard(board, 360, undefined, {
+        deviceWidth: true, touch: true, android: !shell, frame, comments: mode, ...place,
+      }, shell)!;
+      await page.goto("about:blank");
+      await page.setContent('<!doctype html><script>window.messages=[];addEventListener("message",e=>messages.push(e.data))</script>' + fit.html);
+      if (!frame) {
+        await page.evaluate(shell ? "document.querySelector('main').scrollTop=950" : "scrollTo(0,950)");
+        for (const r of [45, 90, 0]) await client.send("Input.dispatchTouchEvent", {
+          type: !r ? "touchEnd" : r === 45 ? "touchStart" : "touchMove",
+          touchPoints: r ? [{ x: 150-r, y: 300 }, { x: 150+r, y: 300 }] : [],
+        });
+      }
+      const box = await page.locator('[data-art-id="b12"]').boundingBox();
+      assert.deepEqual(box, { x: -150, y: 200, width: 720, height: 200 }, ["pinch", "Comment", "Save", "Preview"][frame]);
+      if (frame === 2) await page.waitForFunction("messages.some(m=>m.tips?.[0]?.pin===1)", null, { timeout: 2000 });
+      if (frame === 3) break;
+      await page.waitForFunction("messages.some(m=>m.type==='artifacts-place')", null, { timeout: 2000 });
+      place = readPlace(await page.evaluate("messages.filter(m=>m.type==='artifacts-place').at(-1)"), frame);
+      assert.ok(place);
+    }
+  });
+}

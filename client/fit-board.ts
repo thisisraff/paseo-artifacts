@@ -140,7 +140,12 @@ function tweaks(board: Snapshot, controls?: Controls) {
 const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
 
 /** Where a page is read: the page's own scroll and its scrolled inner lists. */
-export type Place = { range?: number; top: number; inner: number[][] };
+export type Place = {
+  range?: number;
+  top: number;
+  inner: number[][];
+  zoom?: { level: number; left: number };
+};
 /** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
 export type ReaderPage = { deviceWidth: boolean; android?: boolean; slide?: boolean; comments?: ReaderComments; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
@@ -204,17 +209,29 @@ a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,
 // its first paint. References are taken before the page's own named
 // elements can replace document properties.
 function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage) {
-  const place = readPlace({ type: placeType, frame, top: read.top ?? 0, inner: read.inner ?? [] }, frame) ?? { top: 0, inner: [] };
+  const place = readPlace({
+    type: placeType, frame, top: read.top ?? 0, inner: read.inner ?? [], zoom: read.touch && read.zoom,
+  }, frame) ?? { top: 0, inner: [] };
   return `<script>(function(){
  var root=document.documentElement,doc=document,fonts=document.fonts,top=${Math.round(place.top)},inner=${JSON.stringify(place.inner)},moved=false,timer=0,seen=[];
+ // Restore zoom after the page has its fit width. The saved offsets are
+ // in the zoomed viewport, including the scroll range of a fixed list.
+ let resume=${JSON.stringify(place.zoom ?? null)};
+ function restore(){
+  if(resume&&!moved){
+   window.dispatchEvent(new CustomEvent("reader-resume",{detail:resume}));
+   resume=null;
+  }
+  place();
+ }
  function place(){
-  if(moved)return;
+  if(moved||resume)return;
   inner.forEach(function(entry){
    var el=root;
    for(var i=0;i<entry.length-1&&el;i++)el=el.children[entry[i]];
    if(el&&el!==root)el.scrollTop=entry[entry.length-1];
   });
-  if(top)window.scrollTo(0,top * ${read.range && offset(read.range) ? "(Math.max(0,root.scrollHeight-innerHeight)/"+read.range+")" : "1"});
+  if(top||${!!place.zoom})window.scrollTo(${place.zoom?.left ?? 0},top * ${read.range && offset(read.range) ? "(Math.max(0,root.scrollHeight-innerHeight)/"+read.range+")" : "1"});
  }
  function path(el){
   var steps=[];
@@ -229,12 +246,16 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
    // Paseo's own value makes iOS keep the text at full size inside the smaller boxes.
    if(CSS.supports("-webkit-touch-callout","none"))root.style.setProperty("-webkit-text-size-adjust","auto","important");
   }
-  place();
+  restore();
  }
  // A zoom scrolls to hold the point under the fingers. Keep reporting
  // that position, but leave the toolbar alone until the next gesture.
- let zooming=false;
- window.addEventListener("reader-zoom",()=>{zooming=true});
+ let zooming=false,level=1;
+ window.addEventListener("reader-zoom",e=>{
+  zooming=true;
+  level=e.detail;
+  schedule();
+ });
  for(const type of ["touchstart","wheel"])window.addEventListener(type,()=>{moved=true;zooming=false},{passive:true});
  // Preserve the final line when a reader toolbar returns. Keep ordinary
  // scroll offsets unchanged away from the bottom.
@@ -261,17 +282,27 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
    else atEnd.delete(el);
    seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift();
   }
-  if(timer)return;
-  timer=setTimeout(function(){
+  schedule();
+ },{passive:true,capture:true});
+ function schedule(){
+  if(!timer)timer=setTimeout(report,150);
+ }
+ function report(){
+   clearTimeout(timer);
    timer=0;
    var lists=[];
    seen.forEach(function(el){var steps=path(el);if(steps)lists.push(steps.concat(Math.round(el.scrollTop)))});
-   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),${trackRange ? "range:Math.max(0,root.scrollHeight-innerHeight)," : ""}inner:lists,...(zooming?{zooming:true}:{})},"*");
-  },150);
- },{passive:true,capture:true});
+   const message={type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),inner:lists};
+   ${trackRange ? "message.range=Math.max(0,root.scrollHeight-innerHeight);" : ""}
+   if(level>1)message.zoom={level,left:Math.max(0,Math.round(scrollX))};
+   if(zooming)message.zooming=true;
+   window.parent.postMessage(message,"*");
+ }
+ // A mode switch can follow a pinch before the next scroll report.
+ window.addEventListener("touchend",()=>{if(timer)report()},{passive:true});
  doc.addEventListener("DOMContentLoaded",function(){
   place();
-  if(${deviceWidth}){if(fonts&&fonts.status==="loading")fonts.ready.then(fit);else fit()}
+  if(${deviceWidth}){if(fonts&&fonts.status==="loading")fonts.ready.then(fit);else fit()}else restore();
  },{once:true});
  window.addEventListener("load",place,{once:true});
 })()</script>`;
@@ -289,5 +320,13 @@ export function readPlace(message: unknown, frame: number): (Place & { zooming?:
   if (!Array.isArray(inner) || inner.length > maxInner) return;
   for (const entry of inner)
     if (!Array.isArray(entry) || entry.length < 2 || entry.length > maxDepth + 1 || !entry.every(offset)) return;
-  return { ...(zooming === true ? { zooming } : {}), ...(offset(range) ? { range } : {}), top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
+  const zoom = (message as { zoom?: { level?: unknown; left?: unknown } }).zoom;
+  const { level, left } = zoom ?? {};
+  return {
+    ...(zooming === true ? { zooming } : {}),
+    ...(offset(range) ? { range } : {}),
+    ...(typeof level === "number" && level > 1 && level <= 100 && offset(left) ? { zoom: { level, left } } : {}),
+    top: Math.min(Math.round(top), maxTop),
+    inner: inner as number[][],
+  };
 }

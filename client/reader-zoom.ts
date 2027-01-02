@@ -128,7 +128,7 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
      // The host fixes text size in WebKit, so match it to the zoom explicitly.
      if(webkit)root.style.setProperty("-webkit-text-size-adjust",responsive?(level*100)+"%":"auto","important");
    }
-   window.dispatchEvent(new Event("reader-zoom"));
+   window.dispatchEvent(new CustomEvent("reader-zoom",{detail:level}));
    // A sticky header occupies the same screen space at both scales.
    const y=origin.y*level-p.y+header*(1-level/origin.level);
    window.scrollTo(origin.x*level-p.x,origin.inner?origin.inner.top:y);
@@ -139,6 +139,11 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
    }
    if(nativePan)window.parent.postMessage({type:"reader-zoom",frame:${frame},level,left:scrollX},"*");
  }
+ // Rebuild the same zoom and Android pan track before restoring scroll.
+ window.addEventListener("reader-resume",function(e){
+   const {level,left}=e.detail;
+   zoom(level,{x:0,y:0},{x:left/level,y:0,level});
+ },{once:true});
  window.addEventListener("touchstart",function(e){
    if(e.touches.length===1){down=point(e.touches[0]);down.time=Date.now();down.left=scrollX;return}
    clearTimeout(tapTimer);last=down=null;

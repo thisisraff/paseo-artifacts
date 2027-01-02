@@ -983,6 +983,7 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
     ref: { current: { scrollTo: (position: { x: number }) => void } };
     children: unknown;
     scrollEnabled: boolean;
+    onScrollBeginDrag: () => void;
     onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
     onContentSizeChange: (width: number, height: number) => void;
   };
@@ -994,6 +995,7 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   const messages: unknown[] = [];
   const frame = frames.at(-1)!;
   (frame.ref as { current: unknown }).current = { postMessage: (value: unknown) => messages.push(value) };
+  pan.onScrollBeginDrag();
   pan.onScroll({ nativeEvent: { contentOffset: { x: 105 } } });
   assert.equal(JSON.stringify(messages), JSON.stringify([{ type: "reader-pan", frame: 1, left: 105 }]));
   const scroll = frame.onMessage as (data: unknown) => void;
@@ -1084,4 +1086,44 @@ test("an Android pinch keeps a full-height cover, portrait layout and the same c
   assert.equal(Math.round(rect.left + rect.width / 2), 195);
   assert.equal(Math.round(left), -rect.left);
   assert.equal(Math.round(rect.top + rect.height / 2), 180);
+});
+
+test("entering Comment after a sideways pan keeps the Android scroll track at the last swipe", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.refs = [];
+  pages.zoom = { frame: 1, level: 2, left: 190 };
+  function render(commenting: boolean) {
+    pages.slot = 0;
+    module.exports.BoardView({
+      ...props, boards: ["Map"], index: 0, zoom: true,
+      capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
+      comments: commenting ? { board: "map", revision: "v1", pins: [], app: false } : undefined,
+    });
+    return pages.horizontal as {
+      scrollEnabled: boolean;
+      onContentSizeChange: (width: number, height: number) => void;
+      onScrollBeginDrag: () => void;
+      onMomentumScrollEnd: () => void;
+      onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
+      ref: { current: { scrollTo: (position: { x: number }) => void } };
+    };
+  }
+  const preview = render(false);
+  const moves: number[] = [];
+  preview.ref.current = { scrollTo: ({ x }) => moves.push(x) };
+  preview.onContentSizeChange(780, 600);
+  const messages: unknown[] = [];
+  (frames.at(-1)!.ref as { current: unknown }).current = { postMessage: (value: unknown) => messages.push(value) };
+  preview.onScrollBeginDrag();
+  preview.onScroll({ nativeEvent: { contentOffset: { x: 295 } } });
+  preview.onMomentumScrollEnd();
+  const report = frames.at(-1)!.onMessage as (data: unknown) => void;
+  report({ type: "artifacts-place", frame: 1, top: 1400, zoom: { level: 2, left: 295 } });
+  // Releasing focus when the sheet closes can report zero without a drag.
+  preview.onScroll({ nativeEvent: { contentOffset: { x: 0 } } });
+  assert.deepEqual(messages.map(m => (m as { left: number }).left), [295]);
+  const comment = render(true);
+  assert.equal(comment.scrollEnabled, true, "do not collapse the track while the comment frame loads");
+  comment.onContentSizeChange(780, 550);
+  assert.deepEqual(moves, [190, 295]);
 });
