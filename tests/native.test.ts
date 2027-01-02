@@ -55,7 +55,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
-        'export {BoardReader} from "./client/board-reader"; export {BoardView} from "./client/board-view"; export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
+        'export {PhoneComments} from "./client/phone-comments"; export {BoardReader} from "./client/board-reader"; export {BoardView} from "./client/board-view"; export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -86,6 +86,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
         press: props.onPress as () => void,
       });
     if (element === "HtmlFrame") frames.push(props);
+    if (element === "Modal") pages.androidBack = props.onRequestClose;
+    if (element === "TextInput" && props.accessibilityLabel === "Comment text") pages.comment = props;
     if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
       pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor; // The innermost wrapper.
     if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
@@ -158,6 +160,9 @@ async function libraryHost(os: "android" | "ios" | "web") {
               },
             },
             View: "View",
+            Modal: "Modal",
+            KeyboardAvoidingView: "KeyboardAvoidingView",
+            useWindowDimensions: () => ({width:390,height:800}),
             Pressable: "Pressable",
             TextInput: "TextInput",
             Text: "Text",
@@ -894,4 +899,44 @@ test("only Comment mode accepts picks, with the same closed frame policy as Prev
     comment.onMessage({ type: "pick", frame: comment.id, target });
     assert.equal(JSON.stringify(picks), JSON.stringify([target]));
   }
+});
+
+test("phone slides use a bounded frame and start in landscape without controls", async () => {
+  const { module, props, pages, actions, frames } = await libraryHost("ios");
+  pages.width = 800;
+  pages.height = 300;
+  const render = () => module.exports.BoardView({
+    ...props, zoom: true, deck: true, boards: ["Map", "Bay"], index: 0,
+    capture: { width: 1600, height: 900, html: "<main>Bay</main>" },
+    comment: () => {},
+  });
+  const landscape = JSON.stringify(render());
+  assert.doesNotMatch(landscape, /Next board|Comment/);
+  assert.match(String(frames.at(-1)?.html), /slide-tap/);
+  pages.width = 400;
+  pages.height = 800;
+  render();
+  assert.ok(actions.has("Comment"));
+  assert.equal(frames.at(-1)?.height, 225);
+});
+
+test("Android Back dismisses the comment sheet and Draft restores the text and target", async () => {
+  const { module, props, pages, actions } = await libraryHost("android");
+  const initial = { revision: "old", target: { board: "map", element: "bay", u: 0.4, v: 0.6 } };
+  let selection: unknown = initial;
+  let draft: unknown;
+  const render = () => module.exports.PhoneComments({
+    ...props, selection, draft, file: "trip",
+    select: (next: unknown) => { selection = next; },
+    remember: (next: unknown) => { draft = next; },
+  });
+  render();
+  (pages.comment as { onChangeText: (text: string) => void }).onChangeText("New landing");
+  (pages.androidBack as () => void)();
+  assert.equal(selection, undefined);
+  render();
+  actions.get("Draft")!();
+  render();
+  assert.deepEqual(selection, initial);
+  assert.equal((pages.comment as { value: string }).value, "New landing");
 });

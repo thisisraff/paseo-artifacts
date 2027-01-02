@@ -1,6 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { useGalleryOpen } from "./gallery-open";
+import type { CommentDraft } from "./phone-comments";
 import { BoardReader } from "./board-reader";
 import { DocumentEditor } from "./document";
 import { SpreadsheetEditor } from "./spreadsheet";
@@ -8,12 +9,14 @@ import { changeDocument, type DocumentView, type SheetView } from "./workspace";
 
 // Screens have no tab state. Keep pending edits through Back in this registration only.
 export function artifactScreen() {
+  const comments = new Map<string, CommentDraft>();
   const documents = new Map<string, DocumentView>();
   const sheets = new Map<string, SheetView>();
   function Artifact(props: PluginScreenProps) {
     const { workspaceId, type, file, chat } = props.params;
     const [name, published] = useState(file);
     const key = JSON.stringify([props.host.id, workspaceId, type, name]);
+    const [draft, edit] = useState(() => comments.get(key));
     const [doc, update] = useState<DocumentView>(
       () => documents.get(key) ?? { mode: "preview", preview: 0, source: 0 },
     );
@@ -58,6 +61,12 @@ export function artifactScreen() {
     return (
       <BoardReader
         allowComments
+        draft={draft}
+        remember={(value) => {
+          if (value) comments.set(key, value);
+          else comments.delete(key);
+          edit(value);
+        }}
         chat={chat}
         file={name}
         workspaceId={workspaceId}

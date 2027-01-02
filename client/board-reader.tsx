@@ -4,10 +4,10 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import type { PosterRef } from "./canvas-types";
-import { AppState, Platform, Pressable, Text, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { viewBoard } from "../shared/board-view";
 import { posterChanged, type PosterAddress } from "../shared/poster";
-import { PhoneComments, type Selection } from "./phone-comments";
+import { PhoneComments, type CommentDraft, type Selection } from "./phone-comments";
 import { BoardView } from "./board-view";
 
 // Watch only the selected interactive board, including when its first capture
@@ -27,8 +27,17 @@ export function BoardReader({
   hostId,
   chat,
   allowComments,
+  draft,
+  remember,
   ...address
-}: Address & { theme: PluginTheme; hostId: string; chat?: string; allowComments?: boolean }) {
+}: Address & {
+  theme: PluginTheme;
+  hostId: string;
+  chat?: string;
+  allowComments?: boolean;
+  draft?: CommentDraft;
+  remember?: (draft?: CommentDraft) => void;
+}) {
   const surface = useRef<View>(null);
   const [offset, setOffset] = useState(0);
   const [commenting, comment] = useState(false);
@@ -60,7 +69,6 @@ export function BoardReader({
     return () => listener.remove();
   }, [offline, refetch]);
   const comments = commenting && !page.isPlaceholderData ? data?.comments : undefined;
-  const c = theme.colors;
   return (
     <View
       ref={surface}
@@ -88,9 +96,18 @@ export function BoardReader({
       ) : (
         <BoardView
           zoom
+          comment={
+            allowComments && !commenting && data?.capture && !offline && !page.isPlaceholderData
+              ? () => comment(true)
+              : undefined
+          }
           comments={comments}
-          pick={(target) => comments && select({ target, revision: comments.revision })}
-          openPin={(pin) => comments && select({ pin, revision: comments.revision })}
+          pick={(target) =>
+            comments && select(draft?.selection ?? { target, revision: comments.revision })
+          }
+          openPin={(pin) =>
+            comments && select(draft?.selection ?? { pin, revision: comments.revision })
+          }
           deck={data?.deck}
           run={
             !commenting && Run && data?.board && !offline && !page.isPlaceholderData
@@ -125,50 +142,27 @@ export function BoardReader({
           retry={offline ? undefined : () => void refetch()}
         />
       )}
-      {allowComments &&
-        !running &&
-        (commenting ? (
-          <PhoneComments
-            offset={offset}
-            {...address}
-            chat={chat}
-            theme={theme}
-            data={comments}
-            offline={offline}
-            selection={selection}
-            select={select}
-            refresh={async () => {
-              await refetch();
-            }}
-            preview={() => {
-              select(undefined);
-              comment(false);
-            }}
-          />
-        ) : (
-          data?.capture &&
-          !offline &&
-          !page.isPlaceholderData && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Comment"
-              onPress={() => comment(true)}
-              style={{
-                position: "absolute",
-                right: 12,
-                bottom: 12,
-                borderRadius: 22,
-                backgroundColor: c.surface0,
-                borderWidth: 1,
-                borderColor: c.border,
-                paddingVertical: 11,
-                paddingHorizontal: 16,
-              }}
-            >
-              <Text style={{ color: c.foreground, fontWeight: "600" }}>Comment</Text>
-            </Pressable>
-          )
-        ))}
+      {allowComments && !running && commenting && (
+        <PhoneComments
+          offset={offset}
+          draft={draft}
+          remember={remember ?? (() => {})}
+          {...address}
+          chat={chat}
+          theme={theme}
+          data={comments}
+          offline={offline}
+          selection={selection}
+          select={select}
+          refresh={async () => {
+            return (await refetch()).data?.comments?.revision;
+          }}
+          preview={() => {
+            select(undefined);
+            comment(false);
+          }}
+        />
+      )}
     </View>
   );
 }

@@ -30,3 +30,18 @@ test("rotation keeps the reading fraction, including the last line", () => {
   assert.equal(readingOffset(800, 800, 500), 500);
   assert.equal(readingOffset(0, 0, 500), 0);
 });
+
+test("a new comment retries the same draft once against the latest revision", async () => {
+  const { saveComment } = await import("../client/phone");
+  const attempts: string[] = [];
+  const save = async (revision: string) => {
+    attempts.push(revision);
+    if (revision === "old") throw Error("changed");
+    return { saved: true };
+  };
+  const latest = async () => "new";
+  await saveComment("pin", "old", save, latest);
+  assert.deepEqual(attempts, ["old", "new"]);
+  await assert.rejects(saveComment("delete", "old", save, latest));
+  assert.deepEqual(attempts, ["old", "new", "old"]);
+});

@@ -3,6 +3,7 @@ import { useAgent, useRpc } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import {
   KeyboardAvoidingView,
+  Modal,
   useWindowDimensions,
   Platform,
   Pressable,
@@ -14,12 +15,16 @@ import {
 import type { ReaderComments } from "../shared/board-view";
 import { feedback, sendComments, type FeedbackAction, type Pin } from "../shared/feedback";
 import { storageMessage } from "../shared/storage";
+import { saveComment } from "./phone";
 import { pinStatus } from "./pins";
 import type { Picked } from "./reader-picks";
 import { chatForDesign, useAskChat } from "./workspace";
 
 export type Selection = { revision: string } & ({ target: Picked | null } | { pin: number });
+export type CommentDraft = { selection: Selection; text: string; id: string };
 type Props = {
+  draft?: CommentDraft;
+  remember: (draft?: CommentDraft) => void;
   offset: number;
   theme: PluginTheme;
   workspaceId: string;
@@ -30,7 +35,7 @@ type Props = {
   preview: () => void;
   selection?: Selection;
   select: (selection?: Selection) => void;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<string | undefined>;
 };
 
 function Button({
@@ -159,6 +164,9 @@ export function PhoneComments(props: Props) {
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Button theme={theme} label="Preview" press={preview} disabled={sending} />
           <View style={{ flex: 1 }} />
+          {props.draft && !selection && (
+            <Button theme={theme} label="Draft" press={() => props.select(props.draft?.selection)} />
+          )}
           <Button
             theme={theme}
             label={sending ? "Sending…" : `Send ${count} comment${count === 1 ? "" : "s"}`}
@@ -173,6 +181,8 @@ export function PhoneComments(props: Props) {
 }
 
 function Composer({
+  draft: pending,
+  remember,
   offset,
   selection,
   pin,
@@ -187,8 +197,8 @@ function Composer({
   const { width, height } = useWindowDimensions();
   const compact = width > height;
   const change = useRpc(feedback);
-  const [draft] = useState(() => Math.random().toString(36).slice(2));
-  const [text, write] = useState(pin?.text ?? "");
+  const [draft] = useState(() => pending?.id ?? Math.random().toString(36).slice(2));
+  const [text, write] = useState(pending?.text ?? pin?.text ?? "");
   const [error, fail] = useState<string>();
   const [saving, setSaving] = useState(false);
   const disabled = offline || saving;
@@ -199,8 +209,14 @@ function Composer({
     setSaving(true);
     fail(undefined);
     try {
-      const result = await change({ workspaceId, key: file, revision: selection.revision, action });
+      const result = await saveComment(
+        action.kind,
+        selection.revision,
+        (revision) => change({ workspaceId, key: file, revision, action }),
+        refresh,
+      );
       if (!result.saved) throw Error();
+      remember();
       await refresh();
       select();
     } catch (e) {
@@ -213,9 +229,9 @@ function Composer({
     else if ("target" in selection && selection.target)
       void save({ kind: "pin", ...selection.target, text, draft });
   };
-  return (
+  const sheet = (
     <KeyboardAvoidingView
-      keyboardVerticalOffset={offset}
+      keyboardVerticalOffset={Platform.OS === "android" ? 0 : offset}
       behavior={Platform.OS === "web" ? undefined : "padding"}
       style={{
         position: "absolute",
@@ -260,7 +276,12 @@ function Composer({
               textAlignVertical: "top",
             }}
             value={text}
-            onChangeText={write}
+            onChangeText={(value) => {
+              write(value);
+              remember(
+                value && value !== pin?.text ? { text: value, id: draft, selection } : undefined,
+              );
+            }}
           />
         )}
         {!!status?.agent && (
@@ -304,5 +325,19 @@ function Composer({
         </View>
       </View>
     </KeyboardAvoidingView>
+  );
+  // A native modal owns Android Back before the workspace navigator.
+  return Platform.OS === "android" ? (
+    <Modal
+      transparent
+      visible
+      onRequestClose={() => {
+        if (!saving) select();
+      }}
+    >
+      {sheet}
+    </Modal>
+  ) : (
+    sheet
   );
 }

@@ -40,3 +40,20 @@ export function boardNotice(refresh?: string, saved?: number) {
 export function readingOffset(offset: number, previous: number, next: number) {
   return previous > 0 ? Math.round(Math.min(1, offset / previous) * Math.max(0, next)) : 0;
 }
+
+// A new pin can follow the same element to a newer revision. Never replay a
+// delete or overwrite someone else's changes to an existing comment.
+export async function saveComment(
+  kind: string,
+  revision: string,
+  save: (revision: string) => Promise<{ saved: boolean }>,
+  refresh: () => Promise<string | undefined>,
+) {
+  try {
+    return await save(revision);
+  } catch (error) {
+    const latest = kind === "pin" ? await refresh() : undefined;
+    if (!latest || latest === revision) throw error;
+    return save(latest);
+  }
+}
