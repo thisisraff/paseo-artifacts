@@ -8,8 +8,7 @@ export function readerZoom(
   taps: boolean,
   android = false,
 ) {
-  // Android widens its native frame for a pinch. A fixed initial scale stops
-  // the WebView fitting the page a second time when its width changes.
+  // Android applies the visual scale outside the WebView.
   const viewport = android
     ? '<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1">'
     : "";
@@ -20,14 +19,20 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
  const fit = ${scale}, viewport = ${viewportScaled ? scale : 1};
  let tapTimer, base, width, previousWidth, priority, level = 1, pair, down, last;
  const nativePan=${android};
- function point(t){return {x:t.clientX,y:t.clientY,screen:t.screenX};}
+ function point(t){return {x:t.clientX,y:t.clientY,screenX:t.screenX,screenY:t.screenY};}
  function distance(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
  function fingers(t){
    const a=point(t[0]), b=point(t[1]);
-   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,screen:(a.screen+b.screen)/2,d:Math.max(1,distance(a,b))};
+   // Android reports the first finger in screen coordinates but measures
+   // the gap in local WebView units. Undo the applied view transform.
+   const ratio=nativePan&&pair&&innerHeight?pair.height/innerHeight:1;
+   const applied=(pair?pair.level:level)*ratio;
+   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,screenX:a.screenX+(b.x-a.x)*applied/2,
+     screenY:a.screenY+(b.y-a.y)*applied/2,d:Math.max(1,distance(a,b)*ratio)};
  }
  function anchor(p){
-   return {x:(scrollX+p.x)/level,screen:p.screen,y:(scrollY+p.y)/level,level:level,d:p.d};
+   if(nativePan)return {x:p.x,y:scrollY+p.y,screenX:p.screenX,screenY:p.screenY,top:p.y*level,level,d:p.d,height:innerHeight};
+   return {x:(scrollX+p.x)/level,y:(scrollY+p.y)/level,level,d:p.d};
  }
  function zoom(next, p, origin){
    if(!base) {
@@ -37,7 +42,13 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
      priority=root.style.getPropertyPriority("width");
    }
    level=Math.max(1,Math.min(Math.max(5,1/(base*viewport)),next));
-   if(!nativePan)root.toggleAttribute("data-reader-zoom",level>1);
+   if(nativePan){
+     const dx=origin.x*(level-origin.level)-(p.screenX-origin.screenX);
+     window.parent.postMessage({type:"reader-zoom",frame:${frame},level,dx},"*");
+     window.scrollTo(0,origin.y-(origin.top+p.screenY-origin.screenY)/level);
+     return;
+   }
+   root.toggleAttribute("data-reader-zoom",level>1);
    if(level===1) {
      root.style.setProperty("width",previousWidth,priority);
      root.style.setProperty("zoom",String(base),"important");
@@ -48,13 +59,7 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
      if(CSS.supports("-webkit-touch-callout","none"))
        root.style.setProperty("-webkit-text-size-adjust","auto","important");
    }
-   // The Android frame moves under the fingers. Measure the gesture on
-   // screen and send the displacement from its starting scroll position.
-   if(nativePan){
-     const dx=origin.x*(level-origin.level)-(p.screen-origin.screen);
-     window.parent.postMessage({type:"reader-zoom",frame:${frame},level,dx},"*");
-   }
-   window.scrollTo(nativePan?0:origin.x*level-p.x,origin.y*level-p.y);
+   window.scrollTo(origin.x*level-p.x,origin.y*level-p.y);
  }
  window.addEventListener("touchstart",function(e){
    if(e.touches.length===1){down=point(e.touches[0]);down.time=Date.now();down.left=scrollX;return}

@@ -611,7 +611,7 @@ test("phone comments only report a tap and visible pin geometry from the current
   assert.equal(await page.evaluate("window.got.filter(m=>m.type==='pick').length"), 1);
 });
 
-test("Android delegates horizontal pan to a full-width native frame at the tap position", async (t) => {
+test("Android delegates scale and pan to the native view at the tap position", async (t) => {
   const { fitBoard } = await import("../client/fit-board");
   const browser = await chrome(t);
   if (!browser) return;
@@ -632,8 +632,7 @@ test("Android delegates horizontal pan to a full-width native frame at the tap p
   await twice();
   await page.waitForFunction("moves.length===1", null, { timeout: 2000 });
   assert.deepEqual(await page.evaluate("moves[0]"), { type: "reader-zoom", frame: 7, level: 2, dx: 150 });
-  await page.setViewportSize({ width: 720, height: 560 });
-  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().width"), 720);
+  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().width"), 360);
   const session = await page.context().newCDPSession(page);
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 130, y: 180 }] });
   await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 160, y: 180 }] });

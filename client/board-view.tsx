@@ -227,6 +227,9 @@ export function BoardView(props: BoardViewProps | Slide) {
   const offset = useRef(0);
   const start = useRef(0);
   const [scaled, scale] = useState({ frame: 0, level: 1, left: 0 });
+  // Repositioning a zoomed page also emits scroll events. A new single
+  // touch resumes toolbar gestures without resizing the view mid-pinch.
+  const adjustingZoom = useRef(false);
   const [pinching, pinch] = useState(false);
   const level = scaled.frame === frameId ? scaled.level : 1;
   const wide = pane * level;
@@ -271,7 +274,7 @@ export function BoardView(props: BoardViewProps | Slide) {
       testID={onMessage && "present-interactive"}
       html={html}
       csp={closed}
-      height={fitted?.height}
+      height={fitted?.height === undefined ? undefined : fitted.height / level}
       fill={!!onMessage || (scrollingFrame && !slidePreview)}
       // Also for a fixed board, which fits and takes no touches. When scrolling is off, the iOS
       // web view resets its own bounds on each scroll event, which can move the page off the frame.
@@ -301,6 +304,7 @@ export function BoardView(props: BoardViewProps | Slide) {
                 0,
                 Math.min(pane * (message.level - 1), start.current + message.dx),
               );
+              adjustingZoom.current = true;
               scale({ frame: frameId, level: message.level, left });
               return;
             }
@@ -330,7 +334,7 @@ export function BoardView(props: BoardViewProps | Slide) {
                 previous.range !== location.range &&
                 location.range !== undefined &&
                 location.top >= location.range - 1;
-              if (!clamped) scrolling(location.top - previous.top);
+              if (!clamped && !adjustingZoom.current) scrolling(location.top - previous.top);
             }
             return;
           }
@@ -354,7 +358,22 @@ export function BoardView(props: BoardViewProps | Slide) {
   );
   const pageContent = (
     <>
-      {frame}
+      {zoom && Platform.OS === "android" ? (
+        // Only the scroll track grows. Keep the WebView at the original
+        // width so zoom cannot change media queries or viewport units.
+        <View
+          style={{
+            width: pane,
+            height: (fitted?.height ?? height) / level,
+            transformOrigin: "top left",
+            transform: [{ scale: level }],
+          }}
+        >
+          {frame}
+        </View>
+      ) : (
+        frame
+      )}
       {comments &&
         c &&
         markers?.frame === frameId &&
@@ -493,7 +512,8 @@ export function BoardView(props: BoardViewProps | Slide) {
                 scrollEnabled={level > 1 && !pinching}
                 onTouchStart={(e) => {
                   start.current = level === 1 ? 0 : offset.current;
-                  pinch(e.nativeEvent.touches.length > 1);
+                  adjustingZoom.current = e.nativeEvent.touches.length > 1;
+                  pinch(adjustingZoom.current);
                 }}
                 onTouchEnd={() => pinch(false)}
                 onTouchCancel={() => pinch(false)}
@@ -503,7 +523,10 @@ export function BoardView(props: BoardViewProps | Slide) {
                 scrollEventThrottle={16}
                 onContentSizeChange={(width) => {
                   // A toolbar changing height must not undo a subsequent pan.
-                  if (width === contentWidth.current) return;
+                  if (width === contentWidth.current) {
+                    if (level > 1) horizontal.current?.scrollTo({ x: offset.current, animated: false });
+                    return;
+                  }
                   contentWidth.current = width;
                   alignZoom();
                 }}

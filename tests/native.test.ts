@@ -89,8 +89,10 @@ async function libraryHost(os: "android" | "ios" | "web") {
     if (element === "ScrollView" && props.horizontal) pages.horizontal = props;
     if (element === "Modal") pages.androidBack = props.onRequestClose;
     if (element === "TextInput" && props.accessibilityLabel === "Comment text") pages.comment = props;
-    if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
-      pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor; // The innermost wrapper.
+    if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame")) {
+      pages.frameStyle ??= props.style;
+      pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor;
+    }
     if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
@@ -133,8 +135,12 @@ async function libraryHost(os: "android" | "ios" | "web") {
             useState: (v: unknown) => [
               v && typeof v === "object" && "width" in v && "height" in v
                 ? { width: pages.width ?? 390, height: pages.height ?? 800 } :
+              v && typeof v === "object" && "level" in v ? pages.zoom ?? v :
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
-              (next: unknown) => void (v === 0 && (pages.width = next)),
+              (next: unknown) => {
+                if (v === 0) pages.width = next;
+                if (v && typeof v === "object" && "level" in v) pages.zoom = next;
+              },
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
@@ -967,6 +973,7 @@ test("cancelled phone drafts stay with their own element and never replace a pin
 
 test("a zoomable Android reader isolates horizontal pans from panel navigation", async () => {
   const { module, props, pages } = await libraryHost("android");
+  pages.zoom = { frame: 1, level: 2, left: 190 };
   module.exports.BoardView({
     ...props, boards: ["Map"], index: 0, zoom: true,
     capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
@@ -974,6 +981,7 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   const pan = pages.horizontal as {
     ref: { current: { scrollTo: (position: { x: number }) => void } };
     children: unknown;
+    onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
     onContentSizeChange: (width: number, height: number) => void;
   };
   assert.ok(JSON.stringify(pan.children)?.includes("HtmlFrame"));
@@ -981,8 +989,9 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   pan.ref.current = { scrollTo: ({ x }) => { moves.push(x); } };
   pan.onContentSizeChange(780, 600);
   // After a pan the toolbar hiding must not restore the earlier pinch anchor.
+  pan.onScroll({ nativeEvent: { contentOffset: { x: 105 } } });
   pan.onContentSizeChange(780, 648);
-  assert.equal(moves.length, 1);
+  assert.deepEqual(moves, [190, 105]);
 });
 
 test("a landscape page reports taps to restore its toolbar only outside Comment", async () => {
@@ -997,4 +1006,53 @@ test("a landscape page reports taps to restore its toolbar only outside Comment"
   assert.ok(String(frames.at(-1)?.html).includes("reader-tap"));
   render({ board: "map", pins: [], revision: "first" });
   assert.ok(!String(frames.at(-1)?.html).includes("reader-tap"));
+});
+
+test("an Android pinch keeps the same columns across a 600px breakpoint", async (t) => {
+  // @ts-expect-error Plain JS shared with the QA scripts.
+  const { launchChrome } = await import("../scripts/chrome.mjs");
+  const browser = await launchChrome().catch((error: Error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  const { module, props, pages, frames } = await libraryHost("android");
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  const html = `<style>body{margin:0;display:grid}
+    @media(min-width:600px){body{grid-template-columns:repeat(3,1fr)}}
+    article{height:120px}body::after{content:"";height:1200px}</style><body><article>A</article><article>B</article><article>C</article></body>`;
+  function render() {
+    pages.frameStyle = undefined;
+    module.exports.BoardView({
+      ...props, boards: ["Map"], index: 0, zoom: true, page: { deviceWidth: true },
+      capture: { width: 817, height: 860, html },
+    });
+    return pages.frameStyle as { width: number; height: number; transform: { scale: number }[] };
+  }
+  render();
+  const frame = frames.at(-1)!;
+  await page.setContent(`<script>
+    addEventListener("message",e=>{if(e.data.type==="reader-zoom")window.pinch=e.data});
+  </script>` + frame.html);
+  const column = () => page.evaluate("document.querySelectorAll('article')[1].getBoundingClientRect().left");
+  assert.equal(await column(), 0);
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", r?: number) =>
+    client.send("Input.dispatchTouchEvent", { type, touchPoints: r ? [{ x: 195-r, y: 180 }, { x: 195+r, y: 180 }] : [] });
+  await touch("touchStart", 50);
+  await touch("touchMove", 90);
+  await touch("touchEnd");
+  await page.waitForFunction("!!window.pinch", null, { timeout: 2000 });
+  (frame.onMessage as (message: unknown) => void)(await page.evaluate("window.pinch"));
+  const style = render();
+  await page.setViewportSize({ width: Math.round(style.width), height: Math.round(style.height) });
+  assert.equal(await column(), 0, "the second card must still be below the first");
+  // The second card's center started under the fingers at (195, 180).
+  const rect = await page.evaluate("document.querySelectorAll('article')[1].getBoundingClientRect().toJSON()");
+  const scale = style.transform[0].scale;
+  const { left } = pages.zoom as { left: number };
+  assert.equal(Math.round(rect.width * scale), 702);
+  assert.equal(Math.round(rect.width * scale / 2 - left), 195);
+  assert.equal(Math.round((rect.top + rect.height / 2) * scale), 180);
 });
