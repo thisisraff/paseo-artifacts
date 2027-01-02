@@ -356,7 +356,7 @@ export function DocumentEditor({
         )}
         {!!draft && !conflict && (
           <Text style={muted}>
-            Unsaved edits keep this tab open. Save to use Ask or export to Word.
+            Save your edits to use Ask or export to Word.
           </Text>
         )}
         {showConflict && (

@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canDrag, phoneLayout, recentOnPhone, readingOffset, boardNotice } from "../client/phone";
 
-test("touch swipes never start file edits, mouse dragging still works", () => {
-  assert.equal(canDrag("touch"), false);
-  assert.equal(canDrag("mouse"), true);
-  assert.equal(canDrag("pen"), true);
+test("phone touch scrolls, wide touch and mouse drag the canvas", () => {
+  assert.equal(canDrag("touch", true), false);
+  assert.equal(canDrag("touch", false), true);
+  assert.equal(canDrag("mouse", true), true);
+  assert.equal(canDrag("pen", true), true);
 });
 
 test("only phones get the reader, including a rotated touch browser", () => {

@@ -1,8 +1,8 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import type { StoredFormat } from "../shared/library";
 
-export function canDrag(pointer: string) {
-  return pointer !== "touch";
+export function canDrag(pointer: string, phone: boolean) {
+  return pointer !== "touch" || !phone;
 }
 
 export function phoneLayout(platform: string, compact: boolean, touchPhone: boolean) {
