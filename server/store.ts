@@ -292,7 +292,7 @@ export async function discardInitialized(root: string, key: string, project: str
 const pagesOf = (boards: Artboard[], files: Files) => boards.flatMap(({ file }) => files[file] ?? []);
 const unreadable = (file: string) =>
   `${file} can’t be read. It has to be a regular file of at most 2 MB that Paseo may read.`;
-async function checked(root: string, key: string) {
+export async function checked(root: string, key: string) {
   const dir = await folder(root, key);
   const raw = await read(join(dir, "design.json"));
   const design = designFile.read(raw);

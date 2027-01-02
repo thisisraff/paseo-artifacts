@@ -53,7 +53,7 @@ function remember(registration: object, host: string, patch: Partial<Position>) 
 }
 
 export function useGallerySearch<T extends Card>(
-  registration: object,
+  owner: object,
   host: string,
   cards: T[],
   loading: boolean,
@@ -61,7 +61,10 @@ export function useGallerySearch<T extends Card>(
   covered: boolean,
   // Match titles already here instead of asking this computer to search its files.
   titles = false,
+  phone = false,
 ) {
+  const [local] = useState(() => ({}));
+  const registration = phone ? local : owner;
   const saved = position(registration, host);
   const [preview, setPreview] = useState(saved.preview);
   const show = useCallback(

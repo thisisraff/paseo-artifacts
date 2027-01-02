@@ -42,7 +42,7 @@ import {
 } from "./gallery-source";
 import { inspectDocument, saveDocument } from "./documents";
 import { savedKeys } from "./board-data";
-import { attachment, designScope, failureAttachment, pinLines, prepareAsk, feedback, lookup, type AppContext, type Pin } from "../shared/feedback";
+import { attachment, designScope, failureAttachment, pinLines, prepareAsk, sendComments, feedback, lookup, type AppContext, type Pin } from "../shared/feedback";
 import { discardInitialized, finishGeneration, updatePins } from "./store";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -557,9 +557,32 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
   });
   // One at a time per chat, so an update never rewrites a request the agent just read.
   server.handle(prepareAsk, (input, { paseo }) => serialize("ask", input.agentId, () => prepareRequest(input, paseo)));
+  // Like Ask, keep pins pending until a read acknowledges this request.
+  server.handle(sendComments, (input, { paseo }) => serialize("ask", input.agentId, async () => {
+    const item = await prepareRequest(input, paseo, true);
+    const agent = paseo.agents.ref(input.agentId);
+    const available = await agent.refresh();
+    requireIdle(agent);
+    if (
+      !available || agent.status === "error" || agent.status === "initializing" ||
+      agent.workspaceId !== input.workspaceId || agent.archivedAt || agent.current()?.background
+    )
+      throw Error("Choose an available chat in this workspace.");
+    const { text, ...resource } = item;
+    await agent.send("Apply the attached comments to this design.", {
+      activeTurnBehavior: "queue",
+      messageId: "artifact-comments-" + item.id,
+      attachments: [{
+        type: "text", mimeType: "text/plain", text, title: item.title,
+        externalResource: { ...resource, provider: "paseo-artifacts", providerLabel: "Artifacts" },
+      }],
+    });
+    return { id: item.id };
+  }));
   async function prepareRequest(
     { workspaceId, key, agentId, target: requested, revision, update, failure }: z.output<typeof prepareAsk.input>,
     paseo: PluginHandlerContext["paseo"],
+    sending = false,
   ) {
     const { root, project } = await resolveWorkspace(paseo, workspaceId);
     const agent = paseo.agents.ref(agentId);
@@ -574,6 +597,7 @@ export function registerCreation(server: PluginServerContext, active = new Map<s
     const current = await preview(root, key, project);
     // Fix with agent carries one error. Pins wait for their own Ask.
     const pins = failure ? [] : current.pins.filter((p) => !p.sent);
+    if (sending && !pins.length) throw new ChangedDesign();
     const held = requestSchema.safeParse(agent.metadata?.[prepared]).data;
     // The chat may already be running because the user sent this request. Until the agent
     // reads it, the same ID can still deliver the current pins.

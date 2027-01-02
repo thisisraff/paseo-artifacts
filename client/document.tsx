@@ -1,3 +1,4 @@
+import { readingOffset } from "./phone";
 import { storageMessage } from "../shared/storage";
 import { useAgents, useRpc, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -16,6 +17,7 @@ type Props = Pick<
   PluginWorkspacePanelProps,
   "workspaceId" | "theme" | "host" | "navigation" | "layout"
 > & {
+  phone?: boolean;
   name: string;
   picker: ReactNode;
   view: DocumentView;
@@ -42,6 +44,7 @@ const Source: ComponentType<SourceProps> | null =
 
 
 export function DocumentEditor({
+  phone,
   name,
   workspaceId,
   host,
@@ -283,7 +286,7 @@ export function DocumentEditor({
             </>
           )}
           {view.mode === "source" && actionButton("Preview", () => remember({ mode: "preview" }))}
-          {ready && Ask && revision && (
+          {ready && !phone && Ask && revision && (
             <Ask
               {...{ theme, workspaceId, name, view, remember, revision, text }}
               agentId={data?.agentId}
@@ -353,7 +356,7 @@ export function DocumentEditor({
         )}
         {!!draft && !conflict && (
           <Text style={muted}>
-            Unsaved edits keep this tab open. Save to use Ask or export to Word.
+            Save your edits to use Ask or export to Word.
           </Text>
         )}
         {showConflict && (
@@ -416,7 +419,7 @@ export function DocumentEditor({
         <>
           {Source && <Source {...{ text, view, remember, theme, edit, save, busy }} />}
           {(view.mode === "preview" || !Source) && (
-            <Page key={view.mode} {...{ view, remember, theme, layout }} markdown={text} />
+            <Page key={view.mode} {...{ view, remember, theme, layout, phone }} markdown={text} />
           )}
         </>
       ) : (
@@ -565,16 +568,28 @@ function Page({
   theme,
   markdown,
   layout,
-}: Pick<Props, "view" | "remember" | "theme" | "layout"> & { markdown: string }) {
+  phone,
+}: Pick<Props, "view" | "remember" | "theme" | "layout" | "phone"> & { markdown: string }) {
   const scroll = useRef<ScrollView>(null);
   const restore = useRef(view[view.mode]);
+  const last = useRef({ width: 0, height: 0, y: 0 });
   return (
     <ScrollView
       ref={scroll}
       testID="document-scroll"
-      style={{ flex: 1 }}
+      // The browser can anchor to an intermediate narrow layout while
+      // Paseo moves its sidebar. Keep one reading position across the change.
+      style={{ flex: 1, ...(phone && Platform.OS === "web" && { overflowAnchor: "none" }) }}
       scrollEventThrottle={80}
-      onContentSizeChange={() => {
+      onContentSizeChange={(width, height) => {
+        if (!width || !height) return;
+        const old = last.current;
+        // Rotation may lay out several intermediate widths before a scroll
+        // event arrives. Advance the offset with each measurement.
+        const resized = phone && Platform.OS !== "web" && old.width && old.width !== width;
+        const y = resized ? readingOffset(old.y, old.height, height) : old.y;
+        last.current = { width, height, y };
+        if (resized) scroll.current?.scrollTo({ y, animated: false });
         if (restore.current > 0) {
           scroll.current?.scrollTo({ y: restore.current, animated: false });
           restore.current = 0;
@@ -582,6 +597,7 @@ function Page({
       }}
       onScroll={(event) => {
         const y = Math.max(0, event.nativeEvent.contentOffset.y);
+        last.current.y = y;
         if (y !== view[view.mode]) remember({ [view.mode]: y });
       }}
       contentContainerStyle={{

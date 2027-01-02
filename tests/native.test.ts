@@ -55,7 +55,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const { outputFiles } = await build({
     stdin: {
       contents:
-        'export {BoardReader} from "./client/board-reader"; export {BoardView} from "./client/board-view"; export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
+        'export {PhoneComments} from "./client/phone-comments"; export {BoardReader} from "./client/board-reader"; export {BoardView} from "./client/board-view"; export {Chooser} from "./client/chooser"; export {Library} from "./client/library"; export {NewArtifact} from "./client/gallery-create"; export {DocumentEditor} from "./client/document"; export {workspaceOptions} from "./client/destinations"; export {Brief} from "./client/editor"; export {ArchivePreview} from "./client/library-actions";',
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -86,8 +86,13 @@ async function libraryHost(os: "android" | "ios" | "web") {
         press: props.onPress as () => void,
       });
     if (element === "HtmlFrame") frames.push(props);
-    if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
-      pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor; // The innermost wrapper.
+    if (element === "ScrollView" && props.horizontal) pages.horizontal = props;
+    if (element === "Modal") pages.androidBack = props.onRequestClose;
+    if (element === "TextInput" && props.accessibilityLabel === "Comment text") pages.comment = props;
+    if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame")) {
+      pages.frameStyle ??= props.style;
+      pages.backing ??= (props.style as { backgroundColor?: string })?.backgroundColor;
+    }
     if (props.accessibilityRole === "image") layouts.push(props.onLayout as (typeof layouts)[number]);
     if (typeof props.accessibilityLabel === "string" && typeof props.onPress === "function")
       actions.set(props.accessibilityLabel, props.onPress as () => void);
@@ -119,6 +124,8 @@ async function libraryHost(os: "android" | "ios" | "web") {
   };
   runInNewContext(outputFiles[0].text, {
     module,
+    setTimeout, clearTimeout,
+    matchMedia: () => ({ matches: false }),
     require(name: string) {
       switch (name) {
         case "react/jsx-runtime":
@@ -126,8 +133,15 @@ async function libraryHost(os: "android" | "ios" | "web") {
         case "react":
           return {
             useState: (v: unknown) => [
+              v && typeof v === "object" && "width" in v && "height" in v
+                ? { width: pages.width ?? 390, height: pages.height ?? 800 } :
+              v && typeof v === "object" && "level" in v ? pages.zoom ?? v :
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
-              (next: unknown) => void (v === 0 && (pages.width = next)),
+              (next: unknown) => {
+                if (v === 0) pages.width = next;
+                if (v === false) pages.toggle = next;
+                if (v && typeof v === "object" && "level" in v) pages.zoom = next;
+              },
             ],
             useLayoutEffect: (run: () => void | (() => void)) => os === "web" && !pages.menu && leaving.push(run()),
             useCallback: (x: unknown) => x,
@@ -154,6 +168,9 @@ async function libraryHost(os: "android" | "ios" | "web") {
               },
             },
             View: "View",
+            Modal: "Modal",
+            KeyboardAvoidingView: "KeyboardAvoidingView",
+            useWindowDimensions: () => ({width:390,height:800}),
             Pressable: "Pressable",
             TextInput: "TextInput",
             Text: "Text",
@@ -179,7 +196,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
           };
         case "@getpaseo/plugin/client/ui":
           return {
-            HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
+            Select: "Select", ScrollView: "ScrollView", HtmlFrame: "HtmlFrame", Markdown: "Markdown", Icon: "Icon", Modal: Object.assign(() => {}, { Content: "Content" }),
             useToast: () => ({ show: (text: string) => toasts.push(text) }),
           };
         case "@tanstack/react-query":
@@ -233,7 +250,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
   const props = {
     host: { id: "host" },
     theme: { colors: {} },
-    layout: { compact: true },
+    layout: { compact: true, platform: os },
     workspaceId: "studio",
   };
   return { module, props, members, queries, pages, actions, buttons, refetched, toasts, mutations, leaving, frames, layouts };
@@ -843,4 +860,270 @@ test("the phone paints white behind transparent stills in dark mode", async () =
     capture: { width: 817, height: 860, html: "<main>Transparent</main>" },
   });
   assert.equal(pages.backing, "#fff");
+});
+
+test("the screen title replaces a lone board picker and only one notice is shown", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.width = 800;
+  pages.height = 300;
+  const render = (boards: string[]) => JSON.stringify(module.exports.BoardView({
+    ...props, boards, index: 0, deck: true, refreshNotice: "Offline", staleSavedAt: 800,
+    capture: { width: 1600, height: 900, html: "<main>Ferry timings</main>" },
+  }));
+  const one = render(["Map"]);
+  assert.match(one, /Offline/);
+  assert.doesNotMatch(one, /"Select"|Next board|changed since/i);
+  assert.equal(frames.at(-1)?.height, 300);
+  assert.match(render(["Map", "List"]), /Next board/);
+});
+
+test("only Comment mode accepts picks, with the same closed frame policy as Preview", async () => {
+  for (const os of ["android", "ios"] as const) {
+    const { module, props, pages, frames } = await libraryHost(os);
+    pages.refs = [];
+    const picks: unknown[] = [];
+    function render(commenting: boolean) {
+      pages.slot = 0;
+      module.exports.BoardView({
+        ...props, boards: ["Ferry"], index: 0, zoom: true,
+        capture: { width: 780, height: 960, html: '<main data-art-id="bay">Coast</main>' },
+        comments: commenting ? { board: "map", revision: "v1", pins: [], app: false } : undefined,
+        pick: (target: unknown) => picks.push(target),
+      });
+      const frame = frames.at(-1) as { html: string; csp: unknown; onMessage: (m: unknown) => void };
+      assert.equal(JSON.stringify(frame.csp), '{"resourceDomains":[],"connectDomains":[]}');
+      return { ...frame, id: Number(/frame:(\d+)/.exec(frame.html)?.[1]) };
+    }
+    const target = { board: "map", element: "bay", u: 0.5, v: 0.5 };
+    const preview = render(false);
+    assert.doesNotMatch(preview.html, /type:"pick"/);
+    preview.onMessage({ type: "pick", frame: preview.id, target });
+    const comment = render(true);
+    assert.match(comment.html, /type:"pick"/);
+    comment.onMessage({ type: "pick", frame: preview.id, target });
+    comment.onMessage({ type: "send", frame: comment.id, target });
+    comment.onMessage({ type: "pick", frame: comment.id, target });
+    render(false);
+    comment.onMessage({ type: "pick", frame: comment.id, target });
+    assert.equal(JSON.stringify(picks), JSON.stringify([target]));
+  }
+});
+
+test("phone slides use a bounded frame and start in landscape without controls", async () => {
+  const { module, props, pages, actions, frames } = await libraryHost("ios");
+  pages.width = 800;
+  pages.height = 300;
+  const render = () => module.exports.BoardView({
+    ...props, zoom: true, deck: true, boards: ["Map", "Bay"], index: 0,
+    capture: { width: 1600, height: 900, html: "<main>Bay</main>" },
+    comment: () => {},
+  });
+  const landscape = JSON.stringify(render());
+  assert.doesNotMatch(landscape, /Next board|Comment/);
+  assert.match(String(frames.at(-1)?.html), /reader-tap/);
+  pages.width = 400;
+  pages.height = 800;
+  render();
+  assert.ok(actions.has("Comment"));
+  assert.equal(frames.at(-1)?.height, 225);
+});
+
+test("Android Back dismisses the comment sheet and Draft restores the text and target", async () => {
+  const { module, props, pages, actions } = await libraryHost("android");
+  const initial = { revision: "old", target: { board: "map", element: "bay", u: 0.4, v: 0.6 } };
+  let selection: unknown = initial;
+  let drafts: unknown[] = [];
+  const render = () => module.exports.PhoneComments({
+    ...props, selection, drafts, file: "trip",
+    select: (next: unknown) => { selection = next; },
+    remember: (next: unknown[]) => { drafts = next; },
+  });
+  render();
+  (pages.comment as { onChangeText: (text: string) => void }).onChangeText("New landing");
+  (pages.androidBack as () => void)();
+  assert.equal(selection, undefined);
+  render();
+  actions.get("Draft")!();
+  render();
+  assert.deepEqual(selection, initial);
+  assert.equal((pages.comment as { value: string }).value, "New landing");
+});
+
+test("cancelled phone drafts stay with their own element and never replace a pin", async () => {
+  const { module, props, pages, actions } = await libraryHost("ios");
+  const row = (element: string) => ({ revision: "old", target: { board: "map", element, u: 0.4, v: 0.6 } });
+  const pin = { pin: 1, board: "map", element: "third", text: "Saved words", generation: 0 };
+  let drafts: unknown[] = [];
+  function open(selection: unknown) {
+    module.exports.PhoneComments({
+      ...props, selection, drafts, file: "trip", data: { pins: [pin], board: "map" },
+      select: () => {}, remember: (next: unknown[]) => { drafts = next; },
+    });
+    return pages.comment as { value: string; onChangeText: (text: string) => void };
+  }
+  open(row("third")).onChangeText("Third row");
+  actions.get("Cancel")!();
+  const other = open(row("eighth"));
+  assert.equal(other.value, "");
+  other.onChangeText("Eighth row");
+  actions.get("Cancel")!();
+  assert.equal(open({ pin: 1, revision: "new" }).value, "Saved words");
+  assert.equal(open(row("third")).value, "Third row");
+  assert.equal(open(row("eighth")).value, "Eighth row");
+});
+
+test("a zoomable Android reader isolates horizontal pans from panel navigation", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.zoom = { frame: 1, level: 2, left: 190 };
+  module.exports.BoardView({
+    ...props, boards: ["Map"], index: 0, zoom: true, comment: () => {},
+    capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
+  });
+  const pan = pages.horizontal as {
+    ref: { current: { scrollTo: (position: { x: number }) => void } };
+    children: unknown;
+    scrollEnabled: boolean;
+    onScrollBeginDrag: () => void;
+    onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
+    onContentSizeChange: (width: number, height: number) => void;
+  };
+  assert.equal(pan.scrollEnabled, true);
+  assert.ok(JSON.stringify(pan.children)?.includes("HtmlFrame"));
+  const moves: number[] = [];
+  pan.ref.current = { scrollTo: ({ x }) => { moves.push(x); } };
+  pan.onContentSizeChange(780, 600);
+  const messages: unknown[] = [];
+  const frame = frames.at(-1)!;
+  (frame.ref as { current: unknown }).current = { postMessage: (value: unknown) => messages.push(value) };
+  pan.onScrollBeginDrag();
+  pan.onScroll({ nativeEvent: { contentOffset: { x: 105 } } });
+  assert.equal(JSON.stringify(messages), JSON.stringify([{ type: "reader-pan", frame: 1, left: 105 }]));
+  const scroll = frame.onMessage as (data: unknown) => void;
+  scroll({ type: "artifacts-place", frame: 1, top: 0 });
+  assert.equal(pages.toggle, undefined, "a horizontal pan must not resize the viewport");
+  scroll({ type: "artifacts-place", frame: 1, top: 20, zooming: true });
+  assert.equal(pages.toggle, undefined, "anchor corrections must not hide the toolbar");
+  scroll({ type: "artifacts-place", frame: 1, top: 30 });
+  assert.equal(pages.toggle, true);
+  // After a pan the toolbar hiding must not restore the earlier pinch anchor.
+  pan.onContentSizeChange(780, 648);
+  assert.deepEqual(moves, [190, 105]);
+  // A long return swipe still belongs to the same native horizontal track.
+  for (const x of [370, 270, 170, 70, 0]) pan.onScroll({ nativeEvent: { contentOffset: { x } } });
+  assert.deepEqual(messages.slice(-5).map((m) => (m as { left: number }).left), [370, 270, 170, 70, 0]);
+});
+
+test("a landscape page reports taps to restore its toolbar only outside Comment", async () => {
+  const { module, props, pages, frames } = await libraryHost("ios");
+  pages.width = 780;
+  pages.height = 240;
+  const render = (comments?: unknown) => module.exports.BoardView({
+    ...props, boards: ["Ferry"], index: 0, zoom: true, comments, comment: () => {},
+    capture: { width: 780, height: 3600, html: "<main>Ferry</main>" },
+  });
+  render();
+  assert.ok(String(frames.at(-1)?.html).includes("reader-tap"));
+  render({ board: "map", pins: [], revision: "first" });
+  assert.ok(!String(frames.at(-1)?.html).includes("reader-tap"));
+});
+
+test("an Android pinch keeps a full-height cover, portrait layout and the same card", async (t) => {
+  // @ts-expect-error Plain JS shared with the QA scripts.
+  const { launchChrome } = await import("../scripts/chrome.mjs");
+  const browser = await launchChrome().catch((error: Error) => {
+    if (/is not found/.test(error.message)) return null;
+    throw error;
+  });
+  if (!browser) return t.skip("needs Google Chrome");
+  t.after(() => browser.close());
+  const { module, props, pages, frames } = await libraryHost("android");
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  const html = `<style>body{margin:0;display:grid}
+    @media(min-width:600px){body{grid-template-columns:repeat(3,1fr)}}
+    header{height:100vh} @media(orientation:landscape){header{background:red}}
+    article{height:120px}body::after{content:"";height:1200px}</style><body><header>Cover</header><article>A</article><article>B</article><article>C</article></body>`;
+  function render() {
+    pages.frameStyle = undefined;
+    module.exports.BoardView({
+      ...props, boards: ["Map"], index: 0, zoom: true, page: { deviceWidth: true },
+      capture: { width: 817, height: 860, html },
+    });
+    return pages.frameStyle as { width: number; height: number; transform?: { scale?: number; translateX?: number }[] };
+  }
+  render();
+  const frame = frames.at(-1)!;
+  await page.setContent(`<script>
+    addEventListener("message",e=>{
+      if(e.data.type==="reader-zoom")window.pinch=e.data;
+      if(e.data.type==="artifacts-place")window.place=e.data;
+    });
+  </script>` + frame.html);
+  const column = () => page.evaluate("document.querySelectorAll('article')[1].offsetLeft");
+  await page.evaluate("scrollTo(0,800)");
+  assert.equal(await column(), 0);
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", r?: number) =>
+    client.send("Input.dispatchTouchEvent", { type, touchPoints: r ? [{ x: 195-r, y: 180 }, { x: 195+r, y: 180 }] : [] });
+  await touch("touchStart", 50);
+  await touch("touchMove", 110);
+  await touch("touchEnd");
+  await page.waitForFunction("!!window.pinch", null, { timeout: 2000 });
+  (frame.onMessage as (message: unknown) => void)(await page.evaluate("window.pinch"));
+  await page.waitForFunction("window.place?.top>800", null, { timeout: 2000 });
+  assert.equal(await page.evaluate("window.place.zooming"), true);
+  const style = render();
+  await page.setViewportSize({ width: Math.round(style.width), height: Math.round(style.height) });
+  assert.equal(await column(), 0, "the second card must still be below the first");
+  // The second card's center started under the fingers at (195, 180).
+  const rect = await page.evaluate("document.querySelectorAll('article')[1].getBoundingClientRect().toJSON()");
+  const scale = style.transform?.find((t) => t.scale !== undefined)?.scale ?? 1;
+  assert.equal(await page.evaluate("matchMedia('(orientation:portrait)').matches"), true);
+  assert.equal(await page.evaluate("innerHeight"), 800);
+  assert.equal(await page.evaluate("innerWidth"), 390);
+  assert.equal(scale, 1, "text must be scaled by the browser, not stretched by the native view");
+  const { left } = pages.zoom as { left: number };
+  assert.equal(Math.round(rect.width), 858);
+  assert.equal(Math.round(rect.left + rect.width / 2), 195);
+  assert.equal(Math.round(left), -rect.left);
+  assert.equal(Math.round(rect.top + rect.height / 2), 180);
+});
+
+test("entering Comment after a sideways pan keeps the Android scroll track at the last swipe", async () => {
+  const { module, props, pages, frames } = await libraryHost("android");
+  pages.refs = [];
+  pages.zoom = { frame: 1, level: 2, left: 190 };
+  function render(commenting: boolean) {
+    pages.slot = 0;
+    module.exports.BoardView({
+      ...props, boards: ["Map"], index: 0, zoom: true,
+      capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
+      comments: commenting ? { board: "map", revision: "v1", pins: [], app: false } : undefined,
+    });
+    return pages.horizontal as {
+      scrollEnabled: boolean;
+      onContentSizeChange: (width: number, height: number) => void;
+      onScrollBeginDrag: () => void;
+      onMomentumScrollEnd: () => void;
+      onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
+      ref: { current: { scrollTo: (position: { x: number }) => void } };
+    };
+  }
+  const preview = render(false);
+  const moves: number[] = [];
+  preview.ref.current = { scrollTo: ({ x }) => moves.push(x) };
+  preview.onContentSizeChange(780, 600);
+  const messages: unknown[] = [];
+  (frames.at(-1)!.ref as { current: unknown }).current = { postMessage: (value: unknown) => messages.push(value) };
+  preview.onScrollBeginDrag();
+  preview.onScroll({ nativeEvent: { contentOffset: { x: 295 } } });
+  preview.onMomentumScrollEnd();
+  const report = frames.at(-1)!.onMessage as (data: unknown) => void;
+  report({ type: "artifacts-place", frame: 1, top: 1400, zoom: { level: 2, left: 295 } });
+  // Releasing focus when the sheet closes can report zero without a drag.
+  preview.onScroll({ nativeEvent: { contentOffset: { x: 0 } } });
+  assert.deepEqual(messages.map(m => (m as { left: number }).left), [295]);
+  const comment = render(true);
+  assert.equal(comment.scrollEnabled, true, "do not collapse the track while the comment frame loads");
+  comment.onContentSizeChange(780, 550);
+  assert.deepEqual(moves, [190, 295]);
 });

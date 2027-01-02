@@ -66,6 +66,11 @@ export const feedback = defineRpc({
 const appFailure = appError
   .pick({ message: true, line: true, component: true, details: true })
   .extend({ board: selection.shape.board, sourceRevision: z.string(), crashed: z.boolean().optional() });
+export const sendComments = defineRpc({
+  name: "artifacts.comments.send",
+  input: z.strictObject({ ...file, agentId: z.string().min(1), revision: z.string().min(1) }),
+  output: z.object({ id: z.string() }),
+});
 export const prepareAsk = defineRpc({
   name: "artifacts.ask",
   input: z.object({

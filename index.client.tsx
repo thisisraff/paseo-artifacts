@@ -1,3 +1,4 @@
+import { artifactScreen } from "./client/artifact-screen";
 import { registerSearch } from "./client/use-gallery-search";
 import { Platform } from "react-native";
 import { source } from "./shared/feedback";
@@ -66,6 +67,11 @@ export default function contribute(client: PluginClientContext) {
       />
     ),
   });
+  const removeArtifact = client.addScreen({
+    id: "artifact",
+    title: (params) => params.title || "Artifact",
+    Component: artifactScreen(),
+  });
   const removeSettings = client.addSettingsScreen({ id: "creating", title: "Artifacts", icon: artifactsIcon, Component: CreatingSettings });
   const removeItem = client.addSidebarHeaderItem({ ...screen, Component: LibraryItem });
   return () => {
@@ -77,6 +83,7 @@ export default function contribute(client: PluginClientContext) {
     panels.dispose();
     removeSettings();
     removeItem();
+    removeArtifact();
     removeScreen();
   };
 }
