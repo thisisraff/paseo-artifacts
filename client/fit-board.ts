@@ -155,7 +155,7 @@ const viewportUnits = /[0-9]([dsl]?v(h|w|i|b|min|max))\b/i;
 /** Where a page is read: the page's own scroll and its scrolled inner lists. */
 export type Place = { range?: number; top: number; inner: number[][] };
 /** An interactive still: laid out at the phone's width or its own, and where reading resumes. */
-export type ReaderPage = { deviceWidth: boolean; comments?: ReaderComments; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
+export type ReaderPage = { deviceWidth: boolean; android?: boolean; slide?: boolean; comments?: ReaderComments; touch?: boolean; fixed?: boolean; trackRange?: boolean; frame?: number } & Partial<Place>;
 const placeType = "artifacts-place";
 
 // Fits a page laid out at its own width into the pane. Unlike a transform, both ways
@@ -202,9 +202,9 @@ function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | 
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth) : "";
+  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth, page.slide && !page.comments ? page.frame : undefined, page.android) : "";
   const picks = page.comments ? readerPicks(page.comments, page.frame ?? 0) : "";
-  return { scale, height: undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
+  return { scale, height: page.slide ? Math.round(board.height * scale) : undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
 }
 
 // Reading position in a phone page. A page at the phone's width that is still
@@ -243,7 +243,14 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
   place();
  }
  ["touchstart","wheel"].forEach(function(type){window.addEventListener(type,function(){moved=true},{passive:true,once:true})});
+ // Preserve the final line when a reader toolbar returns. Keep ordinary
+ // scroll offsets unchanged away from the bottom.
+ let atEnd=false;
+ window.addEventListener("resize",function(){
+   if(atEnd)window.scrollTo(scrollX,root.scrollHeight);
+ });
  window.addEventListener("scroll",function(event){
+  if(event.target===doc)atEnd=scrollY>0 && scrollY+innerHeight>=root.scrollHeight-2;
   var el=event.target;
   if(el&&el.nodeType===1&&el!==root){seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift()}
   if(timer)return;

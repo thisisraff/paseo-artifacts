@@ -556,6 +556,17 @@ test("a phone pinch pans to the last line and double tap toggles actual size and
     await touch("touchMove", 120);
     await touch("touchEnd");
     assert.ok(await width() > 800);
+    // A short one-finger drag must work even without browser-native panning.
+    const pan = await frame.evaluate<number>(`(() => {
+      const x=scrollX;
+      for (const [type, dx] of [["touchstart",0],["touchmove",22],["touchend",null]]) {
+        const event=new Event(type,{cancelable:true});
+        event.touches=dx===null?[]:[{clientX:110+dx,clientY:140}];
+        window.dispatchEvent(event);
+      }
+      return x-scrollX;
+    })()`);
+    assert.equal(pan, 22);
     const before = await frame.evaluate<number>("scrollX");
     await touch("touchStart", 40);
     await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 210, y: 260 }, { x: 290, y: 260 }] });
@@ -598,4 +609,40 @@ test("phone comments only report a tap and visible pin geometry from the current
   await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await page.waitForFunction("scrollY>120 && window.got.some(m=>m.type==='tips'&&!m.tips.length)");
   assert.equal(await page.evaluate("window.got.filter(m=>m.type==='pick').length"), 1);
+});
+
+test("one finger can pan back in a zoomed Android frame with no horizontal scroll", async (t) => {
+  const { fitBoard } = await import("../client/fit-board");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 560 }, hasTouch: true });
+  const board = { width: 720, height: 900, html: '<body style="margin:0"><main>Bay</main></body>' };
+  const fit = fitBoard(board, 360, undefined, { deviceWidth: false, touch: true, android: true })!;
+  await page.setContent("<script>window.scrollTo=()=>{}</script>" + fit.html);
+  const left = () => page.evaluate<number>("document.querySelector('main').getBoundingClientRect().left");
+  await page.touchscreen.tap(150, 200);
+  await page.touchscreen.tap(150, 200);
+  assert.ok(await left() < -120);
+  const initial = await left();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 130, y: 180 }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 160, y: 180 }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert.ok(await left() > initial + 20);
+});
+
+test("the final line stays visible when the phone toolbar returns", async (t) => {
+  const { fitBoard } = await import("../client/fit-board");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  const fit = fitBoard({
+    width: 390, height: 1600, html: '<body style="margin:0;height:1600px">Map</body>',
+  }, 390, undefined, { deviceWidth: false, fixed: true, touch: true })!;
+  await page.setContent(fit.html);
+  await page.evaluate("scrollTo(0,1600)");
+  await page.waitForFunction("scrollY===800");
+  await page.setViewportSize({ width: 390, height: 752 });
+  await page.waitForFunction("scrollY===848", null, { timeout: 2500 });
+  assert.equal(await page.evaluate("scrollY+innerHeight"), 1600);
 });

@@ -20,6 +20,7 @@ export type BoardViewProps = {
   openPin?: (pin: number) => void;
   deck?: boolean;
   run?: () => void;
+  comment?: () => void;
   boards: readonly string[];
   index: number;
   onStep: (next: number) => void;
@@ -129,13 +130,27 @@ export function BoardView(props: BoardViewProps | Slide) {
   const [hidden, hide] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  const landscape = width > height && height > 0;
+  const slidePreview = reader?.deck && reader.zoom;
+  const presenting = slidePreview && landscape && !reader?.comments;
+  const [revealed, reveal] = useState(false);
+  useLayoutEffect(() => {
+    reveal(false);
+    hide(false);
+    clearTimeout(timer.current);
+  }, [presenting, index]);
+  function tapSlide() {
+    if (!presenting) return;
+    clearTimeout(timer.current);
+    reveal(!revealed);
+    if (!revealed) timer.current = setTimeout(() => reveal(false), 3000);
+  }
   function scrolling() {
-    if (!reader || reader.boards.length < 2) return;
+    if (!reader || reader.deck || (reader.boards.length < 2 && !reader.comment)) return;
     hide(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => hide(false), 900);
   }
-  const landscape = width > height && height > 0;
   const pane =
     reader?.deck && capture && landscape
       ? Math.min(width, Math.floor((height * capture.width) / capture.height))
@@ -172,6 +187,8 @@ export function BoardView(props: BoardViewProps | Slide) {
       {
         deviceWidth: !!deviceWidth,
         fixed: deviceWidth === undefined,
+        android: Platform.OS === "android",
+        slide: slidePreview,
         touch: zoom,
         comments,
         ...last.read,
@@ -181,7 +198,18 @@ export function BoardView(props: BoardViewProps | Slide) {
       },
       ios,
     );
-  }, [stillHtml, stillWidth, stillHeight, pane, controls, deviceWidth, zoom, comments, index]);
+  }, [
+    stillHtml,
+    stillWidth,
+    stillHeight,
+    pane,
+    controls,
+    deviceWidth,
+    zoom,
+    comments,
+    index,
+    slidePreview,
+  ]);
   const frameId = place.current.frame;
   const html = useImages((onMessage ? slide?.html : fitted?.html) ?? "") || undefined;
   const mounted = useRef(false);
@@ -210,13 +238,13 @@ export function BoardView(props: BoardViewProps | Slide) {
   const failed = status === "failed" && !!html;
   const frame = html && (
     <HtmlFrame
-      key={attempt}
+      key={slidePreview ? `${attempt}-${pane}` : attempt}
       ref={live}
       testID={onMessage && "present-interactive"}
       html={html}
       csp={closed}
       height={fitted?.height}
-      fill={!!onMessage || scrollingFrame}
+      fill={!!onMessage || (scrollingFrame && !slidePreview)}
       // Also for a fixed board, which fits and takes no touches. When scrolling is off, the iOS
       // web view resets its own bounds on each scroll event, which can move the page off the frame.
       scrollEnabled
@@ -224,6 +252,16 @@ export function BoardView(props: BoardViewProps | Slide) {
         (onMessage || scrollingFrame || undefined) &&
         ((message) => {
           if (!onMessage) {
+            if (
+              presenting &&
+              typeof message === "object" &&
+              message !== null &&
+              "type" in message &&
+              message.type === "slide-tap" &&
+              "frame" in message &&
+              message.frame === place.current.frame
+            )
+              return tapSlide();
             if (comments && frameId === place.current.frame) {
               const event = readPick(message, frameId, comments.board);
               if (event?.type === "tips") return mark(event);
@@ -231,8 +269,10 @@ export function BoardView(props: BoardViewProps | Slide) {
             }
             const location = readPlace(message, frameId);
             if (location) {
+              const previous = place.current.read;
               place.current.read = location;
-              scrolling();
+              // Resizing the viewport can clamp scrollTop. That isn't another swipe.
+              if (previous.range === undefined || previous.range === location.range) scrolling();
             }
             return;
           }
@@ -258,21 +298,49 @@ export function BoardView(props: BoardViewProps | Slide) {
   const notice = { color: c?.foreground, paddingHorizontal: 12, paddingVertical: 6, fontSize: 13 };
   return (
     <View style={{ flex: 1, backgroundColor: c?.surface0 }}>
-      {reader && !hidden && (reader.boards.length > 1 || reader.run) && (
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
-          {reader.boards.length > 1 && (
-            <View style={{ flex: 1 }}>
-              <BoardPicker {...reader} />
-            </View>
-          )}
-          {reader.run && (
-            <Pressable accessibilityRole="button" onPress={reader.run} style={{ padding: 12 }}>
-              <Text style={{ color: c?.accent, fontWeight: "600" }}>Run</Text>
-            </Pressable>
-          )}
-        </View>
-      )}
-      {capture && !loading && alert && (
+      {reader &&
+        (presenting ? revealed : !hidden) &&
+        (reader.boards.length > 1 || reader.run || reader.comment) && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              backgroundColor: c?.surface0,
+              ...(presenting ? { position: "absolute", top: 0, left: 0, right: 0, zIndex: 2 } : {}),
+            }}
+          >
+            {reader.boards.length > 1 && (
+              <View style={{ flex: 1 }}>
+                <BoardPicker {...reader} />
+              </View>
+            )}
+            {reader.boards.length === 1 && reader.comment && (
+              <Text
+                numberOfLines={1}
+                style={{ flex: 1, paddingHorizontal: 12, color: c?.foregroundMuted }}
+              >
+                Preview
+              </Text>
+            )}
+            {reader.comment && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Comment"
+                onPress={reader.comment}
+                style={{ padding: 12 }}
+              >
+                <Text style={{ color: c?.accent, fontWeight: "600" }}>Comment</Text>
+              </Pressable>
+            )}
+            {reader.run && (
+              <Pressable accessibilityRole="button" onPress={reader.run} style={{ padding: 12 }}>
+                <Text style={{ color: c?.accent, fontWeight: "600" }}>Run</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+      {capture && !loading && alert && (!presenting || revealed) && (
         <Text numberOfLines={1} accessibilityLiveRegion="polite" style={notice}>
           {alert}
         </Text>
@@ -301,7 +369,14 @@ export function BoardView(props: BoardViewProps | Slide) {
         )}
         {/* A page without its own background is white, as in a browser. */}
         {fitted && scrollingFrame && (
-          <View style={{ flex: 1, alignSelf: "center", width: pane, backgroundColor: "#fff" }}>
+          <View
+            style={{
+              ...(slidePreview ? { height: fitted.height, overflow: "hidden" } : { flex: 1 }),
+              alignSelf: "center",
+              width: pane,
+              backgroundColor: "#fff",
+            }}
+          >
             {frame}
             {comments &&
               c &&
@@ -310,6 +385,7 @@ export function BoardView(props: BoardViewProps | Slide) {
                 const note = comments.pins.find((p) => p.board === comments.board && p.pin === pin);
                 if (!note) return null;
                 const { tone } = pinStatus(note);
+                const frameHeight = fitted.height ?? height;
                 const outline =
                   tone === "agent" ? c.accent : tone === "done" ? c.border : undefined;
                 return (
@@ -321,7 +397,7 @@ export function BoardView(props: BoardViewProps | Slide) {
                     onPress={() => reader?.openPin?.(pin)}
                     style={{
                       position: "absolute",
-                      top: Math.max(0, Math.min(height - 30, y * height)),
+                      top: Math.max(0, Math.min(frameHeight - 30, y * frameHeight)),
                       left: Math.max(0, Math.min(pane - 30, x * pane - 30)),
                       width: 30,
                       height: 30,
