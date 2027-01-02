@@ -1,3 +1,4 @@
+import { freezeUnits } from "./reader-units";
 import type { ReaderComments } from "../shared/board-view";
 import { readerPicks } from "./reader-picks";
 import { readerZoom } from "./reader-zoom";
@@ -7,28 +8,14 @@ import type { Snapshot } from "../shared/poster";
 
 // Resolve viewport units against the original pane (or slide), never a frame
 // that grows around the page. Touch Inspect also opens trapped scrollers.
-// Use parsed declarations so text, quoted CSS content and markup stay intact.
 export function readerScript(width: number, height: number, mode: "fixed" | "inspect") {
   return String.raw`<script>
 (function () {
   const root = document.documentElement;
   const width = ${width}, height = ${height};
-  const units = { h: height, b: height, w: width, i: width, min: Math.min(width, height), max: Math.max(width, height) };
-  function freeze(style) {
-    for (const property of Array.from(style)) {
-      const value = style.getPropertyValue(property);
-      const fixed = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\)|(?<![\w.])(-?(?:\d*\.)?\d+)[dsl]?v(min|max|[hbwi])\b/gi,
-        (token, n, unit) => unit ? n * units[unit.toLowerCase()] / 100 + "px" : token);
-      if (fixed !== value) style.setProperty(property, fixed, style.getPropertyPriority(property));
-    }
-  }
+  ${freezeUnits}
   document.addEventListener("DOMContentLoaded", function () {
-    const rules = Array.from(document.styleSheets);
-    for (const rule of rules) {
-      if (rule.style) freeze(rule.style);
-      if (rule.cssRules) for (const child of rule.cssRules) rules.push(child);
-    }
-    for (const el of root.querySelectorAll("[style]")) freeze(el.style);
+    freezeUnits(root, width, height);
     if (${mode === "fixed"}) return;
 
     // Touch Inspect scrolls the whole frame from outside, so each inner
@@ -202,7 +189,9 @@ function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | 
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  const gestures = page.touch ? readerZoom(scale, ios, page) : "";
+  // WebKit resolves viewport units against a smaller viewport at CSS zoom.
+  const freeze = page.deviceWidth && viewportUnits.test(board.html);
+  const gestures = page.touch ? readerZoom(scale, ios, page, freeze) : "";
   const picks = page.comments ? readerPicks(page.comments, page.frame ?? 0) : "";
   return { scale, height: page.slide ? Math.round(board.height * scale) : undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
 }
@@ -251,15 +240,27 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
  // scroll offsets unchanged away from the bottom.
  // A resize can run before the pending scroll event. Check the actual
  // offset against the previous viewport while it still describes the end.
+ const atEnd=new WeakSet();
  let priorHeight=innerHeight;
  window.addEventListener("resize",function(){
    if(innerHeight<priorHeight && scrollY>0 && scrollY+priorHeight>=root.scrollHeight-2)
      window.scrollTo(scrollX,root.scrollHeight);
+   // A fixed shell scrolls its own list. Keep the end attached when
+   // the toolbar takes back space, without treating the correction as input.
+   if(innerHeight<priorHeight)for(const el of seen){
+     if(!atEnd.has(el)||el.scrollTop+el.clientHeight>=el.scrollHeight-1)continue;
+     zooming=true;
+     el.scrollTop=el.scrollHeight;
+   }
    priorHeight=innerHeight;
  });
  window.addEventListener("scroll",function(event){
   var el=event.target;
-  if(el&&el.nodeType===1&&el!==root){seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift()}
+  if(el&&el.nodeType===1&&el!==root){
+   if(el.scrollTop>0&&el.scrollTop+el.clientHeight>=el.scrollHeight-1)atEnd.add(el);
+   else atEnd.delete(el);
+   seen=seen.filter(function(x){return x!==el});seen.push(el);if(seen.length>${maxInner})seen.shift();
+  }
   if(timer)return;
   timer=setTimeout(function(){
    timer=0;

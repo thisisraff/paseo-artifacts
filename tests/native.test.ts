@@ -982,9 +982,11 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   const pan = pages.horizontal as {
     ref: { current: { scrollTo: (position: { x: number }) => void } };
     children: unknown;
+    scrollEnabled: boolean;
     onScroll: (event: { nativeEvent: { contentOffset: { x: number } } }) => void;
     onContentSizeChange: (width: number, height: number) => void;
   };
+  assert.equal(pan.scrollEnabled, true);
   assert.ok(JSON.stringify(pan.children)?.includes("HtmlFrame"));
   const moves: number[] = [];
   pan.ref.current = { scrollTo: ({ x }) => { moves.push(x); } };
@@ -1004,6 +1006,9 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   // After a pan the toolbar hiding must not restore the earlier pinch anchor.
   pan.onContentSizeChange(780, 648);
   assert.deepEqual(moves, [190, 105]);
+  // A long return swipe still belongs to the same native horizontal track.
+  for (const x of [370, 270, 170, 70, 0]) pan.onScroll({ nativeEvent: { contentOffset: { x } } });
+  assert.deepEqual(messages.slice(-5).map((m) => (m as { left: number }).left), [370, 270, 170, 70, 0]);
 });
 
 test("a landscape page reports taps to restore its toolbar only outside Comment", async () => {

@@ -701,3 +701,101 @@ test("a zoomed slide paints its background once across the whole slide", async (
   assert.equal((await pixel(page, 90, 100))[0], 255);
   assert.equal((await pixel(page, 270, 100))[2], 255);
 });
+
+for (const layout of ["cover", "fixed shell", "sticky header and fixed bar"]) {
+  test("phone zoom preserves the viewport and last line with a " + layout, async (t) => {
+    const { fitBoard } = await import("../client/fit-board");
+    const browser = await chrome(t);
+    if (!browser) return;
+    const shell = layout === "fixed shell";
+    const cover = layout === "cover";
+    const html = `<style>
+      html{min-height:100vh}body{margin:0;font:16px/20px sans-serif}
+      header,nav{padding:12px;background:#174;color:white}
+      article{height:100px;text-align:center}
+      @media(min-width:600px),(orientation:landscape){main{display:grid;grid-template-columns:repeat(3,1fr)}}
+      ${shell ? "section{position:fixed;inset:0;display:flex;flex-direction:column}main{flex:1;overflow:auto}" :
+        "header{position:sticky;top:0}nav{position:fixed;bottom:0;left:0;right:0}main{padding-bottom:48px}"}
+    </style><body><section><header>Departures</header><main>
+      ${cover ? '<div style="height:100vh">Cover</div>' : ""}
+      ${Array.from({ length: 24 }, (_, i) => `<article>Berth ${i+1}</article>`).join("")}
+      <footer>Last line</footer></main><nav>Today · Berths · Map</nav></section></body>`;
+    const host: Page = await browser.newPage({ viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
+    await host.setContent(frame + '<body style="margin:0"><iframe name="phone" width="360" height="720" style="border:0"></iframe>');
+    const page = host.frame({ name: "phone" })!;
+    const session = await host.context().newCDPSession(host);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", radius?: number) => session.send("Input.dispatchTouchEvent", {
+      type, touchPoints: radius ? [{ x: 180-radius, y: 320 }, { x: 180+radius, y: 320 }] : [],
+    });
+    const box = (selector: string) => page.locator(selector).first().boundingBox().then((r) => {
+      assert.ok(r, selector + " disappeared");
+      return r;
+    });
+    for (const level of [1, 2, 3, 5]) {
+      const fit = fitBoard({ width: 817, height: 860, html }, 360, undefined, { deviceWidth: true, touch: true })!;
+      await page.goto("about:blank");
+      await page.setContent(frame + fit.html);
+      if (cover) await page.evaluate("scrollTo(0,494)");
+      if (shell) await page.evaluate("document.querySelector('main').scrollTop=474");
+      if (level > 1) {
+        await touch("touchStart", 30);
+        await touch("touchMove", 30 * level);
+        await touch("touchEnd");
+      }
+      const at = layout + " at " + level;
+      assert.deepEqual(await page.evaluate("[innerWidth,innerHeight]"), [360,720], at);
+      assert.equal(await page.evaluate("getComputedStyle(document.documentElement).minHeight"), "720px");
+      const card = await box("article");
+      assert.equal(Math.round(card.height), 100 * level, "the card must actually zoom");
+      assert.equal(Math.round(card.width), 360 * level, "no column change or reflow");
+      assert.ok(Math.abs(card.x + card.width / 2 - 180) < 2, "same horizontal anchor " + at);
+      if (shell) {
+        const berth = await box("article:nth-child(8)");
+        assert.ok(Math.abs(berth.y + berth.height / 2 - 320) < 2, "same card in the inner list " + at);
+      }
+      if (cover) {
+        assert.ok(Math.abs(card.y + card.height / 2 - 320) < 2, "the pinch stays on the same card");
+        // Compare the zoomed text with the same glyphs at their natural pixel size.
+        if (level === 2) {
+          const text = { x: 100, y: 220, width: 160, height: 40 };
+          const enlarged = await host.screenshot({ clip: text });
+          await host.evaluate(`document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:220px 0 auto;background:white;font:32px/40px sans-serif;text-align:center">Berth 1</div>')`);
+          assert.ok(enlarged.equals(await host.screenshot({ clip: text })), "text is rendered at 32px");
+          await host.evaluate("document.body.lastElementChild.remove()");
+        }
+      }
+      const checkBars = async () => {
+        await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+        const header = await box("header"), bar = await box("nav");
+        assert.ok(Math.abs(header.y) < 1, "header at top " + at);
+        assert.ok(Math.abs(bar.y + bar.height - 720) < 1, "bar at bottom " + at);
+        for (const r of [header, bar]) {
+          assert.ok(Math.abs(r.x) < 1 && Math.abs(r.width - 360) < 1, "bar labels stay on screen " + at + JSON.stringify(r));
+          assert.ok(Math.abs(r.height - 44) < 1, "bars leave room for cards in landscape " + at);
+        }
+      };
+      await checkBars();
+      await page.evaluate("scrollTo(0,100000);document.querySelector('main').scrollTop=100000");
+      await checkBars();
+      const end = await box("footer");
+      assert.ok(end.y + end.height <= (await box("nav")).y + 1, "last line above the bar " + at);
+      assert.ok(end.y >= (await box("header")).height, "last line below the header " + at);
+      if (shell) {
+        await host.evaluate("document.querySelector('iframe').height=672");
+        await page.waitForFunction("innerHeight===672");
+        await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+        const last = await box("footer");
+        assert.ok(last.y + last.height <= (await box("nav")).y + 1, "toolbar returned " + at);
+        await host.evaluate("document.querySelector('iframe').height=720");
+      }
+      if (level > 1) {
+        await touch("touchStart", 120);
+        await touch("touchMove", 20);
+        await touch("touchEnd");
+        await checkBars();
+        assert.equal(Math.round((await box("article")).width), 360);
+        assert.equal(await page.evaluate("scrollX"), 0);
+      }
+    }
+  });
+}
