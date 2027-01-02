@@ -924,11 +924,11 @@ test("Android Back dismisses the comment sheet and Draft restores the text and t
   const { module, props, pages, actions } = await libraryHost("android");
   const initial = { revision: "old", target: { board: "map", element: "bay", u: 0.4, v: 0.6 } };
   let selection: unknown = initial;
-  let draft: unknown;
+  let drafts: unknown[] = [];
   const render = () => module.exports.PhoneComments({
-    ...props, selection, draft, file: "trip",
+    ...props, selection, drafts, file: "trip",
     select: (next: unknown) => { selection = next; },
-    remember: (next: unknown) => { draft = next; },
+    remember: (next: unknown[]) => { drafts = next; },
   });
   render();
   (pages.comment as { onChangeText: (text: string) => void }).onChangeText("New landing");
@@ -939,4 +939,27 @@ test("Android Back dismisses the comment sheet and Draft restores the text and t
   render();
   assert.deepEqual(selection, initial);
   assert.equal((pages.comment as { value: string }).value, "New landing");
+});
+
+test("cancelled phone drafts stay with their own element and never replace a pin", async () => {
+  const { module, props, pages, actions } = await libraryHost("ios");
+  const row = (element: string) => ({ revision: "old", target: { board: "map", element, u: 0.4, v: 0.6 } });
+  const pin = { pin: 1, board: "map", element: "third", text: "Saved words", generation: 0 };
+  let drafts: unknown[] = [];
+  function open(selection: unknown) {
+    module.exports.PhoneComments({
+      ...props, selection, drafts, file: "trip", data: { pins: [pin], board: "map" },
+      select: () => {}, remember: (next: unknown[]) => { drafts = next; },
+    });
+    return pages.comment as { value: string; onChangeText: (text: string) => void };
+  }
+  open(row("third")).onChangeText("Third row");
+  actions.get("Cancel")!();
+  const other = open(row("eighth"));
+  assert.equal(other.value, "");
+  other.onChangeText("Eighth row");
+  actions.get("Cancel")!();
+  assert.equal(open({ pin: 1, revision: "new" }).value, "Saved words");
+  assert.equal(open(row("third")).value, "Third row");
+  assert.equal(open(row("eighth")).value, "Eighth row");
 });

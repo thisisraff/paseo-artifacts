@@ -27,7 +27,7 @@ export function BoardReader({
   hostId,
   chat,
   allowComments,
-  draft,
+  drafts,
   remember,
   ...address
 }: Address & {
@@ -35,8 +35,8 @@ export function BoardReader({
   hostId: string;
   chat?: string;
   allowComments?: boolean;
-  draft?: CommentDraft;
-  remember?: (draft?: CommentDraft) => void;
+  drafts?: CommentDraft[];
+  remember?: (drafts: CommentDraft[]) => void;
 }) {
   const surface = useRef<View>(null);
   const [offset, setOffset] = useState(0);
@@ -102,11 +102,14 @@ export function BoardReader({
               : undefined
           }
           comments={comments}
-          pick={(target) =>
-            comments && select(draft?.selection ?? { target, revision: comments.revision })
-          }
+          pick={(target) => comments && select({ target, revision: comments.revision })}
           openPin={(pin) =>
-            comments && select(draft?.selection ?? { pin, revision: comments.revision })
+            comments &&
+            select({
+              pin,
+              revision: comments.revision,
+              generation: comments.pins.find((p) => p.pin === pin)?.generation,
+            })
           }
           deck={data?.deck}
           run={
@@ -145,7 +148,7 @@ export function BoardReader({
       {allowComments && !running && commenting && (
         <PhoneComments
           offset={offset}
-          draft={draft}
+          drafts={drafts}
           remember={remember ?? (() => {})}
           {...address}
           chat={chat}
@@ -154,8 +157,16 @@ export function BoardReader({
           offline={offline}
           selection={selection}
           select={select}
-          refresh={async () => {
-            return (await refetch()).data?.comments?.revision;
+          refresh={async (edit) => {
+            const latest = (await refetch()).data?.comments;
+            if (
+              edit &&
+              !latest?.pins.some(
+                (p) => p.pin === edit.pin && p.generation === edit.generation && !p.sent,
+              )
+            )
+              return;
+            return latest?.revision;
           }}
           preview={() => {
             select(undefined);

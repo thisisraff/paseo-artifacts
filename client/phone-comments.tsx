@@ -20,11 +20,14 @@ import { pinStatus } from "./pins";
 import type { Picked } from "./reader-picks";
 import { chatForDesign, useAskChat } from "./workspace";
 
-export type Selection = { revision: string } & ({ target: Picked | null } | { pin: number });
+export type Selection = { revision: string } & (
+  | { target: Picked | null }
+  | { pin: number; generation?: number }
+);
 export type CommentDraft = { selection: Selection; text: string; id: string };
 type Props = {
-  draft?: CommentDraft;
-  remember: (draft?: CommentDraft) => void;
+  drafts?: CommentDraft[];
+  remember: (drafts: CommentDraft[]) => void;
   offset: number;
   theme: PluginTheme;
   workspaceId: string;
@@ -35,7 +38,7 @@ type Props = {
   preview: () => void;
   selection?: Selection;
   select: (selection?: Selection) => void;
-  refresh: () => Promise<string | undefined>;
+  refresh: (edit?: Extract<Selection, { pin: number }>) => Promise<string | undefined>;
 };
 
 function Button({
@@ -75,7 +78,19 @@ function Chat({ id, theme, press }: { id: string; theme: PluginTheme; press: () 
   return <Button theme={theme} label={(name || "Chat") + " · " + id.slice(-8)} press={press} />;
 }
 
+function sameTarget(a: Selection, b: Selection) {
+  if ("pin" in a || "pin" in b) return "pin" in a && "pin" in b && a.pin === b.pin;
+  return (
+    !!a.target &&
+    !!b.target &&
+    a.target.board === b.target.board &&
+    a.target.element === b.target.element &&
+    JSON.stringify(a.target.descriptor) === JSON.stringify(b.target.descriptor)
+  );
+}
+
 export function PhoneComments(props: Props) {
+  const drafts = props.drafts ?? [];
   const { theme, data, workspaceId, file, chat, offline, preview, selection } = props;
   const c = theme.colors;
   const [replacement, choose] = useState<string>();
@@ -117,6 +132,12 @@ export function PhoneComments(props: Props) {
       void props.refresh();
     }
   }
+  const pending = selection && drafts.find((d) => sameTarget(d.selection, selection));
+  const resume = drafts.find(({ selection: saved }) =>
+    "pin" in saved
+      ? data?.pins.some((p) => p.pin === saved.pin && p.board === data.board)
+      : !data || saved.target?.board === data.board,
+  );
   const missing = selection && "target" in selection && !selection.target;
   const notice =
     error ??
@@ -164,8 +185,8 @@ export function PhoneComments(props: Props) {
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Button theme={theme} label="Preview" press={preview} disabled={sending} />
           <View style={{ flex: 1 }} />
-          {props.draft && !selection && (
-            <Button theme={theme} label="Draft" press={() => props.select(props.draft?.selection)} />
+          {resume && !selection && (
+            <Button theme={theme} label="Draft" press={() => props.select(resume.selection)} />
           )}
           <Button
             theme={theme}
@@ -175,13 +196,21 @@ export function PhoneComments(props: Props) {
           />
         </View>
       </View>
-      {selection && !missing && !sending && <Composer {...props} selection={selection} pin={pin} />}
+      {selection && !missing && !sending && (
+        <Composer
+          {...props}
+          selection={pending?.selection ?? selection}
+          pending={pending}
+          pin={pin}
+        />
+      )}
     </>
   );
 }
 
 function Composer({
-  draft: pending,
+  pending,
+  drafts = [],
   remember,
   offset,
   selection,
@@ -192,7 +221,11 @@ function Composer({
   theme,
   offline,
   refresh,
-}: Props & { selection: Selection; pin?: Pin }) {
+}: Props & { selection: Selection; pin?: Pin; pending?: CommentDraft }) {
+  function keep(value?: CommentDraft) {
+    const rest = drafts.filter((d) => !sameTarget(d.selection, selection));
+    remember(value ? [value, ...rest] : rest);
+  }
   const c = theme.colors;
   const { width, height } = useWindowDimensions();
   const compact = width > height;
@@ -213,10 +246,10 @@ function Composer({
         action.kind,
         selection.revision,
         (revision) => change({ workspaceId, key: file, revision, action }),
-        refresh,
+        () => refresh("pin" in selection ? selection : undefined),
       );
       if (!result.saved) throw Error();
-      remember();
+      keep();
       await refresh();
       select();
     } catch (e) {
@@ -278,7 +311,7 @@ function Composer({
             value={text}
             onChangeText={(value) => {
               write(value);
-              remember(
+              keep(
                 value && value !== pin?.text ? { text: value, id: draft, selection } : undefined,
               );
             }}

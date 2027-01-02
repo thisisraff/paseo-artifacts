@@ -45,3 +45,14 @@ test("a new comment retries the same draft once against the latest revision", as
   await assert.rejects(saveComment("delete", "old", save, latest));
   assert.deepEqual(attempts, ["old", "new", "old"]);
 });
+
+test("an amended pin can follow a design revision without replaying a delete", async () => {
+  const { saveComment } = await import("../client/phone");
+  const revisions: string[] = [];
+  await saveComment("amend", "old", async revision => {
+    revisions.push(revision);
+    if (revision === "old") throw Error("changed");
+    return { saved: true };
+  }, async () => "new");
+  assert.deepEqual(revisions, ["old", "new"]);
+});

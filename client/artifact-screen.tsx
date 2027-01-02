@@ -9,14 +9,14 @@ import { changeDocument, type DocumentView, type SheetView } from "./workspace";
 
 // Screens have no tab state. Keep pending edits through Back in this registration only.
 export function artifactScreen() {
-  const comments = new Map<string, CommentDraft>();
+  const comments = new Map<string, CommentDraft[]>();
   const documents = new Map<string, DocumentView>();
   const sheets = new Map<string, SheetView>();
   function Artifact(props: PluginScreenProps) {
     const { workspaceId, type, file, chat } = props.params;
     const [name, published] = useState(file);
     const key = JSON.stringify([props.host.id, workspaceId, type, name]);
-    const [draft, edit] = useState(() => comments.get(key));
+    const [drafts, edit] = useState(() => comments.get(key));
     const [doc, update] = useState<DocumentView>(
       () => documents.get(key) ?? { mode: "preview", preview: 0, source: 0 },
     );
@@ -61,9 +61,9 @@ export function artifactScreen() {
     return (
       <BoardReader
         allowComments
-        draft={draft}
+        drafts={drafts}
         remember={(value) => {
-          if (value) comments.set(key, value);
+          if (value.length) comments.set(key, value);
           else comments.delete(key);
           edit(value);
         }}

@@ -41,8 +41,7 @@ export function readingOffset(offset: number, previous: number, next: number) {
   return previous > 0 ? Math.round(Math.min(1, offset / previous) * Math.max(0, next)) : 0;
 }
 
-// A new pin can follow the same element to a newer revision. Never replay a
-// delete or overwrite someone else's changes to an existing comment.
+// Retry text changes once. The caller checks that an edited pin is still the same generation.
 export async function saveComment(
   kind: string,
   revision: string,
@@ -52,7 +51,7 @@ export async function saveComment(
   try {
     return await save(revision);
   } catch (error) {
-    const latest = kind === "pin" ? await refresh() : undefined;
+    const latest = kind === "pin" || kind === "amend" ? await refresh() : undefined;
     if (!latest || latest === revision) throw error;
     return save(latest);
   }
