@@ -223,6 +223,7 @@ export function BoardView(props: BoardViewProps | Slide) {
   ]);
   const frameId = place.current.frame;
   const horizontal = useRef<ScrollView>(null);
+  const contentWidth = useRef(0);
   const offset = useRef(0);
   const start = useRef(0);
   const [scaled, scale] = useState({ frame: 0, level: 1, left: 0 });
@@ -500,7 +501,12 @@ export function BoardView(props: BoardViewProps | Slide) {
                   offset.current = e.nativeEvent.contentOffset.x;
                 }}
                 scrollEventThrottle={16}
-                onContentSizeChange={alignZoom}
+                onContentSizeChange={(width) => {
+                  // A toolbar changing height must not undo a subsequent pan.
+                  if (width === contentWidth.current) return;
+                  contentWidth.current = width;
+                  alignZoom();
+                }}
                 showsHorizontalScrollIndicator={false}
                 style={{ flex: 1 }}
               >

@@ -86,7 +86,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
         press: props.onPress as () => void,
       });
     if (element === "HtmlFrame") frames.push(props);
-    if (element === "ScrollView" && props.horizontal) pages.horizontal = props.children;
+    if (element === "ScrollView" && props.horizontal) pages.horizontal = props;
     if (element === "Modal") pages.androidBack = props.onRequestClose;
     if (element === "TextInput" && props.accessibilityLabel === "Comment text") pages.comment = props;
     if (element === "View" && JSON.stringify(props.children)?.includes("HtmlFrame"))
@@ -971,7 +971,18 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
     ...props, boards: ["Map"], index: 0, zoom: true,
     capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
   });
-  assert.ok(JSON.stringify(pages.horizontal)?.includes("HtmlFrame"));
+  const pan = pages.horizontal as {
+    ref: { current: { scrollTo: (position: { x: number }) => void } };
+    children: unknown;
+    onContentSizeChange: (width: number, height: number) => void;
+  };
+  assert.ok(JSON.stringify(pan.children)?.includes("HtmlFrame"));
+  const moves: number[] = [];
+  pan.ref.current = { scrollTo: ({ x }) => { moves.push(x); } };
+  pan.onContentSizeChange(780, 600);
+  // After a pan the toolbar hiding must not restore the earlier pinch anchor.
+  pan.onContentSizeChange(780, 648);
+  assert.equal(moves.length, 1);
 });
 
 test("a landscape page reports taps to restore its toolbar only outside Comment", async () => {
