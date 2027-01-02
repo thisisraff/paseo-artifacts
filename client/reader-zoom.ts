@@ -45,7 +45,11 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
      const css=getComputedStyle(el);
      if(css.position!=="fixed"&&css.position!=="sticky")continue;
      const r=el.getBoundingClientRect();
-     if(Math.abs(r.left)>1||Math.abs(r.right-innerWidth)>1||!r.height)continue;
+     const full=Math.abs(r.left)<=1&&Math.abs(r.right-innerWidth)<=1;
+     // Include wide floating bars near an edge, but leave small buttons alone.
+     const inset=css.position==="fixed"&&r.left>0&&r.right<innerWidth&&r.width>innerWidth/2&&
+       r.height<innerHeight/2&&Math.min(r.top,innerHeight-r.bottom)<=r.height;
+     if(!r.height||(!full&&!inset))continue;
      if(css.position==="sticky"){
        if(css.top==="auto"&&css.bottom==="auto")continue;
        if(css.top!=="auto")header+=r.height;

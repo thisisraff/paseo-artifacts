@@ -702,13 +702,14 @@ test("a zoomed slide paints its background once across the whole slide", async (
   assert.equal((await pixel(page, 270, 100))[2], 255);
 });
 
-for (const layout of ["cover", "fixed shell", "sticky header and fixed bar"]) {
+for (const layout of ["cover", "fixed shell", "sticky header and fixed bar", "floating bar"]) {
   test("phone zoom preserves the viewport and last line with a " + layout, async (t) => {
     const { fitBoard } = await import("../client/fit-board");
     const browser = await chrome(t);
     if (!browser) return;
     const shell = layout === "fixed shell";
     const cover = layout === "cover";
+    const inset = layout === "floating bar" ? 12 : 0;
     const html = `<style>
       html{min-height:100vh}body{margin:0;font:16px/20px sans-serif}
       header,nav{padding:12px;background:#174;color:white}
@@ -716,6 +717,7 @@ for (const layout of ["cover", "fixed shell", "sticky header and fixed bar"]) {
       @media(min-width:600px),(orientation:landscape){main{display:grid;grid-template-columns:repeat(3,1fr)}}
       ${shell ? "section{position:fixed;inset:0;display:flex;flex-direction:column}main{flex:1;overflow:auto}" :
         "header{position:sticky;top:0}nav{position:fixed;bottom:0;left:0;right:0}main{padding-bottom:48px}"}
+      ${inset ? "nav{left:12px;right:12px;bottom:12px;border-radius:20px}main{padding-bottom:60px}" : ""}
     </style><body><section><header>Departures</header><main>
       ${cover ? '<div style="height:100vh">Cover</div>' : ""}
       ${Array.from({ length: 24 }, (_, i) => `<article>Berth ${i+1}</article>`).join("")}
@@ -768,9 +770,10 @@ for (const layout of ["cover", "fixed shell", "sticky header and fixed bar"]) {
         await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
         const header = await box("header"), bar = await box("nav");
         assert.ok(Math.abs(header.y) < 1, "header at top " + at);
-        assert.ok(Math.abs(bar.y + bar.height - 720) < 1, "bar at bottom " + at);
+        assert.ok(Math.abs(bar.y + bar.height + inset - 720) < 1, "bar at bottom " + at);
         for (const r of [header, bar]) {
-          assert.ok(Math.abs(r.x) < 1 && Math.abs(r.width - 360) < 1, "bar labels stay on screen " + at + JSON.stringify(r));
+          const margin = r === bar ? inset : 0;
+          assert.ok(Math.abs(r.x - margin) < 1 && Math.abs(r.width + 2 * margin - 360) < 1, "bar labels stay on screen " + at + JSON.stringify(r));
           assert.ok(Math.abs(r.height - 44) < 1, "bars leave room for cards in landscape " + at);
         }
       };
