@@ -799,3 +799,46 @@ for (const layout of ["cover", "fixed shell", "sticky header and fixed bar"]) {
     }
   });
 }
+
+test("zoomed phone comments and marker tips use the same point after a pan", async (t) => {
+  const { readerPicks } = await import("../client/reader-picks");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const pin = { pin: 1, board: "map", element: "bay", text: "", generation: 0, u: 0.6, v: 0.3 };
+  const bar = { ...pin, pin: 2, element: "bar", u: 0.5, v: 0.5 };
+  const bridge = readerPicks({ revision: "v1", board: "map", pins: [pin, bar], app: false }, 1);
+  for (const local of [false, true]) {
+    const page: Page = await browser.newPage({ viewport: { width: 360, height: 600 }, hasTouch: true });
+    // Replay iPhone WebKit's local CSS boxes alongside Chrome's visual boxes.
+    // Both engines report the same scroll offsets and click coordinates.
+    const webkit = `<script>
+      const bounds = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function(){
+        const r = bounds.call(this);
+        let scale = 1;
+        for(let el=this;el;el=el.parentElement)scale *= parseFloat(getComputedStyle(el).zoom)||1;
+        return new DOMRect((r.x+scrollX)/scale-scrollX,(r.y+scrollY)/scale-scrollY,r.width/scale,r.height/scale);
+      };
+    </script>`;
+    await page.setContent('<!doctype html>' + (local ? webkit : "") +
+      '<script>window.got=[];addEventListener("message",e=>got.push(e.data))</script>' + bridge +
+      '<body style="margin:0"><main style="width:360px;height:1800px;padding-top:300px">' +
+      '<article data-art-id="bay" style="margin-left:20px;width:320px;height:100px"><span>Harbor</span></article></main>' +
+      '<nav data-art-id="bar" style="position:fixed;bottom:0;left:0;right:0;height:48px;zoom:.5">Map</nav></body>');
+    await page.evaluate(`{
+      document.documentElement.style.zoom = "2";
+      document.documentElement.setAttribute("data-reader-zoom","");
+      scrollTo(180,360);
+    }`);
+    await page.waitForFunction("scrollX===180 && scrollY===360");
+    // The card is now 640 by 200 at (-140, 240). Its 60%, 30% point is (244, 300).
+    await page.touchscreen.tap(244,300);
+    await page.waitForFunction("got.some(m=>m.type==='pick')");
+    const pick = await page.evaluate("got.find(m=>m.type==='pick').target");
+    assert.deepEqual(pick, {board:"map",element:"bay",u:0.6,v:0.3});
+    await page.waitForFunction("got.some(m=>m.type==='tips'&&m.tips.length===2)", null, {timeout:2000});
+    const tips = await page.evaluate("got.filter(m=>m.type==='tips').at(-1).tips");
+    assert.deepEqual(tips, [{pin:1,x:244/360,y:0.5},{pin:2,x:0.5,y:576/600}]);
+    await page.close();
+  }
+});

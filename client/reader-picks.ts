@@ -34,6 +34,17 @@ export function readerPicks(data: ReaderComments, frame: number) {
  ${describe}
  const post=data=>window.parent.postMessage(data,"*");
  const clamp=n=>Math.max(0,Math.min(1,n));
+ // Some WebKit versions report boxes in local CSS pixels but subtract
+ // the visual scroll offset. Convert page coordinates before subtracting it
+ // again. A fixed bar can undo the page zoom, and its list can reapply it.
+ function bounds(el){
+   const r=el.getBoundingClientRect();
+   if(!root.hasAttribute("data-reader-zoom")||Math.abs(root.getBoundingClientRect().width-root.offsetWidth)>1)return r;
+   let scale=1;
+   for(let node=el;node;node=node.parentElement)scale*=parseFloat(getComputedStyle(node).zoom)||1;
+   return {left:(r.left+scrollX)*scale-scrollX,top:(r.top+scrollY)*scale-scrollY,
+     width:r.width*scale,height:r.height*scale};
+ }
  function element(el){
    let id=el.getAttribute("data-art-id");
    if(id||!ids)return id;
@@ -54,7 +65,7 @@ export function readerPicks(data: ReaderComments, frame: number) {
    let el=e.target;
    if(!ids)el=el.closest("[data-art-id]");
    else if(el instanceof SVGElement)el=el.closest("[data-art-id],svg");
-   const id=el&&element(el), rect=el&&el.getBoundingClientRect();
+   const id=el&&element(el), rect=el&&bounds(el);
    if(!id||!rect.width||!rect.height)return post({frame,type:"pick",target:null});
    const target={board:config.board,element:id,u:clamp((e.clientX-rect.left)/rect.width),v:clamp((e.clientY-rect.top)/rect.height)};
    if(ids&&!ids.has(id))target.descriptor=describe(el,el.getAttribute("data-art-id"));
@@ -71,7 +82,7 @@ export function readerPicks(data: ReaderComments, frame: number) {
    for(const p of config.pins){
      const el=nodes.get(p.element);
      if(!el)continue;
-     const r=el.getBoundingClientRect();
+     const r=bounds(el);
      const x=(r.left+p.u*r.width-(view?view.offsetLeft:0))/width;
      const y=(r.top+p.v*r.height-(view?view.offsetTop:0))/height;
      if(r.width&&r.height&&x>=0&&x<=1&&y>=0&&y<=1)tips.push({pin:p.pin,x,y});
