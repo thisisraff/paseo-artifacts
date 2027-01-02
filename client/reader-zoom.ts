@@ -1,14 +1,12 @@
+import type { ReaderPage } from "./fit-board";
+
 // HtmlFrame disables built-in Android zoom. Keep ordinary one-finger scrolling
 // native. A pinch scales the inert document around the two fingers' midpoint.
 // Only trusted layout numbers are interpolated, never markup or page data.
-export function readerZoom(
-  scale: number,
-  viewportScaled: boolean,
-  frame: number,
-  taps: boolean,
-  android = false,
-) {
-  // Android applies the visual scale outside the WebView.
+export function readerZoom(scale: number, ios: boolean, page: ReaderPage) {
+  const { android = false, frame = 0, deviceWidth } = page;
+  const viewportScaled = ios && !deviceWidth;
+  // Keep the Android WebView at device scale while the document paints the zoom.
   const viewport = android
     ? '<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1">'
     : "";
@@ -17,49 +15,47 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
 <script>(function(){
  const root = document.documentElement;
  const fit = ${scale}, viewport = ${viewportScaled ? scale : 1};
- let tapTimer, base, width, previousWidth, priority, level = 1, pair, down, last;
- const nativePan=${android};
- function point(t){return {x:t.clientX,y:t.clientY,screenX:t.screenX,screenY:t.screenY};}
+ let tapTimer, base, previous, level = 1, pair, down, last;
+ const nativePan=${android}, responsive=${deviceWidth};
+ function point(t){return {x:t.clientX,y:t.clientY};}
  function distance(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
  function fingers(t){
    const a=point(t[0]), b=point(t[1]);
-   // Android reports the first finger in screen coordinates but measures
-   // the gap in local WebView units. Undo the applied view transform.
-   const ratio=nativePan&&pair&&innerHeight?pair.height/innerHeight:1;
-   const applied=(pair?pair.level:level)*ratio;
-   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,screenX:a.screenX+(b.x-a.x)*applied/2,
-     screenY:a.screenY+(b.y-a.y)*applied/2,d:Math.max(1,distance(a,b)*ratio)};
+   return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,distance(a,b))};
  }
  function anchor(p){
-   if(nativePan)return {x:p.x,y:scrollY+p.y,screenX:p.screenX,screenY:p.screenY,top:p.y*level,level,d:p.d,height:innerHeight};
    return {x:(scrollX+p.x)/level,y:(scrollY+p.y)/level,level,d:p.d};
  }
+ if(nativePan)window.addEventListener("message",function(e){
+   const m=e.data;
+   if(!pair&&m&&m.type==="reader-pan"&&m.frame===${frame}&&Number.isFinite(m.left))
+     window.scrollTo(m.left,scrollY);
+ });
  function zoom(next, p, origin){
    if(!base) {
      base=parseFloat(getComputedStyle(root).zoom)||1;
-     width=root.getBoundingClientRect().width/base;
-     previousWidth=root.style.getPropertyValue("width");
-     priority=root.style.getPropertyPriority("width");
+     const keys=responsive?["scale","transform-origin"]:["zoom","-webkit-text-size-adjust"];
+     previous=keys.map(key=>[key,root.style.getPropertyValue(key),root.style.getPropertyPriority(key)]);
    }
    level=Math.max(1,Math.min(Math.max(5,1/(base*viewport)),next));
-   if(nativePan){
-     const dx=origin.x*(level-origin.level)-(p.screenX-origin.screenX);
-     window.parent.postMessage({type:"reader-zoom",frame:${frame},level,dx},"*");
-     window.scrollTo(0,origin.y-(origin.top+p.screenY-origin.screenY)/level);
-     return;
-   }
    root.toggleAttribute("data-reader-zoom",level>1);
    if(level===1) {
-     root.style.setProperty("width",previousWidth,priority);
-     root.style.setProperty("zoom",String(base),"important");
-   } else {
-     // Lock a responsive page at its unzoomed width so text does not reflow.
-     root.style.setProperty("width",width+"px","important");
+     for(const [key,value,priority] of previous)root.style.setProperty(key,value,priority);
+   } else if(!responsive) {
+     // Recorded widths and viewport units are already fixed. CSS zoom
+     // also scales the page background, which a transform leaves behind.
      root.style.setProperty("zoom",String(base*level),"important");
      if(CSS.supports("-webkit-touch-callout","none"))
        root.style.setProperty("-webkit-text-size-adjust","auto","important");
+   } else {
+     // Scale the painted page without changing the layout viewport or
+     // recomputing viewport units, including a full-height cover.
+     root.style.setProperty("transform-origin","top left","important");
+     root.style.setProperty("scale",String(level),"important");
    }
+   window.dispatchEvent(new Event("reader-zoom"));
    window.scrollTo(origin.x*level-p.x,origin.y*level-p.y);
+   if(nativePan)window.parent.postMessage({type:"reader-zoom",frame:${frame},level,left:scrollX},"*");
  }
  window.addEventListener("touchstart",function(e){
    if(e.touches.length===1){down=point(e.touches[0]);down.time=Date.now();down.left=scrollX;return}
@@ -100,7 +96,7 @@ html:root[data-reader-zoom],html[data-reader-zoom] body,html[data-reader-zoom] b
      last=null;
    } else {
      last=p;
-     ${!taps ? "" : `tapTimer=setTimeout(()=>window.parent.postMessage({type:"reader-tap",frame:${frame}},"*"),350);`}
+     ${page.comments ? "" : `tapTimer=setTimeout(()=>window.parent.postMessage({type:"reader-tap",frame:${frame}},"*"),350);`}
    }
  },{passive:false});
  window.addEventListener("touchcancel",function(){pair=last=down=null});

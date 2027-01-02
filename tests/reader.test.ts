@@ -611,7 +611,7 @@ test("phone comments only report a tap and visible pin geometry from the current
   assert.equal(await page.evaluate("window.got.filter(m=>m.type==='pick').length"), 1);
 });
 
-test("Android delegates scale and pan to the native view at the tap position", async (t) => {
+test("Android paints enlarged text and follows the native horizontal scroll position", async (t) => {
   const { fitBoard } = await import("../client/fit-board");
   const browser = await chrome(t);
   if (!browser) return;
@@ -621,7 +621,6 @@ test("Android delegates scale and pan to the native view at the tap position", a
     deviceWidth: false, touch: true, android: true, frame: 7,
   })!;
   await page.setContent(`<script>
-    window.scrollTo=()=>{};
     window.moves=[];
     addEventListener("message",e=>{if(e.data.type==="reader-zoom") moves.push(e.data)});
   </script>` + fit.html);
@@ -631,14 +630,16 @@ test("Android delegates scale and pan to the native view at the tap position", a
   };
   await twice();
   await page.waitForFunction("moves.length===1", null, { timeout: 2000 });
-  assert.deepEqual(await page.evaluate("moves[0]"), { type: "reader-zoom", frame: 7, level: 2, dx: 150 });
-  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().width"), 360);
+  assert.deepEqual(await page.evaluate("moves[0]"), { type: "reader-zoom", frame: 7, level: 2, left: 150 });
+  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().width"), 720);
+  // The native scroll view owns the swipe. The frame follows its offset once.
   const session = await page.context().newCDPSession(page);
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 130, y: 180 }] });
   await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 160, y: 180 }] });
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  // The frame must not also translate the page as the native view pans.
-  assert.equal(await page.evaluate("document.querySelector('main').getBoundingClientRect().left"), 0);
+  assert.equal(await page.evaluate("scrollX"), 150);
+  await page.evaluate('postMessage({type:"reader-pan",frame:7,left:105},"*")');
+  await page.waitForFunction("scrollX===105", null, { timeout: 2000 });
   await twice();
   await page.waitForFunction("moves.length===2", null, { timeout: 2000 });
   assert.equal(await page.evaluate("moves[1].level"), 1);
@@ -678,4 +679,25 @@ test("toolbar resize can arrive before the last scroll event", async (t) => {
     frame.contentWindow.dispatchEvent(new Event("resize"));
   }`);
   assert.equal(await page.frames()[1]!.evaluate("scrollY+innerHeight"), 1600);
+});
+
+test("a zoomed slide paints its background once across the whole slide", async (t) => {
+  const { fitBoard } = await import("../client/fit-board");
+  const browser = await chrome(t);
+  if (!browser) return;
+  const page = await browser.newPage({ viewport: { width: 360, height: 200 }, hasTouch: true });
+  const board = {
+    width: 720, height: 400,
+    html: '<body style="margin:0;width:720px;height:400px;background:linear-gradient(to right,red 50%,blue 50%)">Map</body>',
+  };
+  const fit = fitBoard(board, 360, undefined, {
+    deviceWidth: false, touch: true, fixed: true, slide: true, android: true,
+  })!;
+  await page.setContent(fit.html);
+  await page.touchscreen.tap(180, 100);
+  await page.touchscreen.tap(180, 100);
+  await page.waitForFunction("scrollX===180", null, { timeout: 2000 });
+  // At the slide's center the left side must still be red and the right blue.
+  assert.equal((await pixel(page, 90, 100))[0], 255);
+  assert.equal((await pixel(page, 270, 100))[2], 255);
 });

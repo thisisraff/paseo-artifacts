@@ -202,7 +202,7 @@ function scrollingPage(board: Snapshot, paneWidth: number, controls: Controls | 
 a,button,input,select,textarea,summary,label,[tabindex],[contenteditable],audio,video{interactivity:inert!important;pointer-events:none!important}
 *,*::before,*::after{animation:none!important;transition:none!important}`;
   const units = !page.deviceWidth && viewportUnits.test(board.html) ? readerScript(board.width, board.height, "fixed") : "";
-  const gestures = page.touch ? readerZoom(scale, ios && !page.deviceWidth, page.frame ?? 0, !page.comments, page.android) : "";
+  const gestures = page.touch ? readerZoom(scale, ios, page) : "";
   const picks = page.comments ? readerPicks(page.comments, page.frame ?? 0) : "";
   return { scale, height: page.slide ? Math.round(board.height * scale) : undefined, html: "<style>" + css + "</style>" + units + placeScript(page) + gestures + picks + fitted.html };
 }
@@ -242,7 +242,11 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
   }
   place();
  }
- ["touchstart","wheel"].forEach(function(type){window.addEventListener(type,function(){moved=true},{passive:true,once:true})});
+ // A zoom scrolls to hold the point under the fingers. Keep reporting
+ // that position, but leave the toolbar alone until the next gesture.
+ let zooming=false;
+ window.addEventListener("reader-zoom",()=>{zooming=true});
+ for(const type of ["touchstart","wheel"])window.addEventListener(type,()=>{moved=true;zooming=false},{passive:true});
  // Preserve the final line when a reader toolbar returns. Keep ordinary
  // scroll offsets unchanged away from the bottom.
  // A resize can run before the pending scroll event. Check the actual
@@ -261,7 +265,7 @@ function placeScript({ deviceWidth, trackRange, frame = 0, ...read }: ReaderPage
    timer=0;
    var lists=[];
    seen.forEach(function(el){var steps=path(el);if(steps)lists.push(steps.concat(Math.round(el.scrollTop)))});
-   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),${trackRange ? "range:Math.max(0,root.scrollHeight-innerHeight)," : ""}inner:lists},"*");
+   window.parent.postMessage({type:"${placeType}",frame:${frame},top:Math.round(window.scrollY),${trackRange ? "range:Math.max(0,root.scrollHeight-innerHeight)," : ""}inner:lists,...(zooming?{zooming:true}:{})},"*");
   },150);
  },{passive:true,capture:true});
  doc.addEventListener("DOMContentLoaded",function(){
@@ -276,13 +280,13 @@ const maxInner = 8, maxDepth = 64, maxTop = 1e6;
 const offset = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= maxTop;
 
 /** The reading place a phone page reported, or undefined for any other message. */
-export function readPlace(message: unknown, frame: number): Place | undefined {
+export function readPlace(message: unknown, frame: number): (Place & { zooming?: boolean }) | undefined {
   if (typeof message !== "object" || message === null) return;
-  const { type, frame: from, top, range, inner = [] } = message as Record<string, unknown>;
+  const { type, frame: from, top, range, zooming, inner = [] } = message as Record<string, unknown>;
   if (type !== placeType || from !== frame || !Number.isSafeInteger(frame)) return;
   if (typeof top !== "number" || !Number.isFinite(top) || top < 0) return;
   if (!Array.isArray(inner) || inner.length > maxInner) return;
   for (const entry of inner)
     if (!Array.isArray(entry) || entry.length < 2 || entry.length > maxDepth + 1 || !entry.every(offset)) return;
-  return { ...(offset(range) ? { range } : {}), top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
+  return { ...(zooming === true ? { zooming } : {}), ...(offset(range) ? { range } : {}), top: Math.min(Math.round(top), maxTop), inner: inner as number[][] };
 }

@@ -139,6 +139,7 @@ async function libraryHost(os: "android" | "ios" | "web") {
               v === 0 ? (pages.width ?? 390) : v === undefined ? pages.menu : typeof v === "function" ? v() : v,
               (next: unknown) => {
                 if (v === 0) pages.width = next;
+                if (v === false) pages.toggle = next;
                 if (v && typeof v === "object" && "level" in v) pages.zoom = next;
               },
             ],
@@ -972,10 +973,10 @@ test("cancelled phone drafts stay with their own element and never replace a pin
 });
 
 test("a zoomable Android reader isolates horizontal pans from panel navigation", async () => {
-  const { module, props, pages } = await libraryHost("android");
+  const { module, props, pages, frames } = await libraryHost("android");
   pages.zoom = { frame: 1, level: 2, left: 190 };
   module.exports.BoardView({
-    ...props, boards: ["Map"], index: 0, zoom: true,
+    ...props, boards: ["Map"], index: 0, zoom: true, comment: () => {},
     capture: { width: 780, height: 3600, html: "<main>Ferry map</main>" },
   });
   const pan = pages.horizontal as {
@@ -988,8 +989,19 @@ test("a zoomable Android reader isolates horizontal pans from panel navigation",
   const moves: number[] = [];
   pan.ref.current = { scrollTo: ({ x }) => { moves.push(x); } };
   pan.onContentSizeChange(780, 600);
-  // After a pan the toolbar hiding must not restore the earlier pinch anchor.
+  const messages: unknown[] = [];
+  const frame = frames.at(-1)!;
+  (frame.ref as { current: unknown }).current = { postMessage: (value: unknown) => messages.push(value) };
   pan.onScroll({ nativeEvent: { contentOffset: { x: 105 } } });
+  assert.equal(JSON.stringify(messages), JSON.stringify([{ type: "reader-pan", frame: 1, left: 105 }]));
+  const scroll = frame.onMessage as (data: unknown) => void;
+  scroll({ type: "artifacts-place", frame: 1, top: 0 });
+  assert.equal(pages.toggle, undefined, "a horizontal pan must not resize the viewport");
+  scroll({ type: "artifacts-place", frame: 1, top: 20, zooming: true });
+  assert.equal(pages.toggle, undefined, "anchor corrections must not hide the toolbar");
+  scroll({ type: "artifacts-place", frame: 1, top: 30 });
+  assert.equal(pages.toggle, true);
+  // After a pan the toolbar hiding must not restore the earlier pinch anchor.
   pan.onContentSizeChange(780, 648);
   assert.deepEqual(moves, [190, 105]);
 });
@@ -1008,7 +1020,7 @@ test("a landscape page reports taps to restore its toolbar only outside Comment"
   assert.ok(!String(frames.at(-1)?.html).includes("reader-tap"));
 });
 
-test("an Android pinch keeps the same columns across a 600px breakpoint", async (t) => {
+test("an Android pinch keeps a full-height cover, portrait layout and the same card", async (t) => {
   // @ts-expect-error Plain JS shared with the QA scripts.
   const { launchChrome } = await import("../scripts/chrome.mjs");
   const browser = await launchChrome().catch((error: Error) => {
@@ -1021,38 +1033,50 @@ test("an Android pinch keeps the same columns across a 600px breakpoint", async 
   const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
   const html = `<style>body{margin:0;display:grid}
     @media(min-width:600px){body{grid-template-columns:repeat(3,1fr)}}
-    article{height:120px}body::after{content:"";height:1200px}</style><body><article>A</article><article>B</article><article>C</article></body>`;
+    header{height:100vh} @media(orientation:landscape){header{background:red}}
+    article{height:120px}body::after{content:"";height:1200px}</style><body><header>Cover</header><article>A</article><article>B</article><article>C</article></body>`;
   function render() {
     pages.frameStyle = undefined;
     module.exports.BoardView({
       ...props, boards: ["Map"], index: 0, zoom: true, page: { deviceWidth: true },
       capture: { width: 817, height: 860, html },
     });
-    return pages.frameStyle as { width: number; height: number; transform: { scale: number }[] };
+    return pages.frameStyle as { width: number; height: number; transform?: { scale?: number; translateX?: number }[] };
   }
   render();
   const frame = frames.at(-1)!;
   await page.setContent(`<script>
-    addEventListener("message",e=>{if(e.data.type==="reader-zoom")window.pinch=e.data});
+    addEventListener("message",e=>{
+      if(e.data.type==="reader-zoom")window.pinch=e.data;
+      if(e.data.type==="artifacts-place")window.place=e.data;
+    });
   </script>` + frame.html);
-  const column = () => page.evaluate("document.querySelectorAll('article')[1].getBoundingClientRect().left");
+  const column = () => page.evaluate("document.querySelectorAll('article')[1].offsetLeft");
+  await page.evaluate("scrollTo(0,800)");
   assert.equal(await column(), 0);
   const client = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", r?: number) =>
     client.send("Input.dispatchTouchEvent", { type, touchPoints: r ? [{ x: 195-r, y: 180 }, { x: 195+r, y: 180 }] : [] });
   await touch("touchStart", 50);
-  await touch("touchMove", 90);
+  await touch("touchMove", 110);
   await touch("touchEnd");
   await page.waitForFunction("!!window.pinch", null, { timeout: 2000 });
   (frame.onMessage as (message: unknown) => void)(await page.evaluate("window.pinch"));
+  await page.waitForFunction("window.place?.top>800", null, { timeout: 2000 });
+  assert.equal(await page.evaluate("window.place.zooming"), true);
   const style = render();
   await page.setViewportSize({ width: Math.round(style.width), height: Math.round(style.height) });
   assert.equal(await column(), 0, "the second card must still be below the first");
   // The second card's center started under the fingers at (195, 180).
   const rect = await page.evaluate("document.querySelectorAll('article')[1].getBoundingClientRect().toJSON()");
-  const scale = style.transform[0].scale;
+  const scale = style.transform?.find((t) => t.scale !== undefined)?.scale ?? 1;
+  assert.equal(await page.evaluate("matchMedia('(orientation:portrait)').matches"), true);
+  assert.equal(await page.evaluate("innerHeight"), 800);
+  assert.equal(await page.evaluate("innerWidth"), 390);
+  assert.equal(scale, 1, "text must be scaled by the browser, not stretched by the native view");
   const { left } = pages.zoom as { left: number };
-  assert.equal(Math.round(rect.width * scale), 702);
-  assert.equal(Math.round(rect.width * scale / 2 - left), 195);
-  assert.equal(Math.round((rect.top + rect.height / 2) * scale), 180);
+  assert.equal(Math.round(rect.width), 858);
+  assert.equal(Math.round(rect.left + rect.width / 2), 195);
+  assert.equal(Math.round(left), -rect.left);
+  assert.equal(Math.round(rect.top + rect.height / 2), 180);
 });
